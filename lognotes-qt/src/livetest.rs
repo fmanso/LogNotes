@@ -1758,6 +1758,67 @@ pub fn run() -> ! {
         format!("rows={}", driver::row_count()),
     );
 
+    // A code block can be started without the grave key. On a Spanish layout the grave key is dead:
+    // three presses yield two backticks, so the fence never opens. This is the last set of edits in the
+    // run so the extra rows cannot move a later step's target.
+    let seed = row_with("restored day");
+    driver::click_block(seed);
+    driver::wait_ms(300);
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("/code"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    shot("33c-code-command");
+    let command = row_with("```\n\n```");
+    let fenced = driver::editor_text(command).to_string();
+    check(
+        "the Code block command starts a closed fence with the caret in its body",
+        driver::focus_name().to_string() == "blockEditor" && fenced == "```\n\n```",
+        format!("text={fenced:?}"),
+    );
+
+    driver::type_text(&QString::from("x"));
+    driver::settle();
+    let body = driver::editor_text(command).to_string();
+    check(
+        "the caret the command leaves is inside the fence body",
+        body == "```\nx\n```",
+        format!("text={body:?}"),
+    );
+
+    // An empty fence renders as nothing. It still has to be clickable, or the block disappears the
+    // moment the caret leaves it and the code can never be written.
+    driver::click_block(seed);
+    driver::wait_ms(300);
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("/code"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let empty_fence = row_with("```\n\n```");
+    driver::click_block(seed);
+    driver::settle();
+    driver::click_block(empty_fence);
+    driver::settle();
+    let reopened = driver::editor_text(empty_fence).to_string();
+    check(
+        "an empty fence can be clicked open again",
+        driver::focus_name().to_string() == "blockEditor" && reopened == "```\n\n```",
+        format!(
+            "focus={} text={reopened:?}",
+            driver::focus_name().to_string()
+        ),
+    );
+
+    // The close test below types into row 0, so leave the caret there.
+    driver::click_block(0);
+    driver::settle();
+
     // Quit straight after a keystroke: the debounce has not fired, so only the close handler can
     // save it. This is the difference between losing and keeping the last thing you typed.
     let before_flush = blocks(&root);
