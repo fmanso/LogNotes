@@ -233,9 +233,6 @@ ApplicationWindow {
     // The window waits for the store, because the theme lives there and appearing light and then
     // turning dark is worse than appearing a few milliseconds later.
     property bool revealed: false
-    // Empty past days are hidden, so the column can be shorter than the window. Older chunks are
-    // pulled until it fills, or until a few pulls in a row have found nothing.
-    property int emptyPulls: 0
 
     // Reaching a page, wherever the click came from: the sidebar, a link, a search hit.
     property string activePage: ""
@@ -249,7 +246,6 @@ ApplicationWindow {
         searchField.text = ""
         searchField.focus = false
         root.activePage = name
-        root.emptyPulls = 0
         root.editingRow = -1
         root.unlinkedExpanded = false
         root.focusRow = -1
@@ -267,7 +263,6 @@ ApplicationWindow {
         searchField.text = ""
         searchField.focus = false
         root.activePage = ""
-        root.emptyPulls = 0
         root.editingRow = -1
         root.unlinkedExpanded = false
         root.focusRow = -1
@@ -472,17 +467,11 @@ ApplicationWindow {
             // caret is about to go back into.
             Qt.callLater(function () { root.rebuilding = false })
 
-            // Empty past days are hidden, so a fresh column can be shorter than the window. Older days
-            // are pulled in *before* the window appears — each pull resets the model, and doing that
-            // after the caret has been granted loses it.
             if (!root.revealed) {
-                if (journal.ready && list.atYEnd && root.emptyPulls < 3 && list.count > 0) {
-                    root.emptyPulls += 1
-                    root.rebuilding = true
-                    journal.load_more()
-                    return
-                }
                 root.revealed = true
+                if (journal.ready && list.atYEnd && list.count > 0) {
+                    journal.load_more()
+                }
             }
 
             // A search hit asked for the caret to be put in a block: this snapshot has the row, so put
@@ -1974,7 +1963,6 @@ ApplicationWindow {
         // Days load lazily backwards: reaching the end of what is loaded pulls in a chunk older.
         onAtYEndChanged: {
             if (atYEnd && count > 0) {
-                root.rebuilding = true
                 journal.load_more()
             }
         }

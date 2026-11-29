@@ -380,6 +380,14 @@ pub mod qobject {
         #[inherit]
         #[rust_name = "end_reset_model"]
         fn endResetModel(self: Pin<&mut Self>);
+
+        #[inherit]
+        #[rust_name = "begin_insert_rows"]
+        fn beginInsertRows(self: Pin<&mut Self>, parent: &QModelIndex, first: i32, last: i32);
+
+        #[inherit]
+        #[rust_name = "end_insert_rows"]
+        fn endInsertRows(self: Pin<&mut Self>);
     }
 
     impl cxx_qt::Threading for Journal {}
@@ -403,7 +411,7 @@ enum Kind {
 }
 
 /// One row of the column: a date heading, a block under it, or a row of the agenda.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Row {
     kind: Kind,
     date: String,
@@ -604,6 +612,12 @@ pub(crate) enum Job {
         params: serde_json::Value,
         queue: CxxQtThread<Journal>,
         reply: Sender<Result<String, String>>,
+    },
+    /// Append an older chunk of journal days without resetting the existing rows.
+    LoadMore {
+        dates: Vec<String>,
+        mode: Mode,
+        queue: CxxQtThread<Journal>,
     },
 }
 
@@ -912,12 +926,7 @@ impl qobject::Journal {
 
         let queue = self.as_mut().qt_thread();
         let mode = self.mode.clone();
-        self.send(Job::Run {
-            command: None,
-            dates,
-            mode,
-            queue,
-        });
+        self.send(Job::LoadMore { dates, mode, queue });
     }
 
     fn edit(mut self: Pin<&mut Self>, row: i32, text: &QString) {
@@ -1227,6 +1236,39 @@ impl qobject::Journal {
         self.as_mut().set_hits(QString::from(json.as_str()));
     }
 
+    fn apply_more(mut self: Pin<&mut Self>, outcome: Outcome) {
+        let agenda = agenda_rows(&outcome.agenda, &outcome.theme);
+        let mut rows = Vec::new();
+        for (index, (date, blocks)) in outcome.days.iter().enumerate() {
+            if !shows_day(index, blocks) {
+                continue;
+            }
+            rows.extend(day_rows(date, blocks, &outcome.diagrams, &outcome.theme));
+            if index == 0 && !agenda.is_empty() {
+                rows.extend(agenda.iter().cloned());
+            }
+        }
+        if rows.is_empty() {
+            rows.extend(agenda.iter().cloned());
+        }
+        let old_len = self.rows.len();
+        if old_len > 0 && rows.len() >= old_len && rows[..old_len] == self.rows[..] {
+            if rows.len() > old_len {
+                let first = old_len as i32;
+                let last = (rows.len() - 1) as i32;
+                let parent = QModelIndex::default();
+                self.as_mut().begin_insert_rows(&parent, first, last);
+                self.as_mut().rust_mut().rows = rows;
+                self.as_mut().end_insert_rows();
+            }
+            self.as_mut().set_loaded_days(outcome.days.len() as i32);
+            self.as_mut()
+                .set_page_names(QString::from(outcome.page_names.as_str()));
+            return;
+        }
+        self.apply(outcome);
+    }
+
     fn undo(mut self: Pin<&mut Self>) {
         self.as_mut().dispatch(Some(Command::Undo));
     }
@@ -1288,7 +1330,6 @@ impl qobject::Journal {
             self.as_mut().start_bridge();
         }
 
-        self.as_mut().begin_reset_model();
         let pending = self.pending_focus;
         let focus;
         {
@@ -1298,6 +1339,7 @@ impl qobject::Journal {
                 rows.extend(outcome.search_rows.iter().cloned());
             }
             if let Some(page) = &outcome.page {
+                self.as_mut().begin_reset_model();
                 rows.push(page_header(&page.name, page.journal_date.as_deref()));
                 rows.extend(
                     day_rows(&page.name, &page.blocks, &outcome.diagrams, &outcome.theme)
@@ -1352,6 +1394,7 @@ impl qobject::Journal {
             }
 
             focus = row_of_block(&rows, pending);
+            self.as_mut().begin_reset_model();
             let mut rust = self.as_mut().rust_mut();
             rust.pending_focus = -1;
             rust.rows = rows;
@@ -1739,6 +1782,16 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     let _ = run_command(store, command);
                 }
                 let _ = done.send(());
+            }
+            Job::LoadMore { dates, mode, queue } => {
+                current_dates = dates.clone();
+                current_mode = mode.clone();
+                let Some(store) = store.as_mut() else {
+                    continue;
+                };
+                let theme = theme_name(store);
+                let outcome = snapshot(store, &dates, &mode, &mut diagrams, &theme);
+                let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_more(outcome));
             }
             Job::Run {
                 command,
