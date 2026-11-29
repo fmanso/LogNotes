@@ -3333,7 +3333,7 @@ ApplicationWindow {
 
             Rectangle {
                 width: parent.width
-                height: Math.min(300, Math.max(120, Overlay.overlay.height - 340))
+                height: Math.min(300, Math.max(120, root.height - 340))
                 color: theme.page
                 border.color: theme.rule
                 radius: 8
