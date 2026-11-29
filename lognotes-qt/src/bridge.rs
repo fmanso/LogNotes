@@ -454,9 +454,8 @@ mod tests {
     #[test]
     fn the_control_file_is_user_only() {
         let path = std::env::temp_dir().join(format!(
-            "lognotes-agent-{}-{}.json",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            "lognotes-agent-{}.json",
+            std::process::id()
         ));
         write_control(&path, 1234, "token").unwrap();
         let body = std::fs::read_to_string(&path).unwrap();
