@@ -90,6 +90,9 @@ QString lognotes_journal_error();
 // Whether the window is actually shown — grabWindow() happily captures a hidden one, so this is checked.
 bool lognotes_window_visible();
 
+// The vertical scroll offset of a named Flickable, for asserting that a load did not move it.
+double lognotes_scroll_y(const QString& name);
+
 // Whether the journal model reports itself ready.
 bool lognotes_journal_ready();
 
