@@ -362,6 +362,7 @@ fn config(port: u16) -> Config {
         endpoint: "/chat/completions".to_string(),
         model: "local-model".to_string(),
         headers: vec![("Authorization".to_string(), "Bearer s3cret".to_string())],
+        api_key: None,
         session: Some(Session {
             header: "x-opencode-session".to_string(),
             id: "sess-42".to_string(),

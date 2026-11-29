@@ -311,6 +311,7 @@ mod tests {
             endpoint: "/chat/completions".to_string(),
             model: "test-model".to_string(),
             headers: Vec::new(),
+            api_key: None,
             session: Some(Session {
                 header: "x-opencode-session".to_string(),
                 id: "abc".to_string(),
