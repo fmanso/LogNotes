@@ -1992,6 +1992,7 @@ ApplicationWindow {
             property alias blockEditor: editor
             property bool isBlock: kind === "block" || kind === "placeholder"
             property int rowDepth: model.depth
+            property int guideCount: isBlock ? rowDepth : 0
             property bool isHeading: kind === "heading" || kind === "agenda-header"
                     || kind === "page-header" || kind === "reference-header"
                     || kind === "unlinked-header"
@@ -2165,7 +2166,7 @@ ApplicationWindow {
                 }
 
                 Repeater {
-                    model: rowItem.isBlock ? model.depth : 0
+                    model: rowItem.guideCount
                     delegate: Rectangle {
                         objectName: "indentGuide"
                         x: (index + 1) * 24 + 10
