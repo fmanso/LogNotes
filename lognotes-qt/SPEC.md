@@ -193,12 +193,16 @@ and it keeps the database path the only OS-specific location in the codebase.
   start a code block; on the closing line, or outside any fence, Enter splits into a new block as before.
   `Shift+Enter` still breaks a line anywhere, which is how the first line of a fence is started. `END` on a
   multi-line block stops at the end of the line, so anything that means "the end of the block" uses
-  `Ctrl+End`.
+  `Ctrl+End`. The slash menu's `Code block` starts the same fence without typing a backtick: on a keyboard
+  whose grave key is dead, three presses give two backticks and never open it.
 - **A slash opens the block's commands.** Typing `/` where it begins a word — start of the block or after
 a space, so `and/or` and a URL never trigger it — opens a menu beside the caret that filters as you type:
-`TODO`/`DOING`/`DONE`/`Remove status`, `Scheduled`/`Clear date`, `Today`/`Tomorrow`/`Pick a date`, `Time`.
+`TODO`/`DOING`/`DONE`/`Remove status`, `Scheduled`/`Clear date`, `Today`/`Tomorrow`/`Pick a date`,
+`Code block`, `Time`.
 `Up`/`Down` move, `Enter` or a click runs one, `Esc` leaves the token as typed. Picking replaces the token
-with the command's effect and never types markdown into the block, and each command is one undo step.
+with the command's effect, and each command is one undo step.
+`Code block` is the one command that writes markdown: it puts a closed fence on lines of its own and leaves
+the caret on the empty body line, because a fence is the only way the block can be code.
 
   Three things make it hold together. Its state lives on the window, not on a delegate, because every save
   rebuilds the delegates; the popup takes no focus (`focus: false`) so keystrokes keep arriving in the
@@ -454,8 +458,8 @@ dependency; it is shipped beside the app because the MCP configuration points at
 - Markdown styling cannot invent glyphs: while a block is being edited, a list's `-` and a quote's `>` stay
   visible, dimmed, instead of becoming a drawn bullet or a bar — they do disappear in the rendered form.
   A diagram cannot be enlarged, and it is drawn in blocks only — a summary row shows the fence as code, not
-  as a picture. The slash menu lists the commands the app has; code fences and markdown marks are typed, not
-  inserted.
+  as a picture. The slash menu lists the commands the app has; markdown marks are typed, and a code block
+  can be started either by typing ``` or from the menu.
 - Backspace at the start of a non-empty block does not merge it into the previous one: only an empty block
   is deleted. The composite merge is a recorded omission, not an oversight.
 - The focus restoration is index-based; a keypress that changes the row count between snapshot and
@@ -496,7 +500,8 @@ Ctrl+Shift+S then Enter to schedule it, clicking the agenda checkbox to complete
 `[[My Project]]` to create and link a page, opening that page from the switcher, expanding its unlinked
 mentions, typing `**bold**` and `code` and reading back the *formats* the editor applied, leaving the block
 to see it render and clicking it to see its marks come back, typing immediately after that click and again
-after Enter to prove no keystroke is eaten, typing ``` in a fresh block to start a code block, building the
+after Enter to prove no keystroke is eaten, typing ``` in a fresh block to start a code block, starting one
+from the slash menu and clicking the empty fence open again, building the
 fence with plain Enter once it is open and checking the diagram it drew, a fence that does not parse and the
 one line it reports, opening the quick switcher with Ctrl+K to find a page and then a block, a python fence read back as
 coloured HTML, starring a page and reading the sidebar back, hiding the sidebar with Ctrl+B, switching

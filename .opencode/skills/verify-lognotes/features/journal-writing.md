@@ -12,6 +12,8 @@ undo, fences, and the slash menu all operate on ordinary blocks that persist to 
 - `journal-indent` indents with Tab, outdents with Shift+Tab, and folds a parent with its chevron.
 - `journal-undo` undoes and redoes edits with Ctrl+Z and Ctrl+Y.
 - `journal-fence` keeps a backtick fence in one block and renders Mermaid and Python fences.
+- `journal-code-command` starts a closed fence from the slash menu's `Code block`, with the caret in
+  its body, and reopens an empty fence by clicking it.
 - `journal-slash` opens the command menu with `/`, filters it, runs a command, and leaves the token
   on Escape.
 
@@ -21,6 +23,7 @@ undo, fences, and the slash menu all operate on ordinary blocks that persist to 
 - Type text, press Enter, Tab, Shift+Tab, Ctrl+Z, and Ctrl+Y in the block editor.
 - Click a block that is at rest to edit it. Click the chevron to fold its children.
 - Type `` ``` `` in a block to start a fence.
+- Type `/code` and press Enter to start a closed fence without the grave key.
 - Type `/` at the start of a block to open the command menu, then type to filter it.
 
 ## Driving it with livetest
@@ -49,13 +52,18 @@ Preconditions:
   `a fence that does not parse says so in one quiet line`, and
   `a python fence renders its keywords and numbers coloured`. Shots `21-typing-backticks`,
   `22-diagram`, `23-diagram-error`, `24-python-fence`.
+- **Code block command.** Read
+  `the Code block command starts a closed fence with the caret in its body`,
+  `the caret the command leaves is inside the fence body`, and
+  `an empty fence can be clicked open again`. Shot `33c-code-command`.
 - **Slash menu.** Read `typing a slash opens the command menu`,
   `a slash command marks the block and eats the token it replaced`,
   `the menu follows what is typed after the slash`,
   `down then enter picks the next match, and a date command writes a link to the day`, and
   `esc leaves the token as typed instead of running a command`. Shots `30-slash-menu`,
   `31-slash-todo`, `32-slash-filtered`.
-- **Proof.** Keep shots `03-enter`, `05-indent`, `22-diagram`, and `31-slash-todo` with the log.
+- **Proof.** Keep shots `03-enter`, `05-indent`, `22-diagram`, `31-slash-todo`, and
+  `33c-code-command` with the log.
 
 ## Gotchas
 

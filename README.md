@@ -20,7 +20,9 @@ diagrams — and the block you are typing in stays plain text.
 - **Tasks and scheduling.** A marker cycled by `Ctrl+Enter`, a `SCHEDULED` date by `Ctrl+Shift+S`, and what
   is due in the next week listed under today's blocks.
 - **Markdown, rendered.** Bold, italic, code, headings, quotes, links, fenced code coloured by language and
-  ```mermaid diagrams — in a block at rest; click it and you get the raw markdown, plain, to edit.
+  ```mermaid diagrams — in a block at rest; click it and you get the raw markdown, plain, to edit. Typing
+  `/` opens the block's commands, including `Code block`, which starts a fence without typing three
+  backticks.
 - **Search.** `Ctrl+K` puts the caret in the bar; typing searches page names and block text, `Ctrl+Enter`
   opens every match in a full results view.
 - **A shell you can work from.** A sidebar of favourites and recently opened pages, a way back to the

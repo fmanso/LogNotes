@@ -643,8 +643,7 @@ ApplicationWindow {
     property point linkAnchor: Qt.point(0, 0)
 
     // Every block command. `match` is what typing after the "/" filters on, so "/sch" and "/due" both
-    // find Scheduled while the name stays short. Every one acts on the block's real state: none of them
-    // types markdown into the text.
+    // find Scheduled while the name stays short.
     readonly property var blockCommands: [
         { name: "TODO", description: qsTr("Mark this block as a task"), match: "todo task", action: "todo" },
         { name: "DOING", description: qsTr("Mark this block as in progress"), match: "doing", action: "doing" },
@@ -655,6 +654,7 @@ ApplicationWindow {
         { name: "Today", description: qsTr("Link to today's journal day"), match: "today", action: "today" },
         { name: "Tomorrow", description: qsTr("Link to tomorrow's day"), match: "tomorrow", action: "tomorrow" },
         { name: "Pick a date", description: qsTr("Link to a day you choose"), match: "date pick calendar", action: "pick-date" },
+        { name: "Code block", description: qsTr("Start a fenced code block"), match: "code fence snippet", action: "code" },
         { name: "Time", description: qsTr("Insert the current time"), match: "time now clock", action: "time" }
     ]
 
@@ -890,6 +890,15 @@ ApplicationWindow {
             const link = "[[" + root.isoAfter(action === "today" ? 0 : 1) + "]]"
             rewritten = root.slashRewrite(link)
             caret = start + link.length
+        } else if (action === "code") {
+            // The grave key is a dead key on a Spanish layout, so three presses give two backticks and
+            // no fence. Inserting the closed fence here makes the block independent of the keyboard.
+            const before = root.slashText.substring(0, start)
+            const after = root.slashText.substring(root.slashEnd)
+            const lead = before === "" || before.endsWith("\n") ? "" : "\n"
+            const trail = after === "" || after.startsWith("\n") ? "" : "\n"
+            rewritten = before + lead + "```\n\n```" + trail + after
+            caret = start + lead.length + 4
         } else if (action === "time") {
             const stamp = Qt.formatTime(new Date(), "HH:mm")
             rewritten = root.slashRewrite(stamp)
