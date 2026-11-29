@@ -198,6 +198,12 @@ pub fn run() -> ! {
         depths(&root) == [0, 1],
         format!("depths={:?}", depths(&root)),
     );
+    let guides = driver::visible(&QString::from("indentGuide"));
+    check(
+        "the nested block draws its indent guides",
+        guides,
+        format!("indentGuide visible={guides}"),
+    );
 
     // Folding hides the child, and unfolding restores it; neither enters undo.
     let rows_before_fold = driver::row_count();

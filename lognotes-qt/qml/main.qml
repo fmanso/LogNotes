@@ -2167,6 +2167,7 @@ ApplicationWindow {
                 Repeater {
                     model: rowItem.isBlock ? model.depth : 0
                     delegate: Rectangle {
+                        objectName: "indentGuide"
                         x: (index + 1) * 24 + 10
                         y: -2
                         width: 1
