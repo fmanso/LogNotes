@@ -466,6 +466,10 @@ ApplicationWindow {
                        ? qsTr("Nothing matches “%1”").arg(searchField.text) : "")
         }
 
+        function onDump_stateChanged() {
+            root.syncDump()
+        }
+
         function onRevisionChanged() {
             // `rebuilding` stays up for the rest of this turn: the delegate that was just destroyed
             // reports its blur *after* this handler, and that blur must not render the block the
@@ -630,6 +634,14 @@ ApplicationWindow {
     // step the date lands in, and cancelling leaves the token as typed.
     property var slashPending: null
 
+    property bool dumpReady: false
+    property string dumpHint: ""
+    property int dumpGeneration: -1
+    property int dumpRow: -1
+    property var dumpChecked: ({})
+    property var dumpState: ({ ready: false, hint: "", pending: false, sheet: null,
+                                    applying: false, error: "", raw: "" })
+
     // Typing `[[` opens completion over the page names in the snapshot. The state lives here for the
     // same reason the slash menu does: a save rebuilds the delegates, and the menu must outlive them.
     property int linkRow: -1
@@ -655,7 +667,8 @@ ApplicationWindow {
         { name: "Tomorrow", description: qsTr("Link to tomorrow's day"), match: "tomorrow", action: "tomorrow" },
         { name: "Pick a date", description: qsTr("Link to a day you choose"), match: "date pick calendar", action: "pick-date" },
         { name: "Code block", description: qsTr("Start a fenced code block"), match: "code fence snippet", action: "code" },
-        { name: "Time", description: qsTr("Insert the current time"), match: "time now clock", action: "time" }
+        { name: "Time", description: qsTr("Insert the current time"), match: "time now clock", action: "time" },
+        { name: "Dump and sort", description: qsTr("Turn this block into a tree"), match: "dump sort tidy ai", action: "dump" }
     ]
 
     // A run of non-whitespace text that begins with "/" is a command token, so "/" at the start of a
@@ -922,7 +935,11 @@ ApplicationWindow {
         root.wantsFocus = true
         root.rebuilding = true
         const status = { "todo": "TODO", "doing": "DOING", "done": "DONE", "no-status": "" }[action]
-        if (status !== undefined) {
+        if (action === "dump") {
+            journal.edit(row, rewritten)
+            root.dumpRow = row
+            journal.dump_block(row, rewritten)
+        } else if (status !== undefined) {
             journal.set_marker_with_content(row, status, rewritten)
         } else if (action === "no-scheduled") {
             journal.set_scheduled_with_content(row, "", rewritten)
@@ -943,8 +960,54 @@ ApplicationWindow {
         root.runSlash(root.slashItems[index].action)
     }
 
+    function syncDump() {
+        let state = { ready: false, hint: "", pending: false, sheet: null,
+                      applying: false, error: "", raw: "" }
+        try {
+            state = JSON.parse(journal.dump_state)
+        } catch (error) {
+            state = { ready: false, hint: "", pending: false, sheet: null,
+                      applying: false, error: "", raw: "" }
+        }
+        root.dumpState = state
+        root.dumpReady = state.ready === true
+        root.dumpHint = state.hint || ""
+
+        if (state.sheet) {
+            root.dumpGeneration = state.sheet.generation
+            const checked = {}
+            dumpModel.clear()
+            for (let i = 0; i < state.sheet.lines.length; i++) {
+                dumpModel.append(state.sheet.lines[i])
+                checked[i] = true
+            }
+            root.dumpChecked = checked
+            dumpList.currentIndex = dumpModel.count > 0 ? 0 : -1
+            if (!dumpDialog.opened) {
+                dumpDialog.open()
+            }
+            dumpFocus.restart()
+            return
+        }
+
+        if (state.pending || state.error !== "" || (!root.dumpReady && root.dumpRow >= 0)) {
+            if (!dumpDialog.opened) {
+                dumpDialog.open()
+            }
+            return
+        }
+
+        if (dumpDialog.opened) {
+            dumpDialog.close()
+        }
+    }
+
     ListModel {
         id: searchModel
+    }
+
+    ListModel {
+        id: dumpModel
     }
 
     // ---- the quick switcher ------------------------------------------------------------------
@@ -1488,6 +1551,318 @@ ApplicationWindow {
             }
         }
 
+    }
+
+    ThemedDialog {
+        id: dumpDialog
+        objectName: "dumpDialog"
+        title: qsTr("Dump and sort")
+        width: 560
+        focus: true
+        closePolicy: Popup.NoAutoClose
+
+        function selectionCount() {
+            let count = 0
+            for (let i = 0; i < dumpModel.count; i++) {
+                if (root.dumpChecked[i]) {
+                    count += 1
+                }
+            }
+            return count
+        }
+
+        function toggle(index) {
+            const value = !root.dumpChecked[index]
+            let next = Object.assign({}, root.dumpChecked)
+            next[index] = value
+            if (!value) {
+                const depth = dumpModel.get(index).depth
+                for (let i = index + 1; i < dumpModel.count; i++) {
+                    if (dumpModel.get(i).depth <= depth) {
+                        break
+                    }
+                    next[i] = false
+                }
+            }
+            root.dumpChecked = next
+        }
+
+        function acceptedIndices() {
+            let out = []
+            for (let i = 0; i < dumpModel.count; i++) {
+                if (root.dumpChecked[i]) {
+                    out.push(i)
+                }
+            }
+            return out
+        }
+
+        function accept() {
+            const indices = acceptedIndices()
+            if (indices.length === 0) {
+                return
+            }
+            journal.accept_dump(root.dumpGeneration, JSON.stringify(indices))
+        }
+
+        function reject() {
+            journal.reject_dump(root.dumpGeneration)
+        }
+
+        onOpened: dumpFocus.restart()
+
+        Timer {
+            id: dumpFocus
+            interval: 50
+            repeat: false
+            onTriggered: {
+                if (root.dumpState.sheet) {
+                    dumpList.forceActiveFocus()
+                } else {
+                    dumpContent.forceActiveFocus()
+                }
+            }
+        }
+
+        contentItem: Column {
+            id: dumpContent
+            width: 532
+            spacing: 10
+            focus: true
+
+            Keys.onEscapePressed: dumpDialog.reject()
+            Keys.onUpPressed: {
+                if (root.dumpState.sheet) {
+                    dumpList.decrementCurrentIndex()
+                }
+            }
+            Keys.onDownPressed: {
+                if (root.dumpState.sheet) {
+                    dumpList.incrementCurrentIndex()
+                }
+            }
+            Keys.onReturnPressed: {
+                if (root.dumpState.sheet) {
+                    dumpDialog.accept()
+                }
+            }
+            Keys.onSpacePressed: {
+                if (root.dumpState.sheet && dumpList.currentIndex >= 0) {
+                    dumpDialog.toggle(dumpList.currentIndex)
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: 10
+                visible: root.dumpState.pending
+
+                Label {
+                    text: qsTr("Sorting…")
+                    color: theme.text
+                    font.pixelSize: 13
+                }
+
+                Item {
+                    width: parent.width
+                    height: 32
+
+                    QuietButton {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        objectName: "dumpCancelPending"
+                        text: qsTr("Cancel")
+                        onClicked: dumpDialog.reject()
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: 8
+                visible: root.dumpState.sheet !== null
+
+                ListView {
+                    id: dumpList
+                    objectName: "dumpList"
+                    width: parent.width
+                    height: Math.min(contentHeight, 380)
+                    clip: true
+                    focus: true
+                    model: dumpModel
+
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Space) {
+                            if (dumpList.currentIndex >= 0) {
+                                dumpDialog.toggle(dumpList.currentIndex)
+                            }
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            dumpDialog.accept()
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Escape) {
+                            dumpDialog.reject()
+                            event.accepted = true
+                        }
+                    }
+
+                    delegate: Item {
+                        width: dumpList.width
+                        height: 30
+
+                        Rectangle {
+                            id: dumpCheck
+                            x: 4 + model.depth * 18
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            radius: 3
+                            color: root.dumpChecked[index] ? theme.accent : "transparent"
+                            border.color: root.dumpChecked[index] ? theme.accent : theme.border
+
+                            Label {
+                                anchors.centerIn: parent
+                                visible: root.dumpChecked[index]
+                                text: "\u2713"
+                                color: theme.page
+                                font.pixelSize: 11
+                            }
+
+                            TapHandler {
+                                onTapped: dumpDialog.toggle(index)
+                            }
+                        }
+
+                        Row {
+                            id: dumpLine
+                            x: dumpCheck.x + 24
+                            width: parent.width - x - 8
+                            spacing: 8
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            Label {
+                                width: dumpLine.width
+                                       - (dumpMarker.visible ? dumpMarker.width + dumpLine.spacing : 0)
+                                       - (dumpSchedule.visible ? dumpSchedule.width + dumpLine.spacing : 0)
+                                text: model.text
+                                color: theme.text
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
+
+                            Label {
+                                id: dumpMarker
+                                visible: model.marker !== ""
+                                width: 40
+                                text: model.marker
+                                color: theme.accent
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+
+                            Label {
+                                id: dumpSchedule
+                                visible: model.scheduled !== ""
+                                width: 82
+                                text: model.scheduled
+                                color: theme.textMuted
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 32
+
+                    Label {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        objectName: "dumpCount"
+                        text: qsTr("%1 of %2 selected")
+                              .arg(dumpDialog.selectionCount())
+                              .arg(dumpModel.count)
+                        color: theme.textMuted
+                        font.pixelSize: 12
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+
+                        QuietButton {
+                            objectName: "dumpCancel"
+                            text: qsTr("Cancel")
+                            onClicked: dumpDialog.reject()
+                        }
+
+                        QuietButton {
+                            objectName: "dumpAccept"
+                            text: qsTr("Accept")
+                            variant: "primary"
+                            enabled: dumpDialog.selectionCount() > 0
+                            onClicked: dumpDialog.accept()
+                        }
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: 10
+                visible: root.dumpState.error !== "" || !root.dumpReady
+
+                Label {
+                    width: parent.width
+                    text: root.dumpState.error !== ""
+                          ? root.dumpState.error
+                          : root.dumpHint
+                    color: theme.text
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
+
+                TextEdit {
+                    id: dumpRaw
+                    visible: root.dumpState.raw !== ""
+                    width: parent.width
+                    height: Math.min(contentHeight, 160)
+                    readOnly: true
+                    selectByMouse: true
+                    text: root.dumpState.raw
+                    color: theme.textMuted
+                    font.pixelSize: 12
+                    wrapMode: TextEdit.Wrap
+                }
+
+                Item {
+                    width: parent.width
+                    height: 32
+
+                    QuietButton {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: root.dumpState.raw !== ""
+                        objectName: "dumpCopy"
+                        text: qsTr("Copy")
+                        onClicked: {
+                            dumpRaw.selectAll()
+                            dumpRaw.copy()
+                        }
+                    }
+
+                    QuietButton {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        objectName: "dumpClose"
+                        text: qsTr("Close")
+                        onClicked: dumpDialog.reject()
+                    }
+                }
+            }
+        }
     }
 
     // ---- the shell: a bar across the top, the sidebar under it -------------------------------

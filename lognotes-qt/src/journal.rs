@@ -18,9 +18,11 @@ use cxx_qt_lib::{QByteArray, QModelIndex, QString, QUrl, QVariant};
 use fs2::FileExt;
 use lognotes_core::markdown::{self, LinkKind};
 use lognotes_core::{
-    AgendaRow, BlockRow, ImportMode, Marker, ReferenceKind, ReferenceRow, SearchResults, Store,
+    AgendaRow, BlockRow, ImportMode, Marker, ReferenceKind, ReferenceRow, ReplaceBlock,
+    SearchResults, Store,
 };
 
+use crate::ai;
 use crate::diagram::{Diagrams, Drawn};
 use qobject::{Journal, QHash_i32_QByteArray, Role};
 
@@ -32,6 +34,10 @@ static STARTUP_ERROR: OnceLock<String> = OnceLock::new();
 
 pub fn set_database_path(path: impl Into<PathBuf>) {
     let _ = DATABASE_PATH.set(path.into());
+}
+
+pub(crate) fn database_path() -> Option<&'static Path> {
+    DATABASE_PATH.get().map(PathBuf::as_path)
 }
 
 pub fn set_startup_error(message: impl Into<String>) {
@@ -163,6 +169,9 @@ pub mod qobject {
         #[qproperty(i32, page_linked)]
         /// The pages and written days, as JSON, for the move picker and link completion.
         #[qproperty(QString, page_names)]
+        /// The Dump and sort sheet as one JSON value: `ready`, `hint`, `pending`, `sheet`, `applying`,
+        /// `error`, and `raw`.
+        #[qproperty(QString, dump_state)]
         #[qproperty(i32, focus_row)]
         /// What the settings page did last: "Copied to …", "Exported 3 pages…", or why it could not.
         #[qproperty(QString, note)]
@@ -281,6 +290,18 @@ pub mod qobject {
             date: &QString,
             text: &QString,
         );
+
+        /// Propose a tree for the block at `row`, built from `text`. The answer arrives in `dump_state`.
+        #[qinvokable]
+        fn dump_block(self: Pin<&mut Self>, row: i32, text: &QString);
+
+        /// Apply the proposal with `generation`, keeping the lines whose flat indices are in `accepted`.
+        #[qinvokable]
+        fn accept_dump(self: Pin<&mut Self>, generation: u64, accepted: &QString);
+
+        /// Throw the proposal away without writing anything.
+        #[qinvokable]
+        fn reject_dump(self: Pin<&mut Self>, generation: u64);
 
         /// Show the journal column again.
         #[qinvokable]
@@ -475,6 +496,10 @@ pub struct JournalRust {
     page_linked: i32,
     /// The page/day names as JSON, for the move picker and link completion.
     page_names: QString,
+    dump_state: QString,
+    /// The proposal being shown, if any. QML only ever sees the flat projection in `dump_state`.
+    dump: Option<OpenDump>,
+    dump_generation: u64,
     /// A block a search asked for, to be turned into a row once a snapshot containing it arrives.
     pending_focus: i32,
     /// The row the view should put the caret in, or -1.
@@ -605,6 +630,11 @@ pub(crate) enum Job {
         queue: CxxQtThread<Journal>,
         reply: Sender<Result<String, String>>,
     },
+    AcceptDump {
+        row: i32,
+        request: ReplaceBlock,
+        queue: CxxQtThread<Journal>,
+    },
 }
 
 /// The page in view, when the column is showing one instead of the journal.
@@ -645,6 +675,8 @@ struct Outcome {
     note: Option<String>,
     /// The pages and written days, as JSON, for the move picker and link completion.
     page_names: String,
+    dump_state: Option<String>,
+    focus_row: Option<i32>,
     /// The view this snapshot describes. The worker can change it (a rename, a delete, or a page that
     /// disappeared after undo), so the model follows this rather than the mode it sent.
     mode: Mode,
@@ -671,6 +703,14 @@ impl JournalRust {
             None
         }
     }
+}
+
+struct OpenDump {
+    generation: u64,
+    block_id: i64,
+    row: i32,
+    source: String,
+    proposal: Option<ai::DumpProposal>,
 }
 
 impl qobject::Journal {
@@ -746,6 +786,7 @@ impl qobject::Journal {
 
     fn start(mut self: Pin<&mut Self>) {
         self.as_mut().fill_paths();
+        self.as_mut().set_dump_state(ai::initial_state());
 
         if let Some(error) = STARTUP_ERROR.get() {
             self.as_mut().set_error(QString::from(error.as_str()));
@@ -1067,6 +1108,116 @@ impl qobject::Journal {
         }
     }
 
+    fn dump_block(mut self: Pin<&mut Self>, row: i32, text: &QString) {
+        let Some(block_id) = self.block_at(row) else {
+            return;
+        };
+        let source = text.to_string();
+        if let Err(error) = lognotes_core::ai::check_source(&source) {
+            self.as_mut().rust_mut().dump = None;
+            self.as_mut()
+                .set_dump_state(QString::from(ai::state_error(&error.to_string(), "").as_str()));
+            return;
+        }
+
+        let generation = self.dump_generation.wrapping_add(1);
+        self.as_mut().rust_mut().dump_generation = generation;
+        self.as_mut().rust_mut().dump = Some(OpenDump {
+            generation,
+            block_id: block_id as i64,
+            row,
+            source: source.clone(),
+            proposal: None,
+        });
+        self.as_mut()
+            .set_dump_state(QString::from(ai::state_pending().as_str()));
+
+        let pages = page_names_list(&self.page_names.to_string());
+        ai::fetch(self.as_mut().qt_thread(), generation, source, pages);
+    }
+
+    fn accept_dump(mut self: Pin<&mut Self>, generation: u64, accepted: &QString) {
+        let prepared = {
+            let Some(dump) = self.dump.as_ref() else {
+                return;
+            };
+            if dump.generation != generation {
+                return;
+            }
+            let Some(proposal) = dump.proposal.as_ref() else {
+                return;
+            };
+            let Ok(indices) = serde_json::from_str::<Vec<usize>>(&accepted.to_string()) else {
+                return;
+            };
+            let roots = proposal.prune(&indices);
+            (!roots.is_empty()).then(|| {
+                (
+                    dump.row,
+                    ReplaceBlock {
+                        block_id: dump.block_id,
+                        base_content: dump.source.clone(),
+                        roots,
+                    },
+                )
+            })
+        };
+
+        let Some((row, request)) = prepared else {
+            self.as_mut().set_dump_state(QString::from(
+                ai::state_error("Choose at least one line to keep.", "").as_str(),
+            ));
+            return;
+        };
+
+        self.as_mut().rust_mut().dump = None;
+        self.as_mut()
+            .set_dump_state(QString::from(ai::state_applying().as_str()));
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::AcceptDump { row, request, queue });
+    }
+
+    fn reject_dump(mut self: Pin<&mut Self>, generation: u64) {
+        let Some(dump) = self.dump.as_ref() else {
+            return;
+        };
+        if dump.generation != generation {
+            return;
+        }
+        self.as_mut().rust_mut().dump = None;
+        self.as_mut()
+            .set_dump_state(QString::from(ai::state_idle().as_str()));
+    }
+
+    pub(crate) fn apply_dump(
+        mut self: Pin<&mut Self>,
+        generation: u64,
+        result: Result<ai::DumpProposal, ai::DumpFailure>,
+    ) {
+        if !self
+            .dump
+            .as_ref()
+            .is_some_and(|dump| dump.generation == generation)
+        {
+            return;
+        }
+        match result {
+            Ok(proposal) => {
+                let state = ai::state_ready(generation, &proposal);
+                if let Some(dump) = self.as_mut().rust_mut().dump.as_mut() {
+                    dump.proposal = Some(proposal);
+                }
+                self.as_mut().set_dump_state(QString::from(state.as_str()));
+            }
+            Err(failure) => {
+                self.as_mut().rust_mut().dump = None;
+                self.as_mut().set_dump_state(QString::from(
+                    ai::state_error(&failure.message, &failure.raw).as_str(),
+                ));
+            }
+        }
+    }
+
     fn show_journal(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().mode = Mode::Journal;
         self.as_mut().dispatch(None);
@@ -1276,6 +1427,9 @@ impl qobject::Journal {
         if let Some(note) = &outcome.note {
             self.as_mut().set_note(QString::from(note.as_str()));
         }
+        if let Some(state) = &outcome.dump_state {
+            self.as_mut().set_dump_state(QString::from(state.as_str()));
+        }
 
         if let Some(error) = &outcome.error {
             self.as_mut().set_error(QString::from(error.as_str()));
@@ -1305,7 +1459,9 @@ impl qobject::Journal {
                         .skip(1),
                 );
                 rows.extend(reference_rows(&page.references, &outcome.theme));
-                focus = row_of_block(&rows, pending);
+                focus = outcome
+                    .focus_row
+                    .unwrap_or_else(|| row_of_block(&rows, pending));
                 let mut rust = self.as_mut().rust_mut();
                 rust.pending_focus = -1;
                 rust.rows = rows;
@@ -1351,7 +1507,9 @@ impl qobject::Journal {
                 rows.extend(agenda.iter().cloned());
             }
 
-            focus = row_of_block(&rows, pending);
+            focus = outcome
+                .focus_row
+                .unwrap_or_else(|| row_of_block(&rows, pending));
             let mut rust = self.as_mut().rust_mut();
             rust.pending_focus = -1;
             rust.rows = rows;
@@ -1493,6 +1651,8 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 page_favourite: false,
                                 note: None,
                                 page_names: "[]".to_string(),
+                                dump_state: None,
+                                focus_row: None,
                                 mode: Mode::Journal,
                                 ready: false,
                                 can_undo: false,
@@ -1734,6 +1894,40 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 }
                 let _ = reply.send(answer.result);
             }
+            Job::AcceptDump {
+                row,
+                request,
+                queue,
+            } => {
+                let Some(store) = store.as_mut() else {
+                    let state = ai::state_error("LogNotes is not ready", "");
+                    let _ = queue.queue(move |journal: Pin<&mut Journal>| {
+                        journal.set_dump_state(QString::from(state.as_str()))
+                    });
+                    continue;
+                };
+                let theme = theme_name(store);
+                let outcome = match store.replace_block_with_tree(&request) {
+                    Ok(replaced) => {
+                        let mut outcome =
+                            snapshot(store, &current_dates, &current_mode, &mut diagrams, &theme);
+                        outcome.note =
+                            Some(format!("Replaced the dump with {} blocks", replaced.inserted));
+                        outcome.dump_state = Some(ai::state_idle());
+                        outcome.focus_row = Some(row);
+                        outcome
+                    }
+                    Err(error) => {
+                        let mut outcome =
+                            snapshot(store, &current_dates, &current_mode, &mut diagrams, &theme);
+                        let message = error.to_string();
+                        outcome.note = Some(message.clone());
+                        outcome.dump_state = Some(ai::state_error(&message, ""));
+                        outcome
+                    }
+                };
+                deliver(queue, outcome);
+            }
             Job::Flush { command, done } => {
                 if let Some(store) = store.as_mut() {
                     let _ = run_command(store, command);
@@ -1784,6 +1978,8 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         page_favourite: false,
                         note: None,
                         page_names: page_names_json(store),
+                        dump_state: None,
+                        focus_row: None,
                         mode: mode.clone(),
                         ready: true,
                         can_undo: store.can_undo(),
@@ -1804,6 +2000,10 @@ fn url_of(path: &Path) -> QString {
             .to_string()
             .as_str(),
     )
+}
+
+fn page_names_list(json: &str) -> Vec<String> {
+    serde_json::from_str(json).unwrap_or_default()
 }
 
 /// The backups there are, newest first, as `[{"name": "…", "bytes": 1234}]`.
@@ -1860,6 +2060,8 @@ fn failed_outcome(error: String) -> Outcome {
         page_favourite: false,
         note: None,
         page_names: "[]".to_string(),
+        dump_state: None,
+        focus_row: None,
         mode: Mode::Journal,
         ready: false,
         can_undo: false,
@@ -2017,6 +2219,8 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         page_favourite: false,
         note: None,
         page_names: page_names_json(store),
+        dump_state: None,
+        focus_row: None,
         mode: Mode::Search(query.to_string()),
         ready: true,
         can_undo: store.can_undo(),
@@ -2100,6 +2304,8 @@ fn snapshot(
             },
             note: None,
             page_names: page_names_json(store),
+            dump_state: None,
+            focus_row: None,
             mode: mode.clone(),
             page: Some(view),
             sidebar: sidebar_json(store),
@@ -2144,6 +2350,8 @@ fn snapshot(
         page_favourite: false,
         note: None,
         page_names: page_names_json(store),
+        dump_state: None,
+        focus_row: None,
         mode: mode.clone(),
         ready: true,
         can_undo: store.can_undo(),

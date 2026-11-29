@@ -5,7 +5,7 @@
 //! person gets. Screenshots land in `$TMPDIR/lognotes-livetest/shots/`.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use lognotes_core::{BlockRow, Marker, Store};
@@ -68,6 +68,8 @@ pub fn run() -> ! {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&shots).expect("create the livetest directory");
     crate::journal::set_database_path(root.join("lognotes.db"));
+    let dump_stub = start_dump_stub();
+    write_dump_config(&root, dump_stub.port);
 
     let _app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
@@ -1821,6 +1823,181 @@ pub fn run() -> ! {
         ),
     );
 
+    let dump_source = "dentist monday milk eggs ";
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("dentist monday milk eggs /dump"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::visible(&QString::from("dumpList")));
+    driver::settle();
+    shot("33d-dump-sheet");
+    check(
+        "the sheet owns the keyboard",
+        driver::focus_name().to_string() != "blockEditor",
+        format!("focus={}", driver::focus_name().to_string()),
+    );
+
+    driver::press_key(key::DOWN, modifier::NONE);
+    driver::press_key(0x20, modifier::NONE);
+    driver::settle();
+    check(
+        "Space clears the focused row",
+        driver::named_text(&QString::from("dumpCount"), 0).to_string() == "1 of 2 selected",
+        driver::named_text(&QString::from("dumpCount"), 0).to_string(),
+    );
+    driver::press_key(0x20, modifier::NONE);
+    driver::settle();
+    check(
+        "Space puts the row back",
+        driver::named_text(&QString::from("dumpCount"), 0).to_string() == "2 of 2 selected",
+        driver::named_text(&QString::from("dumpCount"), 0).to_string(),
+    );
+
+    match dump_stub.seen.recv_timeout(std::time::Duration::from_secs(5)) {
+        Ok(request) => {
+            let head = request.split("\r\n\r\n").next().unwrap_or("");
+            let lowered = head.to_lowercase();
+            check(
+                "the dump request went to the configured endpoint",
+                head.starts_with("POST /chat/completions HTTP/1.1"),
+                head.lines().next().unwrap_or("").to_string(),
+            );
+            check(
+                "the dump request carried the configured headers",
+                lowered.contains("authorization: bearer livetest")
+                    && lowered.contains("x-opencode-session: livetest"),
+                head.lines()
+                    .filter(|line| line.to_lowercase().starts_with("authorization:")
+                        || line.to_lowercase().starts_with("x-opencode-session:"))
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            );
+        }
+        Err(_) => check(
+            "the dump request went to the configured endpoint",
+            false,
+            "no request reached the stub".to_string(),
+        ),
+    }
+
+    let dump_state: Value = serde_json::from_str(
+        &driver::journal_property(&QString::from("dump_state")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    let dump_lines = dump_state.pointer("/sheet/lines").and_then(Value::as_array);
+    check(
+        "the sheet shows the proposed tree",
+        dump_lines.is_some_and(|lines| {
+            lines.len() == 2
+                && lines[0]["text"] == "call the dentist"
+                && lines[0]["marker"] == "TODO"
+                && lines[0]["scheduled"] == "2026-12-01"
+                && lines[1]["text"] == "book the appointment"
+                && lines[1]["depth"] == 1
+        }),
+        dump_state.to_string(),
+    );
+    check(
+        "the source block still has the typed text",
+        blocks(&root).iter().any(|block| block == dump_source),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    check(
+        "Escape rejects the sheet and leaves the source alone",
+        !driver::visible(&QString::from("dumpList"))
+            && blocks(&root).iter().any(|block| block == dump_source)
+            && !blocks(&root)
+                .iter()
+                .any(|block| block == "call the dentist"),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    let source_row = row_with("dentist monday");
+    driver::click_block(source_row);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::type_text(&QString::from("/dump"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::visible(&QString::from("dumpList")));
+    driver::settle();
+    let _ = dump_stub
+        .seen
+        .recv_timeout(std::time::Duration::from_secs(5));
+    check(
+        "the sheet opens again for the accept pass",
+        driver::visible(&QString::from("dumpList")),
+        format!("focus={}", driver::focus_name().to_string()),
+    );
+
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        blocks(&root)
+            .iter()
+            .any(|block| block == "call the dentist")
+    });
+    driver::settle();
+    shot("33e-dump-accepted");
+    check(
+        "accept wrote the tree and kept its child",
+        {
+            let page = rows(&root);
+            let parent = page
+                .iter()
+                .position(|row| row.content == "call the dentist");
+            let child = page
+                .iter()
+                .position(|row| row.content == "book the appointment");
+            parent
+                .zip(child)
+                .is_some_and(|(parent, child)| page[child].depth == page[parent].depth + 1)
+        },
+        format!(
+            "rows={:?}",
+            rows(&root)
+                .iter()
+                .map(|row| (row.content.clone(), row.depth))
+                .collect::<Vec<_>>()
+        ),
+    );
+    check(
+        "the marker and scheduled date survived the write",
+        rows(&root)
+            .iter()
+            .find(|row| row.content == "call the dentist")
+            .is_some_and(|row| {
+                row.marker == Some(Marker::Todo)
+                    && row.scheduled_date.as_deref() == Some("2026-12-01")
+            }),
+        format!("markers={:?}", markers(&root)),
+    );
+
+    let inserted_before_undo = blocks(&root)
+        .iter()
+        .any(|block| block == "call the dentist");
+    driver::press_key(key::Z, modifier::CTRL);
+    wait_until(|| blocks(&root).iter().any(|block| block == dump_source));
+    driver::settle();
+    shot("33f-dump-undone");
+    check(
+        "Ctrl+Z put the source block back byte for byte",
+        inserted_before_undo
+            && blocks(&root).iter().any(|block| block == dump_source)
+            && !blocks(&root)
+                .iter()
+                .any(|block| block == "call the dentist"),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
     // The close test below types into row 0, so leave the caret there.
     driver::click_block(0);
     driver::settle();
@@ -1908,6 +2085,78 @@ fn scheduled(root: &std::path::Path) -> Vec<Option<String>> {
         .into_iter()
         .map(|block| block.scheduled_date)
         .collect()
+}
+
+struct DumpStub {
+    port: u16,
+    seen: std::sync::mpsc::Receiver<String>,
+}
+
+fn start_dump_stub() -> DumpStub {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind the dump stub");
+    let port = listener.local_addr().expect("the stub's address").port();
+    let (tx, seen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("the dump request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .expect("a read timeout");
+            let request = read_http_request(&mut stream);
+            let content = r#"{"children":[{"text":"call the dentist","marker":"TODO","scheduled":"2026-12-01","children":[{"text":"book the appointment"}]}]}"#;
+            let body = json!({"choices": [{"message": {"content": content}}]}).to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .expect("the reply");
+            stream.flush().expect("flush");
+            let _ = tx.send(request);
+        }
+    });
+    DumpStub { port, seen }
+}
+
+fn write_dump_config(root: &std::path::Path, port: u16) {
+    let config = json!({
+        "base_url": format!("http://127.0.0.1:{port}"),
+        "model": "livetest",
+        "headers": {"Authorization": "Bearer livetest"},
+        "session": {"header": "x-opencode-session", "id": "livetest"}
+    });
+    std::fs::write(root.join("lognotes-ai.json"), config.to_string())
+        .expect("write the AI settings");
+}
+
+fn read_http_request(stream: &mut TcpStream) -> String {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let body_start = loop {
+        let read = stream.read(&mut chunk).expect("the request headers");
+        assert!(read > 0, "the client closed before the headers ended");
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break position + 4;
+        }
+    };
+
+    let head = String::from_utf8_lossy(&buffer[..body_start]).to_string();
+    let length = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())?
+        })
+        .unwrap_or(0);
+
+    while buffer.len() < body_start + length {
+        let read = stream.read(&mut chunk).expect("the request body");
+        assert!(read > 0, "the client closed before the body ended");
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    String::from_utf8_lossy(&buffer).into_owned()
 }
 
 /// The other half of the contract: a database that will not open must show the error pane, not an
