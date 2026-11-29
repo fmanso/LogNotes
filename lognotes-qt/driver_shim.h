@@ -90,6 +90,10 @@ QString lognotes_journal_error();
 // Whether the window is actually shown — grabWindow() happily captures a hidden one, so this is checked.
 bool lognotes_window_visible();
 
+// Scrolls the item with this objectName, a Flickable, to its end or its start — for pages taller
+// than one screen.
+bool lognotes_scroll_named(const QString& name, bool to_end);
+
 // Whether the journal model reports itself ready.
 bool lognotes_journal_ready();
 

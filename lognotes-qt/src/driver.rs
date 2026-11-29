@@ -55,6 +55,8 @@ mod ffi {
         fn lognotes_search_count() -> i32;
         #[rust_name = "scroll_to_end"]
         fn lognotes_scroll_to_end() -> bool;
+        #[rust_name = "scroll_named"]
+        fn lognotes_scroll_named(name: &QString, to_end: bool) -> bool;
         #[rust_name = "close_window"]
         fn lognotes_close() -> bool;
         #[rust_name = "journal_property"]
