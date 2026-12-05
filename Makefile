@@ -26,9 +26,10 @@ release:
 test:
 	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo test --workspace'
 
-## The rules that prose used to carry: crate edges, verification labels, and the agent-text inventory.
+## The rules that prose used to carry: crate edges, doc links, verification labels, and the inventory.
 check:
 	scripts/check-architecture.sh
+	scripts/check-doc-links.sh
 	scripts/check-livetest-labels.sh
 	scripts/agent-text-audit.sh
 

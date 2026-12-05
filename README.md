@@ -136,7 +136,8 @@ No network endpoint is involved: the bridge is `127.0.0.1` with a per-launch tok
 
 ## How it is built
 
-Three crates, and the edges between them are the rule:
+Three crates, and the edges between them are the rule (`scripts/check-architecture.sh` runs it in CI and
+in `make check`):
 
 - **`lognotes-core`** — the model, the SQLite store, sibling ordering, link extraction, the markdown
   scanner, the agenda query, and project consolidation. Pure Rust, no Qt, testable with `cargo test` alone.

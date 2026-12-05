@@ -38,4 +38,4 @@ openspec/specs/markdown-portability/spec.md	3865	81	contract	keep	Structured acc
 openspec/specs/note-storage/spec.md	5223	104	contract	keep	Structured acceptance criteria; openspec source of truth.
 openspec/specs/page-lifecycle/spec.md	4465	86	contract	keep	Structured acceptance criteria; openspec source of truth.
 openspec/specs/project-digest/spec.md	6138	133	contract	keep	Structured acceptance criteria; openspec source of truth.
-README.md	8677	156	user	keep	End-user install and usage; an agent only needs the run and test commands.
+README.md	8745	157	user	keep	End-user install and usage; an agent only needs the run and test commands.
