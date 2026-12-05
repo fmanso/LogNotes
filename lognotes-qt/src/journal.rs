@@ -425,6 +425,25 @@ struct Row {
 }
 
 impl Row {
+    fn new(kind: Kind) -> Row {
+        Row {
+            kind,
+            date: String::new(),
+            block_id: -1,
+            depth: 0,
+            text: String::new(),
+            marker: None,
+            scheduled: None,
+            source: String::new(),
+            overdue: false,
+            html: String::new(),
+            diagram: String::new(),
+            diagram_error: String::new(),
+            collapsed: false,
+            children: 0,
+        }
+    }
+
     fn is_editable_block(&self) -> bool {
         self.kind == Kind::Block || self.kind == Kind::Placeholder
     }
@@ -531,16 +550,6 @@ enum Command {
     SetCollapsed { block_id: i32, collapsed: bool },
     Undo,
     Redo,
-}
-
-/// The marker a slash command or a checkbox names, or `None` for "no marker".
-fn parse_marker(raw: &str) -> Option<Marker> {
-    match raw {
-        "TODO" => Some(Marker::Todo),
-        "DOING" => Some(Marker::Doing),
-        "DONE" => Some(Marker::Done),
-        _ => None,
-    }
 }
 
 /// What the settings page asked for. None of these are row edits, so they answer with a note instead of a
@@ -1017,7 +1026,7 @@ impl qobject::Journal {
 
     fn set_marker(mut self: Pin<&mut Self>, row: i32, marker: &QString) {
         if let Some(block_id) = self.block_at(row) {
-            let marker = parse_marker(&marker.to_string());
+            let marker = Marker::parse(&marker.to_string());
             self.as_mut()
                 .dispatch(Some(Command::SetMarker { block_id, marker }));
         }
@@ -1030,7 +1039,7 @@ impl qobject::Journal {
         text: &QString,
     ) {
         if let Some(block_id) = self.block_at(row) {
-            let marker = parse_marker(&marker.to_string());
+            let marker = Marker::parse(&marker.to_string());
             let text = text.to_string();
             self.as_mut().dispatch(Some(Command::SetMarkerWithContent {
                 block_id,
@@ -1970,20 +1979,9 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         rows.push(section_row(Kind::ReferenceHeader, "Pages"));
         for page in &found.pages {
             rows.push(Row {
-                kind: Kind::SearchPage,
-                date: String::new(),
-                block_id: -1,
-                depth: 0,
                 html: markdown::to_html(&page.name, colours),
                 text: page.name.clone(),
-                marker: None,
-                scheduled: None,
-                source: String::new(),
-                overdue: false,
-                diagram: String::new(),
-                diagram_error: String::new(),
-                collapsed: false,
-                children: 0,
+                ..Row::new(Kind::SearchPage)
             });
         }
     }
@@ -2169,20 +2167,8 @@ fn drawn_for(
 
 fn heading(date: &str) -> Row {
     Row {
-        kind: Kind::Heading,
         date: date.to_string(),
-        block_id: -1,
-        depth: 0,
-        text: String::new(),
-        marker: None,
-        scheduled: None,
-        source: String::new(),
-        overdue: false,
-        html: String::new(),
-        diagram: String::new(),
-        diagram_error: String::new(),
-        collapsed: false,
-        children: 0,
+        ..Row::new(Kind::Heading)
     }
 }
 
@@ -2206,10 +2192,6 @@ fn day_rows(
         // materialises it, so scrolling a year back cannot fill the database with empty days.
         rows.push(Row {
             kind: Kind::Placeholder,
-            marker: None,
-            scheduled: None,
-            source: String::new(),
-            overdue: false,
             ..heading(date)
         });
         return rows;
@@ -2218,7 +2200,6 @@ fn day_rows(
     rows.extend(blocks.iter().map(|block| {
         let diagram = drawn.get(&block.id).cloned().unwrap_or_default();
         Row {
-            kind: Kind::Block,
             date: date.to_string(),
             block_id: block.id as i32,
             depth: block.depth,
@@ -2228,12 +2209,11 @@ fn day_rows(
             text: block.content.clone(),
             marker: block.marker,
             scheduled: block.scheduled_date.clone(),
-            source: String::new(),
-            overdue: false,
             diagram: diagram.source,
             diagram_error: diagram.error,
             collapsed: block.collapsed,
             children: block.child_count as u32,
+            ..Row::new(Kind::Block)
         }
     }));
     rows
@@ -2241,21 +2221,10 @@ fn day_rows(
 
 fn page_header(name: &str, journal_date: Option<&str>) -> Row {
     Row {
-        kind: Kind::PageHeader,
         // A day page's header reads as a day; a named page's header carries no date at all.
         date: journal_date.unwrap_or_default().to_string(),
-        block_id: -1,
-        depth: 0,
         text: name.to_string(),
-        marker: None,
-        scheduled: None,
-        source: String::new(),
-        overdue: false,
-        html: String::new(),
-        diagram: String::new(),
-        diagram_error: String::new(),
-        collapsed: false,
-        children: 0,
+        ..Row::new(Kind::PageHeader)
     }
 }
 
@@ -2293,43 +2262,23 @@ fn reference_rows(references: &[ReferenceRow], theme: &str) -> Vec<Row> {
 
 fn section_row(kind: Kind, text: &str) -> Row {
     Row {
-        kind,
-        date: String::new(),
-        block_id: -1,
-        depth: 0,
         text: text.to_string(),
-        marker: None,
-        scheduled: None,
-        source: String::new(),
-        overdue: false,
-        html: String::new(),
-        diagram: String::new(),
-        diagram_error: String::new(),
-        collapsed: false,
-        children: 0,
+        ..Row::new(kind)
     }
 }
 
 fn reference_row(entry: &ReferenceRow, kind: Kind, theme: &str) -> Row {
     Row {
-        kind,
-        date: String::new(),
         block_id: entry.block.id as i32,
-        depth: 0,
         // A summary row has no editor, so its styling comes ready-made as HTML.
         html: markdown::to_html(&entry.block.content, ink(theme)),
         text: entry.block.content.clone(),
         marker: entry.block.marker,
-        scheduled: None,
         source: entry
             .journal_date
             .clone()
             .unwrap_or_else(|| entry.page_name.clone()),
-        overdue: false,
-        diagram: String::new(),
-        diagram_error: String::new(),
-        collapsed: false,
-        children: 0,
+        ..Row::new(kind)
     }
 }
 
@@ -2446,27 +2395,13 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &str) -> Vec<Row> {
     }
 
     let mut rows = vec![Row {
-        kind: Kind::AgendaHeader,
-        date: String::new(),
-        block_id: -1,
-        depth: 0,
         text: "Scheduled".to_string(),
-        marker: None,
-        scheduled: None,
-        source: String::new(),
-        overdue: false,
-        html: String::new(),
-        diagram: String::new(),
-        diagram_error: String::new(),
-        collapsed: false,
-        children: 0,
+        ..Row::new(Kind::AgendaHeader)
     }];
 
     rows.extend(agenda.iter().map(|entry| Row {
-        kind: Kind::AgendaRow,
         date: entry.block.scheduled_date.clone().unwrap_or_default(),
         block_id: entry.block.id as i32,
-        depth: 0,
         html: markdown::to_html(&entry.block.content, ink(theme)),
         text: entry.block.content.clone(),
         marker: entry.block.marker,
@@ -2476,10 +2411,7 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &str) -> Vec<Row> {
             .clone()
             .unwrap_or_else(|| entry.page_name.clone()),
         overdue: entry.overdue,
-        diagram: String::new(),
-        diagram_error: String::new(),
-        collapsed: false,
-        children: 0,
+        ..Row::new(Kind::AgendaRow)
     }));
     rows
 }

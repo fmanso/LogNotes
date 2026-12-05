@@ -60,7 +60,6 @@ ApplicationWindow {
         readonly property color chipBg: root.darkTheme ? "#25282c" : "#eeeae2"
         readonly property color markerIdle: root.darkTheme ? "#3a3f45" : "#e4e0d8"
         readonly property color scrim: root.darkTheme ? "#000000" : "#3c3223"
-        readonly property color onMarker: "#ffffff"
     }
     // The theme the store remembered, or light until it says otherwise.
     property bool darkTheme: journal.theme === "dark"

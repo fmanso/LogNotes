@@ -34,7 +34,7 @@ impl Marker {
         }
     }
 
-    pub(crate) fn parse(raw: &str) -> Option<Marker> {
+    pub fn parse(raw: &str) -> Option<Marker> {
         match raw {
             "TODO" => Some(Marker::Todo),
             "DOING" => Some(Marker::Doing),
