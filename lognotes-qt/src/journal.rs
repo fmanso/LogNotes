@@ -172,6 +172,10 @@ pub mod qobject {
         /// The Dump and sort sheet as one JSON value: `ready`, `hint`, `pending`, `sheet`, `applying`,
         /// `error`, and `raw`.
         #[qproperty(QString, dump_state)]
+        /// The AI settings form as JSON: the file's own values, or a blank form with a hint.
+        #[qproperty(QString, ai_settings)]
+        /// What the AI settings page did last: a save, a test answer, or why it could not.
+        #[qproperty(QString, ai_status)]
         #[qproperty(i32, focus_row)]
         /// What the settings page did last: "Copied to …", "Exported 3 pages…", or why it could not.
         #[qproperty(QString, note)]
@@ -302,6 +306,18 @@ pub mod qobject {
         /// Throw the proposal away without writing anything.
         #[qinvokable]
         fn reject_dump(self: Pin<&mut Self>, generation: u64);
+
+        /// Fill the Settings page's AI section from `lognotes-ai.json`.
+        #[qinvokable]
+        fn load_ai_settings(self: Pin<&mut Self>);
+
+        /// Write the form to `lognotes-ai.json`. The note arrives in `ai_status`.
+        #[qinvokable]
+        fn save_ai_settings(self: Pin<&mut Self>, form: &QString);
+
+        /// Send one tiny request with the form's values, without saving. The answer arrives in `ai_status`.
+        #[qinvokable]
+        fn test_ai_settings(self: Pin<&mut Self>, form: &QString);
 
         /// Show the journal column again.
         #[qinvokable]
@@ -500,6 +516,9 @@ pub struct JournalRust {
     /// The proposal being shown, if any. QML only ever sees the flat projection in `dump_state`.
     dump: Option<OpenDump>,
     dump_generation: u64,
+    ai_settings: QString,
+    ai_status: QString,
+    ai_test_generation: u64,
     /// A block a search asked for, to be turned into a row once a snapshot containing it arrives.
     pending_focus: i32,
     /// The row the view should put the caret in, or -1.
@@ -1187,6 +1206,42 @@ impl qobject::Journal {
         self.as_mut().rust_mut().dump = None;
         self.as_mut()
             .set_dump_state(QString::from(ai::state_idle().as_str()));
+    }
+
+    fn load_ai_settings(mut self: Pin<&mut Self>) {
+        self.as_mut()
+            .set_ai_settings(QString::from(ai::settings_json().as_str()));
+    }
+
+    fn save_ai_settings(mut self: Pin<&mut Self>, form: &QString) {
+        match ai::save_settings(&form.to_string()) {
+            Ok(note) => {
+                self.as_mut().set_ai_status(QString::from(note.as_str()));
+                self.as_mut()
+                    .set_ai_settings(QString::from(ai::settings_json().as_str()));
+                self.as_mut().set_dump_state(ai::initial_state());
+            }
+            Err(error) => self.as_mut().set_ai_status(QString::from(error.as_str())),
+        }
+    }
+
+    fn test_ai_settings(mut self: Pin<&mut Self>, form: &QString) {
+        let generation = self.ai_test_generation.wrapping_add(1);
+        self.as_mut().rust_mut().ai_test_generation = generation;
+        self.as_mut().set_ai_status(QString::from("Testing…"));
+        ai::test_settings(self.as_mut().qt_thread(), generation, form.to_string());
+    }
+
+    pub(crate) fn apply_ai_test(
+        mut self: Pin<&mut Self>,
+        generation: u64,
+        result: Result<String, String>,
+    ) {
+        if self.ai_test_generation != generation {
+            return;
+        }
+        let note = result.unwrap_or_else(|error| error);
+        self.as_mut().set_ai_status(QString::from(note.as_str()));
     }
 
     pub(crate) fn apply_dump(

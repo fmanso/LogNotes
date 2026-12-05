@@ -1348,6 +1348,8 @@ pub fn run() -> ! {
     );
 
     // The day's copy was written as the store opened; "Back up now" adds one beside it.
+    driver::scroll_named(&QString::from("settingsScroll"), true);
+    driver::settle();
     let count_backups = || {
         driver::journal_property(&QString::from("backups"))
             .to_string()
@@ -1997,6 +1999,62 @@ pub fn run() -> ! {
                 .any(|block| block == "call the dentist"),
         format!("blocks={:?}", blocks(&root)),
     );
+
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    shot("33g-ai-settings");
+    let base_url = driver::named_text(&QString::from("aiBaseUrl"), 0).to_string();
+    check(
+        "Settings shows the configured base URL",
+        base_url == format!("http://127.0.0.1:{}", dump_stub.port),
+        base_url,
+    );
+
+    driver::click_named(&QString::from("aiModel"), 0);
+    driver::settle();
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("livetest-2"));
+    driver::settle();
+    driver::click_named(&QString::from("aiSave"), 0);
+    driver::settle();
+    let saved_note = driver::named_text(&QString::from("aiStatus"), 0).to_string();
+    check(
+        "Save wrote the AI settings",
+        saved_note.starts_with("Saved."),
+        saved_note,
+    );
+
+    let saved: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("lognotes-ai.json")).unwrap_or_default(),
+    )
+    .unwrap_or(Value::Null);
+    check(
+        "the settings file carries the edited model",
+        saved["model"] == "livetest-2",
+        saved.to_string(),
+    );
+    check(
+        "the first save moved the header key into api_key",
+        saved["api_key"] == "livetest"
+            && saved.pointer("/headers/Authorization").is_none(),
+        saved.to_string(),
+    );
+
+    driver::click_named(&QString::from("aiModel"), 0);
+    driver::settle();
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("livetest"));
+    driver::settle();
+    driver::click_named(&QString::from("aiSave"), 0);
+    driver::settle();
+    let restored_note = driver::named_text(&QString::from("aiStatus"), 0).to_string();
+    check(
+        "the original model is back in the file",
+        restored_note.starts_with("Saved."),
+        restored_note,
+    );
+    driver::close_settings();
+    driver::settle();
 
     // The close test below types into row 0, so leave the caret there.
     driver::click_block(0);

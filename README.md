@@ -25,7 +25,8 @@ diagrams — and the block you are typing in stays plain text.
   backticks.
 - **Dump and sort.** `/dump` sends one block to the chat-completions endpoint you configure and shows the
   proposed tree in a sheet. Accept writes it as ordinary blocks, with markers and dates, in one undo step.
-  Nothing leaves the machine until you add `lognotes-ai.json`; [docs/ai.md](docs/ai.md) has the details.
+  Nothing leaves the machine until you add `lognotes-ai.json`, or fill in Settings → AI.
+  [docs/ai.md](docs/ai.md) has the details.
 - **Search.** `Ctrl+K` puts the caret in the bar; typing searches page names and block text, `Ctrl+Enter`
   opens every match in a full results view.
 - **A shell you can work from.** A sidebar of favourites and recently opened pages, a way back to the

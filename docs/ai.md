@@ -18,6 +18,7 @@ The file takes these keys. Only `base_url` and `model` are required.
 | `base_url` | string | The endpoint's base, including any version prefix, such as `https://opencode.ai/inference/go/openai/v1`. |
 | `endpoint` | string | The path appended to `base_url`. Defaults to `/chat/completions`. |
 | `model` | string | The model name the endpoint expects. |
+| `api_key` | string | The bearer token. May read an environment variable with `${env:NAME}`. An explicit `headers.Authorization` wins when both are set. |
 | `headers` | object | Extra request headers. A header value may read an environment variable with `${env:NAME}`. |
 | `session` | object | `{"header": "x-opencode-session", "id": "..."}` keeps one conversation together across calls. |
 | `timeout` | number | Seconds to wait for an answer. Defaults to 45. |
@@ -33,8 +34,8 @@ The file takes these keys. Only `base_url` and `model` are required.
 {
   "base_url": "https://opencode.ai/inference/go/openai/v1",
   "model": "deepseek-v4.1-flash",
+  "api_key": "${env:OPENCODE_API_KEY}",
   "headers": {
-    "Authorization": "Bearer ${env:OPENCODE_API_KEY}",
     "User-Agent": "lognotes/0.1.0"
   },
   "session": {
@@ -47,6 +48,10 @@ The file takes these keys. Only `base_url` and `model` are required.
 LogNotes expands `${env:OPENCODE_API_KEY}` when it loads the file, so the key stays in your environment instead of the file. A missing variable is an error that names the variable.
 
 `User-Agent` is optional. When the file does not set one, LogNotes sends `lognotes/<version>`.
+
+## From Settings
+
+Settings → AI shows the same file and writes it through the same rules, with mode `0600`. The key field is its own control, and the key is never written to the database. An existing `headers.Authorization: Bearer …` moves into `api_key` on the first save. The page shows the file's own text, so an `${env:NAME}` placeholder stays a placeholder and is not replaced by its value.
 
 ## Use a local Ollama
 

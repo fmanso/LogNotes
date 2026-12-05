@@ -81,10 +81,13 @@ ApplicationWindow {
     property string pendingRestoreName: ""
     // The page whose header menu is open, for the rename/delete dialogs.
     property string pageActionName: ""
+    property string aiHint: ""
 
     function openSettings() {
         root.settingsOpen = true
+        settingsScroll.contentY = 0
         journal.open_settings()
+        journal.load_ai_settings()
     }
 
     function closeSettings() {
@@ -468,6 +471,10 @@ ApplicationWindow {
 
         function onDump_stateChanged() {
             root.syncDump()
+        }
+
+        function onAi_settingsChanged() {
+            root.syncAi()
         }
 
         function onRevisionChanged() {
@@ -999,6 +1006,37 @@ ApplicationWindow {
 
         if (dumpDialog.opened) {
             dumpDialog.close()
+        }
+    }
+
+    function syncAi() {
+        let state = null
+        try { state = JSON.parse(journal.ai_settings) } catch (error) { return }
+        aiBaseUrlField.text = state.base_url || ""
+        aiModelField.text = state.model || ""
+        aiKeyField.text = state.api_key || ""
+        aiSessionHeaderField.text = state.session_header || ""
+        aiSessionIdField.text = state.session_id || ""
+        aiTimeoutField.text = String(state.timeout || 45)
+        const headers = state.headers || {}
+        aiHeadersField.text = Object.keys(headers).length ? JSON.stringify(headers) : ""
+        root.aiHint = state.hint || ""
+    }
+
+    function aiForm() {
+        let headers = {}
+        const raw = aiHeadersField.text.trim()
+        if (raw !== "") {
+            try { headers = JSON.parse(raw) } catch (error) { headers = null }
+        }
+        return {
+            base_url: aiBaseUrlField.text.trim(),
+            model: aiModelField.text.trim(),
+            api_key: aiKeyField.text,
+            session_header: aiSessionHeaderField.text.trim(),
+            session_id: aiSessionIdField.text.trim(),
+            timeout: Number(aiTimeoutField.text),
+            headers: headers
         }
     }
 
@@ -3224,6 +3262,8 @@ ApplicationWindow {
         }
 
         Flickable {
+            id: settingsScroll
+            objectName: "settingsScroll"
             anchors.fill: parent
             anchors.margins: 28
             contentHeight: settingsColumn.height
@@ -3287,6 +3327,226 @@ ApplicationWindow {
                     Label {
                         width: parent.width
                         text: qsTr("Applies to the note editor and rendered notes.")
+                        color: theme.textFaint
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                Rectangle { width: parent.width; height: 1; color: theme.rule }
+
+                Column {
+                    width: parent.width
+                    spacing: 8
+
+                    Label {
+                        text: qsTr("AI")
+                        color: theme.textGhost
+                        font.pixelSize: 10
+                        font.letterSpacing: 1.2
+                        font.bold: true
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Connect /dump to an OpenAI-compatible chat endpoint.")
+                        color: theme.textFaint
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Label {
+                        objectName: "aiHint"
+                        width: parent.width
+                        visible: root.aiHint !== ""
+                        text: root.aiHint
+                        color: theme.warning
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        Label {
+                            width: 120
+                            text: qsTr("Base URL")
+                            color: theme.textMuted
+                            font.pixelSize: 13
+                        }
+
+                        QuietField {
+                            id: aiBaseUrlField
+                            objectName: "aiBaseUrl"
+                            width: parent.width - 132
+                            selectByMouse: true
+                            placeholderText: qsTr("https://opencode.ai/inference/go/openai/v1")
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        Label {
+                            width: 120
+                            text: qsTr("Model")
+                            color: theme.textMuted
+                            font.pixelSize: 13
+                        }
+
+                        Row {
+                            width: parent.width - 132
+                            spacing: 8
+
+                            QuietField {
+                                id: aiModelField
+                                objectName: "aiModel"
+                                width: parent.width - aiTimeoutLabel.width - aiTimeoutField.width - 16
+                                selectByMouse: true
+                            }
+
+                            Label {
+                                id: aiTimeoutLabel
+                                text: qsTr("Timeout")
+                                color: theme.textMuted
+                                font.pixelSize: 13
+                            }
+
+                            QuietField {
+                                id: aiTimeoutField
+                                objectName: "aiTimeout"
+                                width: 70
+                                selectByMouse: true
+                            }
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        Label {
+                            width: 120
+                            text: qsTr("API key")
+                            color: theme.textMuted
+                            font.pixelSize: 13
+                        }
+
+                        QuietField {
+                            id: aiKeyField
+                            objectName: "aiKey"
+                            width: parent.width - 132 - aiShowKey.width - 8
+                            selectByMouse: true
+                            echoMode: TextInput.Password
+                            placeholderText: qsTr("${env:OPENCODE_API_KEY}")
+                        }
+
+                        QuietButton {
+                            id: aiShowKey
+                            objectName: "aiShowKey"
+                            text: aiKeyField.echoMode === TextInput.Password
+                                  ? qsTr("Show") : qsTr("Hide")
+                            onClicked: aiKeyField.echoMode =
+                                       aiKeyField.echoMode === TextInput.Password
+                                       ? TextInput.Normal : TextInput.Password
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        Label {
+                            width: 120
+                            text: qsTr("Session header")
+                            color: theme.textMuted
+                            font.pixelSize: 13
+                        }
+
+                        QuietField {
+                            id: aiSessionHeaderField
+                            objectName: "aiSessionHeader"
+                            width: parent.width - 132
+                            selectByMouse: true
+                            placeholderText: qsTr("x-opencode-session")
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        Label {
+                            width: 120
+                            text: qsTr("Session id")
+                            color: theme.textMuted
+                            font.pixelSize: 13
+                        }
+
+                        QuietField {
+                            id: aiSessionIdField
+                            objectName: "aiSessionId"
+                            width: parent.width - 132
+                            selectByMouse: true
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        Label {
+                            width: 120
+                            text: qsTr("Extra headers")
+                            color: theme.textMuted
+                            font.pixelSize: 13
+                        }
+
+                        QuietField {
+                            id: aiHeadersField
+                            objectName: "aiHeaders"
+                            width: parent.width - 132
+                            selectByMouse: true
+                            placeholderText: qsTr('{"User-Agent": "lognotes/0.1.0"}')
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        QuietButton {
+                            objectName: "aiSave"
+                            text: qsTr("Save")
+                            variant: "primary"
+                            onClicked: journal.save_ai_settings(JSON.stringify(root.aiForm()))
+                        }
+
+                        QuietButton {
+                            objectName: "aiTest"
+                            text: qsTr("Test")
+                            onClicked: journal.test_ai_settings(JSON.stringify(root.aiForm()))
+                        }
+
+                        Label {
+                            objectName: "aiStatus"
+                            width: parent.width - 160
+                            visible: text !== ""
+                            text: journal.ai_status
+                            color: journal.ai_status.startsWith("Saved.")
+                                   || journal.ai_status.startsWith("Connected.")
+                                   || journal.ai_status.startsWith("Testing")
+                                   ? theme.textMuted : theme.dangerText
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("The key is written to lognotes-ai.json beside the database, never to the database.")
                         color: theme.textFaint
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
