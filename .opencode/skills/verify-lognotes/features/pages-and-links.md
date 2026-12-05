@@ -4,32 +4,7 @@ Typing a `[[link]]` creates a page. A page shows its own blocks, the journal blo
 unlinked mentions. Pages can be starred, renamed, deleted when unlinked, and reached by the sidebar,
 the quick switcher, a link click, or the date control.
 
-## Sub-features
-
-- `link-complete` offers pages while typing `[[` and can create a new one.
-- `page-open` opens a page from the quick switcher or from a link click.
-- `page-references` shows journal blocks that link the page and an unlinked mentions group.
-- `page-recent` lists the opened page under Recent.
-- `page-star` stars a page into Favourites.
-- `sidebar-toggle` hides and shows the sidebar with Ctrl+B.
-- `page-menu` opens a page's header menu.
-- `page-rename` rewrites links to the old name and undoes as one step.
-- `page-delete` refuses a linked page and deletes an unlinked one.
-- `day-control` opens a day from the calendar and creates it on the first keystroke.
-- `day-link` opens a day from a `[[YYYY-MM-DD]]` link.
-
-## How to get to it (user POV)
-
-- Type `[[` in a block to see page completion, then pick or finish a name.
-- Press Ctrl+K, type a page name, and press Enter.
-- Click the `My Project` link in a block at rest.
-- Click a star on the page header to favourite it.
-- Press Ctrl+B to hide or show the sidebar.
-- Use the page header menu to rename or delete a page.
-- Click the date control to open the calendar, pick a day, and type in the unwritten day.
-- Click a `[[YYYY-MM-DD]]` link in a block at rest.
-
-## Driving it with livetest
+## Evidence
 
 Preconditions:
 

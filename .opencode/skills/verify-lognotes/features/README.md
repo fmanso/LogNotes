@@ -32,14 +32,10 @@ index, run the harness once, then use the matching feature file to read the evid
 
 ## Feature entry contract
 
-Each feature file starts with an H1 title and one paragraph describing the user-visible behavior.
-It then uses exactly four H2 sections in this order.
-
-1. `Sub-features` lists short IDs with one line for each behavior.
-2. `How to get to it (user POV)` lists every user entry point.
-3. `Driving it with livetest` starts with `Preconditions:` and pairs each user action with the exact
-   label and shot to read.
-4. `Gotchas` lists traps that waste or invalidate a run.
+Each feature file starts with an H1 title and one paragraph describing the user-visible behavior. It then
+has `## Evidence` (the labels and shots to read) and `## Gotchas` (traps that waste or invalidate a run).
+The user-facing sub-features and entry points live in `README.md` and `openspec/specs/`; do not restate
+them here. `scripts/check-livetest-labels.sh` fails when a cited label or shot is not in `livetest.rs`.
 
 ## Features
 

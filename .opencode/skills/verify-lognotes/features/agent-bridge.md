@@ -4,27 +4,7 @@ While the app runs, it serves a loopback control channel for a local MCP adapter
 project context, then write one digest and its tasks. The write is refused while a block editor owns
 the caret, and one undo takes the whole consolidation back.
 
-## Sub-features
-
-- `bridge-ready` starts the bridge after the store is ready and writes a control file beside the
-  database.
-- `bridge-context` returns the project, its digest, human notes, and the journal sources that link
-  it.
-- `bridge-busy` refuses a write while a block editor is focused, with `editor_busy`.
-- `bridge-apply` writes the digest subtree and creates or closes tasks under an `[agent]` root.
-- `bridge-read` reads the digest, timeline, and marked task back through the same surface.
-- `bridge-undo` removes the digest and the agent task in one undo.
-
-## How to get to it (user POV)
-
-- The bridge has no visible control. It exists while the app runs.
-- The control file `lognotes-agent.json` appears beside the database. It holds the loopback port and
-  a per-launch token.
-- A configured MCP client calls `get_project_context` and `apply_project_consolidation`.
-- The digest appears on the project page under `## Agent digest (auto-generated)`. Tasks appear in
-  today's journal under an `[agent] ... tasks` root.
-
-## Driving it with livetest
+## Evidence
 
 Preconditions:
 

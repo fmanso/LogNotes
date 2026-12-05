@@ -3,23 +3,7 @@
 Ctrl+K focuses the search field. Typing opens a grouped list of page and block hits. Enter opens the
 first hit, Ctrl+Enter opens the full results view, and Escape returns to the journal column.
 
-## Sub-features
-
-- `search-open` focuses the search field with Ctrl+K.
-- `search-hits` finds pages and blocks that mention the query.
-- `search-page` opens the page named by the first hit with Enter.
-- `search-block` opens a block hit with the caret on the match.
-- `search-all` opens the full results view with Ctrl+Enter.
-- `search-escape` leaves the results view and returns to the journal.
-
-## How to get to it (user POV)
-
-- Press Ctrl+K anywhere in the window.
-- Type a page or block query. Page hits are listed before block hits.
-- Press Enter on a hit, or Ctrl+Enter for the full results view.
-- Press Escape to leave the results view.
-
-## Driving it with livetest
+## Evidence
 
 Preconditions:
 

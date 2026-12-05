@@ -9,6 +9,10 @@ manifest="docs/agent-text.tsv"
 
 scoped() {
     {
+        for f in AGENTS.md CLAUDE.md .cursorrules; do
+            [ -e "$f" ] && printf '%s\n' "$f"
+        done
+        find . -maxdepth 4 -name '*.mdc' -not -path './target/*' 2>/dev/null
         printf '%s\n' README.md architecture.md goal-and-requirements.md
         printf '%s\n' lognotes-core/SPEC.md lognotes-qt/SPEC.md
         find openspec/specs -name '*.md'

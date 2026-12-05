@@ -3,30 +3,7 @@
 The journal is the default view. The caret lands in today's block, and typing, Enter, indentation,
 undo, fences, and the slash menu all operate on ordinary blocks that persist to SQLite.
 
-## Sub-features
-
-- `journal-open` opens the window with the caret in today's block.
-- `journal-type` sends text to the store.
-- `journal-split` splits a block on Enter and keeps the caret in the new block.
-- `journal-navigate` moves the caret between blocks at the first and last line.
-- `journal-indent` indents with Tab, outdents with Shift+Tab, and folds a parent with its chevron.
-- `journal-undo` undoes and redoes edits with Ctrl+Z and Ctrl+Y.
-- `journal-fence` keeps a backtick fence in one block and renders Mermaid and Python fences.
-- `journal-code-command` starts a closed fence from the slash menu's `Code block`, with the caret in
-  its body, and reopens an empty fence by clicking it.
-- `journal-slash` opens the command menu with `/`, filters it, runs a command, and leaves the token
-  on Escape.
-
-## How to get to it (user POV)
-
-- Launch the app. The caret is in today's block.
-- Type text, press Enter, Tab, Shift+Tab, Ctrl+Z, and Ctrl+Y in the block editor.
-- Click a block that is at rest to edit it. Click the chevron to fold its children.
-- Type `` ``` `` in a block to start a fence.
-- Type `/code` and press Enter to start a closed fence without the grave key.
-- Type `/` at the start of a block to open the command menu, then type to filter it.
-
-## Driving it with livetest
+## Evidence
 
 Preconditions:
 

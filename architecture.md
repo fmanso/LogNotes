@@ -138,28 +138,15 @@ loopback-only, token-authenticated, and refuses writes while an editor has unsav
 
 ## Invariants
 
-- A block has exactly one owning page; nesting is a tree within that page and never crosses pages.
-- A page rename rewrites the explicit references in block text in the same action; deleting a page is
-  refused while any block still links to it. Plain mentions are prose, not references.
-- A folded block's children are omitted from the snapshot, and folding is view state: it never enters undo.
-- Block text is canonical for links; the link table is derived and rebuildable from it.
-- What a block looks like is derived from its text: styling never changes a character, and a diagram is
-  named after the content that produced it, so both can be thrown away and recomputed.
-- `scheduled_date` is a calendar date in local time, never a timestamp with a timezone — "the 14th" means
-  the 14th wherever the laptop is.
-- A block whose marker is `DONE` never appears in the scheduled section.
-- A name that is a strict `YYYY-MM-DD` date means that journal day, wherever the name came from.
-- A command that changes several rows lands as one undo step.
-- The scheduled section lists non-`DONE` blocks with a scheduled date up to 7 days ahead, and keeps past
-  dates listed as overdue until they are marked `DONE`. *(The 7-day horizon and the overdue rule are
-  unconfirmed inferences from the maker's wording, recorded the same way in `lognotes`.)*
-- Only the worker thread touches the connection; the UI holds snapshots, and never a handle to the data.
-- One process owns a data folder: an exclusive lock is taken before the store opens, and a second launch
-  reports that LogNotes is already running instead of opening a second writer.
-- A view never renders note rows before the store has opened: an unreadable database shows an error, never
-  an empty journal.
-- The database is the only source of note state; the backups and the log are recovery copies and
-  diagnostics, not a second truth. Deleting the database loses the notes; the newest backup is the way back.
+The behavior invariants are executable. Each is pinned by the test file for its area: `tests/journal.rs`
+(sibling order, splits, undo, journal uniqueness), `tests/pages.rs` (rename rewrites links, delete refuses
+while a link remains, a date name means its day), `tests/folding.rs`, `tests/agenda.rs` (horizon, overdue,
+`DONE` leaves), `tests/references.rs` (links and plain mentions), and the module tests in `markdown.rs`.
+
+Three process rules are not statements about stored data, so no test can assert them: only the worker
+thread touches the connection, one process owns a data folder through an exclusive lock, and a view never
+renders note rows before the store has opened. They are structural, and `scripts/check-architecture.sh`
+holds the crate edge that makes the first one possible.
 
 ## Storage
 

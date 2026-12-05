@@ -3,25 +3,7 @@
 A block can carry a TODO or DONE marker, a scheduled date, or both. Scheduled work appears in an
 agenda section under today's blocks, and completing a task removes it from the agenda.
 
-## Sub-features
-
-- `todo-cycle` marks the focused block TODO with Ctrl+Enter.
-- `schedule-calendar` opens the calendar with Ctrl+Shift+S or `/sch`.
-- `schedule-set` writes the chosen day as the block's scheduled date.
-- `agenda-list` lists today's scheduled work under today's blocks.
-- `agenda-open` clicks an agenda row.
-- `agenda-done` marks the block DONE from the agenda and removes the row.
-- `slash-schedule` schedules through the slash menu and undoes it in one step.
-
-## How to get to it (user POV)
-
-- Put the caret in a block and press Ctrl+Enter.
-- Press Ctrl+Shift+S, or type `/sch` in a block, to open the calendar. Arrow keys move the day.
-- Read the agenda section under today's blocks in the journal.
-- Click the checkbox on an agenda row to complete it.
-- Choose the scheduled command in the slash menu, then accept the calendar.
-
-## Driving it with livetest
+## Evidence
 
 Preconditions:
 

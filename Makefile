@@ -26,9 +26,10 @@ release:
 test:
 	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo test --workspace'
 
-## The rules that prose used to carry: crate edges and the agent-text inventory.
+## The rules that prose used to carry: crate edges, verification labels, and the agent-text inventory.
 check:
 	scripts/check-architecture.sh
+	scripts/check-livetest-labels.sh
 	scripts/agent-text-audit.sh
 
 ## The whole window, driven: typing, links, search, themes. Screenshots land in $TMPDIR/lognotes-livetest.

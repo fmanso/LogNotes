@@ -3,27 +3,7 @@
 The settings page names the database and backup folders, offers a backup and a restore, and exports
 or imports the graph as a Logseq 0.x Markdown folder. Restore saves the previous database first.
 
-## Sub-features
-
-- `settings-open` opens the settings page from the gear and closes with Escape.
-- `settings-paths` names the database file, the backups folder, and the build version.
-- `font-choice` picks the note font and keeps a family that is not installed.
-- `backup-now` writes a backup copy and lists it.
-- `restore-offer` offers a restore and swaps in the chosen graph.
-- `restore-safety` saves the previous database as a pre-restore copy.
-- `export-markdown` writes `journals/` and one file per page.
-- `import-merge` brings in a Logseq day with its marker, schedule, and child.
-- `import-replace` clears the old graph and writes the folder's.
-
-## How to get to it (user POV)
-
-- Click the gear in the header. Press Escape to close.
-- Choose Change… in APPEARANCE, filter the font list, and pick a family.
-- Choose Back up now, then Restore, and confirm.
-- Choose Export and confirm the folder.
-- Choose Import, pick Merge or Replace, and confirm.
-
-## Driving it with livetest
+## Evidence
 
 Preconditions:
 

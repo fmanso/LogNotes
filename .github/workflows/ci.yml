@@ -45,6 +45,7 @@ jobs:
       - name: Repository checks
         run: |
           scripts/check-architecture.sh
+          scripts/check-livetest-labels.sh
           scripts/agent-text-audit.sh
 
       - name: Unit tests

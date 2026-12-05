@@ -4,23 +4,7 @@ The theme button switches the whole window between light and dark, and the choic
 app-owned modal dialog follows the current theme, including rename, import, and export, and it
 re-themes while open.
 
-## Sub-features
-
-- `theme-toggle` switches light and dark from the theme button.
-- `theme-dialog-rename` opens the rename dialog in the current theme and follows a switch.
-- `theme-dialog-import` opens the import mode dialog in the current theme and follows a switch.
-- `theme-dialog-export` opens the export confirmation in the current theme and follows a switch.
-- `theme-dialog-font` opens the note font picker in the current theme and follows a switch.
-- `theme-settings` keeps the settings page legible across a switch.
-
-## How to get to it (user POV)
-
-- Click the sun or moon button in the header.
-- Open a page menu and choose Rename.
-- In settings, choose Export or Import.
-- Watch the dialog stay legible while the theme changes.
-
-## Driving it with livetest
+## Evidence
 
 Preconditions:
 
