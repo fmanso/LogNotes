@@ -38,7 +38,7 @@ fi
 
 fail=0
 listed="$(mktemp)"
-while IFS=$'\t' read -r path bytes _lines _class _action _note; do
+while IFS=$'\t' read -r path bytes _lines class action _note; do
     [ "$path" = "path" ] && continue
     printf '%s\n' "$path" >>"$listed"
     if [ ! -e "$path" ]; then
@@ -46,6 +46,14 @@ while IFS=$'\t' read -r path bytes _lines _class _action _note; do
         fail=1
         continue
     fi
+    case "$class" in
+        restates|enforceable|judgment|contract|generated|procedure|user) ;;
+        *) printf 'FAIL unclassified: %s (class=%s)\n' "$path" "$class"; fail=1 ;;
+    esac
+    case "$action" in
+        keep|trim|delete) ;;
+        *) printf 'FAIL no action: %s (action=%s)\n' "$path" "$action"; fail=1 ;;
+    esac
     now="$(wc -c <"$path")"
     if [ "$now" -ne "$bytes" ]; then
         printf 'FAIL size drift: %s is %s bytes, manifest says %s (run --update after the decision)\n' "$path" "$now" "$bytes"

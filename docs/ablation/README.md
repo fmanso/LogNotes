@@ -39,8 +39,13 @@ because the scaffold was removed after the run.
 4. Audit isolation:
 
    ```bash
+   cp docs/ablation/sessions.tsv /tmp/eval/
    docs/ablation/leak_audit.py /tmp/eval /tmp/eval/sessions.tsv
    ```
 
    It reads the OpenCode session store, prints the docs each run touched, and prints any path outside the
-   run's `repo/` and `target/`.
+   run's `repo/` and `target/`, including a relative `..` or a `cd` that leaves the copy.
+
+The judge calls are manual and use a separate model. Their one-line rationales are in
+`judge-scores.tsv`, keyed by the blind id in `blind.tsv`; the condition mapping is not given to the
+judge.

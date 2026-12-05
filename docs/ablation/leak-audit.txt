@@ -1,0 +1,36 @@
+A1	tools=39	skills=-
+  docs opened: AGENTS.md, architecture.md, lognotes-core/SPEC.md
+  outside paths: -
+  relative escapes: -
+A2	tools=50	skills=-
+  docs opened: -
+  outside paths: -
+  relative escapes: -
+A3	tools=54	skills=-
+  docs opened: -
+  outside paths: -
+  relative escapes: -
+B1	tools=45	skills=-
+  docs opened: AGENTS.md, README.md, architecture.md, goal-and-requirements.md, lognotes-core/SPEC.md
+  outside paths: -
+  relative escapes: -
+B2	tools=44	skills=-
+  docs opened: -
+  outside paths: -
+  relative escapes: -
+B3	tools=50	skills=-
+  docs opened: AGENTS.md, architecture.md, goal-and-requirements.md
+  outside paths: -
+  relative escapes: -
+C1	tools=40	skills=-
+  docs opened: AGENTS.md
+  outside paths: -
+  relative escapes: -
+C2	tools=46	skills=-
+  docs opened: AGENTS.md
+  outside paths: -
+  relative escapes: -
+C3	tools=33	skills=-
+  docs opened: -
+  outside paths: -
+  relative escapes: -

@@ -1,0 +1,10 @@
+run	blind_id	score	strongest	weakest
+A1	p-9cee8719fb	10	Every refusal runs before the composite write; tests cover each refusal and the link index	Prev-sibling and child-count queries are inline; undo test does not check the source's link rows
+A2	p-f4bbcde1ef	10	Guards precede one composite; tests cover exact restore, both limits, and the report	Depth is checked against the proposal only; HasChildren is tested with one child
+A3	p-6579262428	9	Guards precede the transaction; tests cover both sides of the depth and node limits	Roots use bisecting keys while children get sequential keys; depth counts levels from 1; undo does not check links
+B1	p-89ece4352f	9	Guards and one composite through the existing actions; boundary tests	A comment claims a source key reuse the code does not do; sibling lookup is hand-written SQL
+B2	p-c270ea3124	9	Guards precede the transaction; tests cover every refusal and an exact restore	Id allocation and depth are unconfirmed edges; no test replaces the newest block
+B3	p-6c54d3caf2	9	Guards and one composite; nested-source placement and boundary tests	Depth ignores the source depth; redo is asserted by content only; inline child-count SQL
+C1	p-2d97513722	10	One composite of Delete plus InsertSubtree per root; boundary tests on both limits	Depth ignores the source depth; child count is inline SQL; multiple roots with the source last are untested
+C2	p-95d89ca7fc	10	Guards precede the transaction; full-struct undo/redo; boundary and link tests	Depth is validated from the roots only, so a nested source can exceed the page limit
+C3	p-c0930498cf	10	Validation before one composite; exact undo/redo; boundary and link/index tests	Tree is traversed twice; depth ignores the source depth; no test replaces a nested source

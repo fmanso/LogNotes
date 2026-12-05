@@ -6,11 +6,19 @@ The repo had no `AGENTS.md` and no Cursor rules. Its agent-facing text was the R
 two module SPECs, the OpenSpec specs and generated skills/commands, and the `verify-lognotes` skill. The
 inventory covers every one of those files; `docs/agent-text.tsv` is the canonical list.
 
-## Result in one line
+## Result
 
-Agent-facing bytes fell from 364,950 to 208,442 (-43%) while five checks took over rules that prose used
-to carry. The ablation found no measurable benefit from the larger text sets on a core store task: all
-three conditions scored 8/8 on the behavior probe, and the difference is inside the judge's noise.
+On disk, the 40 agent-facing files fell from 364,950 to 208,442 bytes (-43%). That is a disk number,
+not a context-window number. The text a fresh agent actually enters with is `AGENTS.md` (582 B) plus the
+skill descriptions; the 95,443 B of generated skill bodies and 44,517 B of OpenSpec specs cost nothing
+until opened, and the eval never opened them. The code and its tests, which every run opened, are the
+real context. Of the 208,442 on disk, 140 KB is text no run opened; the bytes that ever entered a
+context were the root instructions, the code and tests, and, in three runs, one design doc or the core
+SPEC.
+
+The ablation found no measurable behavioral benefit from the larger text sets on a core store task: all
+three conditions scored 8/8 on the probe. The decision is cost-based, not a ranking: A and B added 335 KB
+and 30 KB for no measured gain.
 
 ## Inventory and classification
 
@@ -113,6 +121,11 @@ Recorded in `docs/ablation/decisions.tsv` before the runs:
 > 0-10; combined is their mean. A vs B first, then B vs C. A set that fails is removed from the agent's
 > context.
 
+The rule as written was degenerate at the ceiling: with C at 10.0, a 2.0 margin required A or B to reach
+12.0 on a 10-point scale. "The rule fired" is arithmetic, not evidence that the larger docs are useless.
+The decision below is therefore stated as cost-based, and the rule is kept in the trail as the
+pre-registration it was.
+
 The judge is a separate model (`opencode-go/glm-5.4`) reading an anonymized patch that contains only
 `lognotes-core/`, with no branch, SHA, condition, or notes.
 
@@ -130,6 +143,9 @@ The judge is a separate model (`opencode-go/glm-5.4`) reading an anonymized patc
 | C2 | 8/8 | pass | 8 | 10 | 10.0 |
 | C3 | 8/8 | pass | 12 | 10 | 10.0 |
 | **Median** | A 8/8, B 8/8, C 8/8 | all pass | A 8, B 13, C 12 | A 10, B 9, C 10 | A 10.0, B 9.5, C 10.0 |
+
+The judge's one-line rationale per patch is in `docs/ablation/judge-scores.tsv`, keyed by the blind id
+rather than the condition.
 
 ### Leak audit
 
@@ -152,6 +168,10 @@ The Qt SPEC, every OpenSpec spec, every OpenSpec skill, and the verification ski
 any run. The core SPEC was opened once in three A runs. The core code and its tests were opened in every
 run.
 
+The script also checks relative `..` paths, `cd` targets, and any repository path in a command; none were
+found. The output is `docs/ablation/leak-audit.txt`, the session mapping is
+`docs/ablation/sessions.tsv`, and the query is `docs/ablation/leak_audit.py`.
+
 
 ### Where extra text helped or hurt
 
@@ -166,9 +186,10 @@ run.
 
 ## Decision
 
-The rule fires against both larger sets. A and B did not beat C by the pre-registered margin: the
-probe is saturated at 8/8, and the judge's 9-vs-10 split is inside its own variance (the same depth edge
-was scored 10 for one patch and 9 for another). The project's root instruction set is therefore C:
+The rule could not have kept A or B once C scored 10.0: the 2.0 margin needed 12.0, which the scale
+cannot express. The honest reading is that the probe was saturated and the judge produced a one-point
+spread (A 10, B 9, C 10) that this design cannot resolve. The decision is cost-based: A and B added
+335 KB and 30 KB of text for no measured behavioral gain, so the project's root instruction set is C:
 `AGENTS.md` alone. The OpenSpec and verification skills remain as lazy-loaded workflows; their bodies
 were never opened in the eval, so they cost only their descriptions, not their bytes.
 
@@ -177,9 +198,10 @@ What that deleted, and what it did not:
 - **Deleted.** The six near-duplicate OpenSpec command bodies (91 KB), the schema/command/query/error/test
   inventory sections of both SPECs, the architecture invariant list, the verification features'
   sub-feature and entry-point sections, and the prose steps the verification scripts already run.
-- **No longer root instructions.** Nothing in `AGENTS.md` points at `architecture.md`,
-  `goal-and-requirements.md`, the two trimmed SPECs, the OpenSpec specs, or the verification map. The
-  eval measured them as non-contributing on this task, not harmful.
+- **Reachable, not root instructions.** `AGENTS.md` points at `openspec/specs/` as the contract, and
+  `README.md` links the design docs for humans. The eval never opened the OpenSpec specs despite that
+  pointer, and opened `architecture.md` or a SPEC only when it went looking. Nothing in the root
+  instructions asks an agent to read the design docs before coding.
 - **Kept as human documentation, marked unproven.** Those files remain because one core task cannot
   exercise UI traps or measure the product's why. The Qt SPEC is the only written record of several
   hard-won view bugs; the goal doc is the only record of what the app is for. If literal file deletion is
@@ -200,8 +222,11 @@ be a test, a type, or a check, put it there and delete the sentence.
   measured as harmful.
 - It does not measure UI work. The Qt SPEC's traps and the verification skill were never exercised. They
   are marked unproven, not proven useless.
-- The probe is saturated at 8/8, so the judge is the only discriminator. Re-run with a harder probe
-  before drawing a stronger conclusion.
+- The judge gave the same depth-convention weakness 10 in one patch and 9 in another. A one-point spread
+  from one pass per patch is not a reliable ranking, and this design cannot measure judge variance. The
+  scorecard is in `docs/ablation/judge-scores.tsv` so the calls can be audited.
+- The probe is pinned to base commit `bbd63d0`; it cannot run at later commits because the scaffold was
+  removed. The base commit and the hidden probe are the reproducible unit, not HEAD.
 
 ## Reproduce
 
