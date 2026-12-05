@@ -46,15 +46,6 @@ pub enum Error {
     #[error("could not consolidate the project: {0}")]
     InvalidConsolidation(String),
 
-    #[error("the block changed while the proposal was open")]
-    BlockChanged { current: String },
-
-    #[error("the block has {0} child blocks; move them out before replacing it")]
-    HasChildren(usize),
-
-    #[error("the proposal cannot be written: {0}")]
-    BadTree(String),
-
     #[error(transparent)]
     Storage(#[from] rusqlite::Error),
 

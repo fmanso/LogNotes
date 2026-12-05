@@ -151,15 +151,6 @@ pub struct JournalDay {
     pub blocks: Vec<BlockRow>,
 }
 
-/// One block a proposal wants created, with everything needed to write it as stored.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NewBlock {
-    pub text: String,
-    pub marker: Option<Marker>,
-    pub scheduled_date: Option<String>,
-    pub children: Vec<NewBlock>,
-}
-
 /// A block exactly as stored, used to restore a deleted subtree.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BlockRecord {
