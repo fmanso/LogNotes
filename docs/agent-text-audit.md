@@ -17,8 +17,8 @@ context were the root instructions, the code and tests, and, in three runs, one 
 SPEC.
 
 The ablation found no measurable behavioral benefit from the larger text sets on a core store task: all
-three conditions scored 8/8 on the probe. The decision is cost-based, not a ranking: A and B added 335 KB
-and 30 KB for no measured gain.
+three conditions scored 8/8 on the probe. The decision is cost-based, not a ranking: A adds 365 KB and B
+adds 29 KB over C for no measured gain.
 
 ## Inventory and classification
 
@@ -188,8 +188,8 @@ found. The output is `docs/ablation/leak-audit.txt`, the session mapping is
 
 The rule could not have kept A or B once C scored 10.0: the 2.0 margin needed 12.0, which the scale
 cannot express. The honest reading is that the probe was saturated and the judge produced a one-point
-spread (A 10, B 9, C 10) that this design cannot resolve. The decision is cost-based: A and B added
-335 KB and 30 KB of text for no measured behavioral gain, so the project's root instruction set is C:
+spread (A 10, B 9, C 10) that this design cannot resolve. The decision is cost-based: A adds 365 KB and B
+adds 29 KB over C for no measured behavioral gain, so the project's root instruction set is C:
 `AGENTS.md` alone. The OpenSpec and verification skills remain as lazy-loaded workflows; their bodies
 were never opened in the eval, so they cost only their descriptions, not their bytes.
 
@@ -215,11 +215,11 @@ be a test, a type, or a check, put it there and delete the sentence.
 
 ## What this does and does not prove
 
-- It proves that on a well-specified core task, the extra 335 KB of docs and skills did not change the
-  behavior probe: every replicate passed every probe. The ticket itself carried the acceptance criteria,
-  so the docs had little room to help. That is a real limitation, and the reason the decision is
-  conservative: it removes text that was measured as non-contributing, not text whose absence was
-  measured as harmful.
+- It proves that on a well-specified core task, the extra 335 KB of docs and skills A carries over B did
+  not change the behavior probe: every replicate passed every probe. The ticket itself carried the
+  acceptance criteria, so the docs had little room to help. That is a real limitation, and the reason the
+  decision is conservative: it removes text that was measured as non-contributing, not text whose absence
+  was measured as harmful.
 - It does not measure UI work. The Qt SPEC's traps and the verification skill were never exercised. They
   are marked unproven, not proven useless.
 - The judge gave the same depth-convention weakness 10 in one patch and 9 in another. A one-point spread
