@@ -1,0 +1,12 @@
+ts	phase	decision	why	evidence	result
+2026-12-05T08:15:00Z	frame	Set three text conditions: A full repo text (365 KB), B domain docs (30 KB), C minimal AGENTS.md (378 B)	make the gradient large enough that a real effect would show	find -name *.md	tests green
+2026-12-05T08:15:00Z	frame	Pre-registered prune rule: drop the larger set unless its median combined score beats the next smaller by 2.0 of 10, with no lower probe median	decide before seeing the scores	docs/agent-text-audit.md	pre-registered
+2026-12-05T08:22:00Z	harness	Seeded ReplaceBlock, Replaced, NewBlock, three errors, and a stub at bbd63d0, then froze it for all copies	one code baseline, text is the only variable	commit bbd63d0	one base
+2026-12-05T08:25:00Z	harness	Calibrated the hidden probe against the known-good implementation from 883b0b6	prove the gate is not blank	docs/ablation/probe_replace_tree.rs	8/8 good, 3/8 stub
+2026-12-05T08:33:00Z	run	Ran 3 fresh isolated replicates per condition, no doc pointer in the ticket, 9 total	task must not tell the agent where to read	docs/ablation/task.md	9 completed
+2026-12-05T08:34:00Z	run	Audited every tool call for paths outside the run copy	verify which files were opened, not what sat in the prompt	docs/ablation/leak_audit.py	no leaks
+2026-12-05T08:40:00Z	score	Every replicate passed 8/8 probe and the baseline suite; judge medians A 10, B 9, C 10	the probe ceiling left the judge as the only discriminator	docs/agent-text-audit.md	saturated
+2026-12-05T08:42:00Z	decide	Apply the rule: C wins, A and B do not beat it by 2.0	no measured benefit from the larger sets	docs/agent-text-audit.md	keep C
+2026-12-05T08:42:00Z	decide	Delete duplicate and restating text, leave the unexercised human docs in place and mark them unproven	one core task cannot measure UI traps or the product why	commit a744cb6, docs/agent-text-audit.md	-43% bytes
+2026-12-05T08:42:00Z	enforce	Move four rules into checks: crate edges, Store not Sync, livetest labels, doc links, plus the inventory	prose a script can carry should fail a build	scripts/check-*.sh, scripts/agent-text-audit.sh	make check green
+2026-12-05T08:45:00Z	cleanup	Removed the ablation scaffold from the shipping tree so the audit adds no feature	the eval base is a tag, not product code	commit 63c346d	workspace tests green
