@@ -35,6 +35,9 @@ fn main() {
         if args.iter().any(|argument| argument == "--livetest-error") {
             livetest::run_error();
         }
+        if args.iter().any(|argument| argument == "--livetest-scroll") {
+            livetest::run_scroll();
+        }
     }
 
     let path = database_path();

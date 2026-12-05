@@ -2050,6 +2050,114 @@ fn row_with(needle: &str) -> i32 {
 
 /// Waits until `settled` holds, giving up after a few seconds. Every save rebuilds the model, so a read
 /// taken mid-rebuild can see a delegate that is not there yet.
+pub fn run_scroll() -> ! {
+    let root = std::env::temp_dir().join("lognotes-livetest-scroll");
+    let shots = root.join("shots");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&shots).expect("create the scroll directory");
+    let database = root.join("lognotes.db");
+    {
+        let mut store = Store::open(&database).expect("seed the scroll store");
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let page = store.ensure_journal_page(&today).expect("today");
+        for index in 0..60 {
+            store
+                .insert_block(
+                    page,
+                    None,
+                    &format!("block {index} with enough text to take a full line"),
+                )
+                .expect("a block");
+        }
+        for back in [1u64, 2, 3, 4, 5, 20] {
+            let date = (chrono::Local::now().date_naive() - chrono::Days::new(back))
+                .format("%Y-%m-%d")
+                .to_string();
+            let day = store.ensure_journal_page(&date).expect("an older day");
+            store
+                .insert_block(day, None, &format!("older day {back}"))
+                .expect("a block");
+        }
+    }
+    crate::journal::set_database_path(database);
+
+    let _app = QGuiApplication::new();
+    let mut engine = QQmlApplicationEngine::new();
+    let attached = match engine.as_mut() {
+        Some(mut engine) => {
+            engine.as_mut().load(&QUrl::from(MAIN_QML));
+            driver::wait_ms(900);
+            driver::attach(&engine)
+        }
+        None => false,
+    };
+    assert!(attached, "the QML window did not load");
+
+    let mut failures = 0u32;
+    let mut check = |label: &str, ok: bool, detail: String| {
+        println!(
+            "{} {label}: {detail}",
+            if ok { "PASS" } else { "FAIL" }
+        );
+        if !ok {
+            failures += 1;
+        }
+    };
+    let shot = |name: &str| {
+        let path = shots.join(format!("{name}.png"));
+        let saved = driver::save_png(&QString::from(path.to_string_lossy().as_ref()));
+        println!(
+            "shot {name}: {} ({})",
+            if saved { "ok" } else { "FAILED" },
+            path.display()
+        );
+    };
+
+    wait_until(|| driver::journal_ready());
+    driver::settle();
+    shot("scroll-01-open");
+    let rows = driver::row_count();
+    check("the seeded journal scrolls", rows > 20, format!("rows={rows}"));
+
+    let loaded_before = driver::journal_property(&QString::from("loaded_days")).to_string();
+    let rev_before = driver::journal_property(&QString::from("revision")).to_string();
+    driver::scroll_to_end();
+    let before = driver::scroll_y(&QString::from("column"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("loaded_days")).to_string() != loaded_before
+    });
+    let mut samples = Vec::new();
+    for _ in 0..8 {
+        driver::wait_ms(100);
+        samples.push((
+            driver::journal_property(&QString::from("revision")).to_string(),
+            driver::journal_property(&QString::from("loaded_days")).to_string(),
+            driver::scroll_y(&QString::from("column")) as i64,
+        ));
+    }
+    let after = driver::scroll_y(&QString::from("column"));
+    let rev_after = driver::journal_property(&QString::from("revision")).to_string();
+    shot("scroll-02-after-load");
+    check(
+        "loading an older chunk keeps the scroll position",
+        after > before * 0.5,
+        format!("before={before} after={after} loaded={loaded_before} rows={rows}"),
+    );
+    let revs: std::collections::BTreeSet<_> = samples.iter().map(|(r, _, _)| r.clone()).collect();
+    check(
+        "the bottom does not loop revisions",
+        revs.len() <= 2,
+        format!("rev_before={rev_before} rev_after={rev_after} samples={samples:?}"),
+    );
+    check(
+        "older written days are appended without a reset",
+        driver::row_count() > rows,
+        format!("rows_before={rows} rows_after={}", driver::row_count()),
+    );
+
+    std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+
 fn wait_until(settled: impl Fn() -> bool) {
     for _ in 0..30 {
         if settled() {

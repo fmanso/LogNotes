@@ -435,6 +435,19 @@ bool lognotes_scroll_to_end() {
     return QMetaObject::invokeMethod(columns.first(), "positionViewAtEnd");
 }
 
+double lognotes_scroll_y(const QString& name) {
+    auto* w = window();
+    if (!w) {
+        return -1.0;
+    }
+    QList<QQuickItem*> matches;
+    collect_named(w->contentItem(), name, matches);
+    if (matches.isEmpty()) {
+        return -1.0;
+    }
+    return matches.first()->property("contentY").toDouble();
+}
+
 bool lognotes_close() {
     auto* w = window();
     return w ? w->close() : false;
