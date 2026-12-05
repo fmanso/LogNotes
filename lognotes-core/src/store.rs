@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 use chrono::{Days, Local, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::ai::{MAX_DEPTH, MAX_NODES};
 use crate::error::{Error, Result};
 use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
 use crate::markdown::LinkKind;
 use crate::model::{
-    AgendaRow, BlockHit, BlockRecord, BlockRow, JournalDay, Marker, Page, PageKind, ReferenceKind,
-    ReferenceRow, Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRecord, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind,
+    ReferenceKind, ReferenceRow, Renamed, SearchResults,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -170,6 +171,23 @@ type RawBlock = (
     Option<String>,
     bool,
 );
+
+/// A request to swap one block for a tree of new blocks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplaceBlock {
+    pub block_id: i64,
+    /// The text the proposal was built from. A mismatch means the block changed under the sheet.
+    pub base_content: String,
+    pub roots: Vec<NewBlock>,
+}
+
+/// What a completed replacement wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub block_id: i64,
+    pub first_id: Option<i64>,
+    pub inserted: usize,
+}
 
 pub struct Store {
     conn: Connection,
@@ -1636,6 +1654,63 @@ impl Store {
         Ok(out)
     }
 
+    /// Replace one block with a tree of blocks in a single undo step.
+    ///
+    /// The new rows land after the source and the source is deleted last, so no id the history still
+    /// references is handed out again.
+    pub fn replace_block_with_tree(&mut self, request: &ReplaceBlock) -> Result<Replaced> {
+        let source = block_record(&self.conn, request.block_id)?;
+        if source.content != request.base_content {
+            return Err(Error::BlockChanged {
+                current: source.content,
+            });
+        }
+        let children = direct_children(&self.conn, request.block_id)?;
+        if !children.is_empty() {
+            return Err(Error::HasChildren(children.len()));
+        }
+        validate_tree(&request.roots)?;
+
+        let next = self.next_sibling_key(source.page_id, source.parent_id, &source.order_key)?;
+
+        let tx = self.conn.transaction()?;
+        let mut inverses: Vec<Action> = Vec::new();
+        let mut inserted = 0;
+        let mut first_id = None;
+        let mut prev = Some(source.order_key.clone());
+
+        for root in &request.roots {
+            let key = key_between(prev.as_deref(), next.as_deref())?;
+            let id = insert_tree(
+                &tx,
+                source.page_id,
+                source.parent_id,
+                &key,
+                root,
+                &mut inverses,
+                &mut inserted,
+            )?;
+            first_id.get_or_insert(id);
+            prev = Some(key);
+        }
+
+        inverses.push(apply_action(
+            &tx,
+            &Action::Delete {
+                block_id: request.block_id,
+            },
+        )?);
+        tx.commit()?;
+        inverses.reverse();
+        self.undo.push(Action::Composite(inverses));
+        self.redo.clear();
+
+        Ok(Replaced {
+            block_id: request.block_id,
+            first_id,
+            inserted,
+        })
+    }
 
     /// Delete a block and everything under it. One undo step restores the whole subtree.
     pub fn delete_block(&mut self, block_id: i64) -> Result<()> {
@@ -2584,6 +2659,67 @@ fn append_child(
         None,
         inverses,
     )
+}
+
+fn insert_tree(
+    conn: &Connection,
+    page_id: i64,
+    parent_id: Option<i64>,
+    order_key: &str,
+    node: &NewBlock,
+    inverses: &mut Vec<Action>,
+    inserted: &mut usize,
+) -> Result<i64> {
+    let id = insert_block_at(
+        conn,
+        page_id,
+        parent_id,
+        order_key,
+        &node.text,
+        node.marker,
+        node.scheduled_date.clone(),
+        inverses,
+    )?;
+    *inserted += 1;
+    for child in &node.children {
+        let last = last_child_key(conn, id)?;
+        let key = key_between(last.as_deref(), None)?;
+        insert_tree(conn, page_id, Some(id), &key, child, inverses, inserted)?;
+    }
+    Ok(id)
+}
+
+fn validate_tree(roots: &[NewBlock]) -> Result<()> {
+    if roots.is_empty() {
+        return Err(Error::BadTree("no blocks to write".to_string()));
+    }
+    let mut total = 0;
+    for root in roots {
+        validate_node(root, 0, &mut total)?;
+    }
+    Ok(())
+}
+
+fn validate_node(node: &NewBlock, depth: usize, total: &mut usize) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(Error::BadTree(format!("deeper than {MAX_DEPTH} levels")));
+    }
+    if node.text.trim().is_empty() {
+        return Err(Error::BadTree("a block has no text".to_string()));
+    }
+    if let Some(date) = &node.scheduled_date
+        && !is_date_name(date)
+    {
+        return Err(Error::BadTree(format!("{date} is not a date")));
+    }
+    *total += 1;
+    if *total > MAX_NODES {
+        return Err(Error::BadTree(format!("more than {MAX_NODES} blocks")));
+    }
+    for child in &node.children {
+        validate_node(child, depth + 1, total)?;
+    }
+    Ok(())
 }
 
 fn update_block_content(

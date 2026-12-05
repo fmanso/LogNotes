@@ -8,6 +8,7 @@
 //! dependency.
 
 mod agent;
+mod ai;
 mod backup;
 mod bridge;
 mod diagnostics;

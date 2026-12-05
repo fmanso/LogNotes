@@ -5,6 +5,7 @@
 //!
 //! See `lognotes-core/SPEC.md` for the contract this implements.
 
+pub mod ai;
 pub mod code;
 mod error;
 pub mod export;
@@ -15,15 +16,19 @@ pub mod project;
 mod store;
 mod text;
 
+pub use ai::{
+    ChatRequest, Config, ConfigError, DumpProposal, FetchError, JsonMode, Line, Message, ParsedDump,
+    ParseError, Role, Session, SourceError,
+};
 pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};
 pub use model::{
-    AgendaRow, BlockHit, BlockRow, JournalDay, Marker, Page, PageKind, ReferenceKind, ReferenceRow,
-    Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind, ReferenceKind,
+    ReferenceRow, Renamed, SearchResults,
 };
 pub use order::key_between;
 pub use project::{
     BlockRef, Brief, BriefItem, ConsolidationRequest, ConsolidationResult, DigestInfo,
     ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate, TimelineEntry,
 };
-pub use store::{Store, is_date_name};
+pub use store::{ReplaceBlock, Replaced, Store, is_date_name};
