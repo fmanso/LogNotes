@@ -18,12 +18,12 @@ mod text;
 pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};
 pub use model::{
-    AgendaRow, BlockHit, BlockRow, JournalDay, Marker, Page, PageKind, ReferenceKind, ReferenceRow,
-    Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind, ReferenceKind,
+    ReferenceRow, Renamed, SearchResults,
 };
 pub use order::key_between;
 pub use project::{
     BlockRef, Brief, BriefItem, ConsolidationRequest, ConsolidationResult, DigestInfo,
     ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate, TimelineEntry,
 };
-pub use store::{Store, is_date_name};
+pub use store::{MAX_DEPTH, MAX_NODES, ReplaceBlock, Replaced, Store, is_date_name};

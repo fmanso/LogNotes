@@ -14,8 +14,8 @@ use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
 use crate::markdown::LinkKind;
 use crate::model::{
-    AgendaRow, BlockHit, BlockRecord, BlockRow, JournalDay, Marker, Page, PageKind, ReferenceKind,
-    ReferenceRow, Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRecord, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind,
+    ReferenceKind, ReferenceRow, Renamed, SearchResults,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -171,6 +171,34 @@ type RawBlock = (
     bool,
 );
 
+/// A request to swap one block for a tree of new blocks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplaceBlock {
+    pub block_id: i64,
+    /// The text the proposal was built from. A mismatch means the block changed under the sheet.
+    pub base_content: String,
+    pub roots: Vec<NewBlock>,
+}
+
+/// What a completed replacement wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub block_id: i64,
+    pub first_id: Option<i64>,
+    pub inserted: usize,
+}
+
+/// A proposal may not nest deeper than this.
+pub const MAX_DEPTH: usize = 8;
+/// A proposal may not carry more blocks than this.
+pub const MAX_NODES: usize = 200;
+
+/// The store is single-threaded by contract: created, used, and dropped on one thread.
+///
+/// ```compile_fail
+/// fn assert_sync<T: Sync>() {}
+/// assert_sync::<lognotes_core::Store>();
+/// ```
 pub struct Store {
     conn: Connection,
     undo: Vec<Action>,
@@ -1636,6 +1664,11 @@ impl Store {
         Ok(out)
     }
 
+
+    /// Replace one block with a tree of blocks in a single undo step.
+    pub fn replace_block_with_tree(&mut self, _request: &ReplaceBlock) -> Result<Replaced> {
+        Err(Error::BadTree("not implemented".to_string()))
+    }
 
     /// Delete a block and everything under it. One undo step restores the whole subtree.
     pub fn delete_block(&mut self, block_id: i64) -> Result<()> {

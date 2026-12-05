@@ -42,6 +42,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Repository checks
+        run: |
+          scripts/check-architecture.sh
+          scripts/agent-text-audit.sh
+
       - name: Unit tests
         run: cargo test --workspace --jobs 2
 

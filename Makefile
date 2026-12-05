@@ -12,7 +12,7 @@ LIVETEST = QSG_RENDER_LOOP=basic $(JOBS) cargo run -p lognotes-qt --features dri
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH := $(shell uname -m)
 
-.PHONY: build release test livetest run dist
+.PHONY: build release test check livetest run dist
 
 ## Build the app (debug).
 build:
@@ -25,6 +25,11 @@ release:
 ## Every unit test, core and bridge.
 test:
 	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo test --workspace'
+
+## The rules that prose used to carry: crate edges and the agent-text inventory.
+check:
+	scripts/check-architecture.sh
+	scripts/agent-text-audit.sh
 
 ## The whole window, driven: typing, links, search, themes. Screenshots land in $TMPDIR/lognotes-livetest.
 livetest:
