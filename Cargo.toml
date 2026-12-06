@@ -6,3 +6,6 @@ members = ["lognotes-core", "lognotes-qt", "lognotes-mcp"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
+
+[workspace.lints.rust]
+unfulfilled_lint_expectations = "deny"

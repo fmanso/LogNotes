@@ -12,7 +12,7 @@ LIVETEST = QSG_RENDER_LOOP=basic $(JOBS) cargo run -p lognotes-qt --features dri
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH := $(shell uname -m)
 
-.PHONY: build release test livetest run dist
+.PHONY: build release test lint livetest run dist
 
 ## Build the app (debug).
 build:
@@ -25,6 +25,10 @@ release:
 ## Every unit test, core and bridge.
 test:
 	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo test --workspace'
+
+## Clippy over every target, with the rules of [workspace.lints]; the driver feature adds the window harness.
+lint:
+	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo clippy --workspace --all-targets && $(JOBS) cargo clippy --workspace --all-targets --features lognotes-qt/driver'
 
 ## The whole window, driven: typing, links, search, themes. Screenshots land in $TMPDIR/lognotes-livetest.
 livetest:

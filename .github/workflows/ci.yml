@@ -42,6 +42,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Lints
+        run: |
+          cargo clippy --workspace --all-targets --jobs 2
+          cargo clippy --workspace --all-targets --features lognotes-qt/driver --jobs 2
+
       - name: Unit tests
         run: cargo test --workspace --jobs 2
 
