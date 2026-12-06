@@ -1,0 +1,22 @@
+#!/bin/sh
+# Lints the crates of the staged Rust files with the workspace rules before a commit.
+# CI lints the whole workspace; this only keeps the failure in the commit that caused it.
+set -e
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+
+if echo "$staged" | grep -qx 'Cargo.toml'; then
+	crates='lognotes-core lognotes-qt lognotes-mcp'
+else
+	crates=$(echo "$staged" | grep -E '^lognotes-[a-z]+/.*\.(rs|toml)$' | cut -d/ -f1 | sort -u)
+fi
+
+[ -n "$crates" ] || exit 0
+
+for crate in $crates; do
+	cargo clippy -p "$crate" --all-targets
+done
+
+if echo "$crates" | grep -qx lognotes-qt; then
+	cargo clippy -p lognotes-qt --all-targets --features driver
+fi
