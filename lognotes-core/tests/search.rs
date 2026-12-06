@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 //! The quick switcher's query: pages by name first, then blocks by their text.
 
 use lognotes_core::Store;

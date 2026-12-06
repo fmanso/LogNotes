@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 //! Behaviour the journal outliner depends on: ordering, structural edits, and an undo history that
 //! matches what the user did rather than what the code did.
 

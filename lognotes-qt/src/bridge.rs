@@ -322,6 +322,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
 

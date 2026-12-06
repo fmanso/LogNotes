@@ -761,6 +761,7 @@ fn find(text: &str, from: usize, to: usize, needle: &str) -> Option<usize> {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
 

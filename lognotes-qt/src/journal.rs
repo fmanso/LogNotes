@@ -2796,6 +2796,7 @@ fn chunk_from(start: &str, count: u32) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
     use lognotes_core::Store;

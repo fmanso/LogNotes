@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 //! The agenda rule from `lognotes`: TODO/DOING within a horizon, overdue kept, DONE gone.
 
 use lognotes_core::{Marker, Store};

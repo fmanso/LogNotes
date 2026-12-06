@@ -411,6 +411,7 @@ fn reference_json(reference: &ReferenceRow) -> Value {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
     use lognotes_core::Store;

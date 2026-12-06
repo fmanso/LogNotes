@@ -1,3 +1,5 @@
+#![expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
+
 use chrono::{Days, Local, NaiveDate};
 use lognotes_core::project::{
     AGENT_PREFIX, DIGEST_HEADING, LAST_CONSOLIDATED_PREFIX, TIMELINE_HEADING,

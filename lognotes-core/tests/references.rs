@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 //! Links, tags and references: the derived rows must follow the text, never lead it.
 
 use lognotes_core::{Marker, PageKind, ReferenceKind, Store};

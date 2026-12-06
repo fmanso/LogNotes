@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 //! The sidebar's two lists and the app's own settings: starred pages, recently opened pages, and the theme.
 
 use lognotes_core::Store;
