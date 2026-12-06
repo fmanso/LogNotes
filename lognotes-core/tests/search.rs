@@ -1,4 +1,3 @@
-#![expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 //! The quick switcher's query: pages by name first, then blocks by their text.
 
 use lognotes_core::Store;
@@ -8,21 +7,21 @@ fn store() -> Store {
 }
 
 fn write(store: &mut Store, day: &str, content: &str) -> i64 {
-    let page = store.ensure_journal_page(day).unwrap();
-    let block = store.insert_block(page, None, content).unwrap();
-    store.update_content(block, content).unwrap();
+    let page = store.ensure_journal_page(day).expect("store.ensure_journal_page");
+    let block = store.insert_block(page, None, content).expect("store.insert_block");
+    store.update_content(block, content).expect("store.update_content");
     block
 }
 
 #[test]
 fn pages_rank_exact_then_prefix_then_anywhere() {
     let mut store = store();
-    store.ensure_page("project").unwrap();
-    store.ensure_page("project notes").unwrap();
-    store.ensure_page("My Project").unwrap();
-    store.ensure_page("unrelated").unwrap();
+    store.ensure_page("project").expect("store.ensure_page");
+    store.ensure_page("project notes").expect("store.ensure_page");
+    store.ensure_page("My Project").expect("store.ensure_page");
+    store.ensure_page("unrelated").expect("store.ensure_page");
 
-    let found = store.search("project", 10, 10).unwrap();
+    let found = store.search("project", 10, 10).expect("store.search");
     let names: Vec<&str> = found.pages.iter().map(|page| page.name.as_str()).collect();
 
     // Exact first, then the name that starts with it, then the one that merely contains it.
@@ -33,11 +32,11 @@ fn pages_rank_exact_then_prefix_then_anywhere() {
 fn a_page_search_is_capped() {
     let mut store = store();
     for index in 0..6 {
-        store.ensure_page(&format!("note {index}")).unwrap();
+        store.ensure_page(&format!("note {index}")).expect("store.ensure_page");
     }
-    store.ensure_journal_page("2026-04-13").unwrap();
+    store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
 
-    let found = store.search("note", 4, 10).unwrap();
+    let found = store.search("note", 4, 10).expect("store.search");
 
     assert_eq!(found.pages.len(), 4, "the list is capped, not the index");
     assert!(found.pages.iter().all(|page| page.name.starts_with("note")));
@@ -46,10 +45,10 @@ fn a_page_search_is_capped() {
 #[test]
 fn a_written_day_is_found_by_its_date() {
     let mut store = store();
-    store.ensure_journal_page("2026-04-13").unwrap();
-    store.ensure_page("notes").unwrap();
+    store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
+    store.ensure_page("notes").expect("store.ensure_page");
 
-    let found = store.search("2026-04", 5, 10).unwrap();
+    let found = store.search("2026-04", 5, 10).expect("store.search");
     let names: Vec<&str> = found.pages.iter().map(|page| page.name.as_str()).collect();
 
     assert_eq!(names, ["2026-04-13"], "a date is a name, so the switcher can find it");
@@ -60,7 +59,7 @@ fn a_half_typed_word_already_matches_block_text() {
     let mut store = store();
     let block = write(&mut store, "2026-04-13", "call the plumber about the boiler");
 
-    let found = store.search("plumb", 5, 20).unwrap();
+    let found = store.search("plumb", 5, 20).expect("store.search");
 
     assert_eq!(found.blocks.len(), 1);
     assert_eq!(found.blocks[0].block.id, block);
@@ -73,17 +72,17 @@ fn words_inside_a_block_match_too() {
     let mut store = store();
     write(&mut store, "2026-04-13", "the boiler needs a service");
 
-    assert_eq!(store.search("boiler", 5, 20).unwrap().blocks.len(), 1);
-    assert_eq!(store.search("service", 5, 20).unwrap().blocks.len(), 1);
+    assert_eq!(store.search("boiler", 5, 20).expect("store.search").blocks.len(), 1);
+    assert_eq!(store.search("service", 5, 20).expect("store.search").blocks.len(), 1);
 }
 
 #[test]
 fn a_block_hit_says_which_page_it_lives_on() {
     let mut store = store();
-    let page = store.ensure_page("Reading list").unwrap();
-    store.insert_block(page, None, "finish the search chapter").unwrap();
+    let page = store.ensure_page("Reading list").expect("store.ensure_page");
+    store.insert_block(page, None, "finish the search chapter").expect("store.insert_block");
 
-    let found = store.search("chapter", 5, 20).unwrap();
+    let found = store.search("chapter", 5, 20).expect("store.search");
 
     assert_eq!(found.blocks.len(), 1);
     assert_eq!(found.blocks[0].page_name, "Reading list");
@@ -95,7 +94,7 @@ fn nothing_matching_is_an_empty_answer_not_an_error() {
     let mut store = store();
     write(&mut store, "2026-04-13", "hello");
 
-    let found = store.search("zeppelin", 5, 20).unwrap();
+    let found = store.search("zeppelin", 5, 20).expect("store.search");
 
     assert!(found.pages.is_empty());
     assert!(found.blocks.is_empty());
@@ -106,7 +105,7 @@ fn an_empty_query_finds_nothing() {
     let mut store = store();
     write(&mut store, "2026-04-13", "hello");
 
-    let found = store.search("   ", 5, 20).unwrap();
+    let found = store.search("   ", 5, 20).expect("store.search");
 
     assert!(found.pages.is_empty() && found.blocks.is_empty());
 }
@@ -117,7 +116,7 @@ fn a_long_block_is_shown_as_a_window_around_the_match() {
     let long = format!("{}needle{}", "word ".repeat(40), " tail".repeat(40));
     write(&mut store, "2026-04-13", &long);
 
-    let found = store.search("needle", 5, 20).unwrap();
+    let found = store.search("needle", 5, 20).expect("store.search");
     let snippet = &found.blocks[0].snippet;
 
     assert!(snippet.contains("needle"));
@@ -128,10 +127,10 @@ fn a_long_block_is_shown_as_a_window_around_the_match() {
 #[test]
 fn a_block_remembers_the_page_it_belongs_to() {
     let mut store = store();
-    let page = store.ensure_page("My Project").unwrap();
-    let block = store.insert_block(page, None, "a note").unwrap();
+    let page = store.ensure_page("My Project").expect("store.ensure_page");
+    let block = store.insert_block(page, None, "a note").expect("store.insert_block");
 
-    assert_eq!(store.page_of_block(block).unwrap().id, page);
+    assert_eq!(store.page_of_block(block).expect("store.page_of_block").id, page);
 }
 
 #[test]

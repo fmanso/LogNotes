@@ -322,7 +322,6 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
 
@@ -458,14 +457,14 @@ mod tests {
             "lognotes-agent-{}.json",
             std::process::id()
         ));
-        write_control(&path, 1234, "token").unwrap();
-        let body = std::fs::read_to_string(&path).unwrap();
+        write_control(&path, 1234, "token").expect("write_control");
+        let body = std::fs::read_to_string(&path).expect("std::fs::read_to_string");
         assert!(body.contains("\"port\":1234"));
         assert!(body.contains("\"token\":\"token\""));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            let mode = std::fs::metadata(&path).expect("std::fs::metadata").permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_file(path);

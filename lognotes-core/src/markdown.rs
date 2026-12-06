@@ -761,7 +761,6 @@ fn find(text: &str, from: usize, to: usize, needle: &str) -> Option<usize> {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
 
@@ -988,7 +987,7 @@ mod tests {
     fn a_click_resolves_to_the_link_under_it() {
         let text = "see [[My Project]] now";
 
-        let hit = link_at(text, text.find("My").unwrap()).expect("inside the link");
+        let hit = link_at(text, text.find("My").expect("text.find")).expect("inside the link");
         assert_eq!(hit.target, "My Project");
         assert!(link_at(text, 1).is_none(), "plain text is not a link");
     }
@@ -1036,12 +1035,12 @@ mod tests {
 
         assert!(in_fence(text, 0), "the line that opens it is inside");
         assert!(
-            in_fence(text, text.find("graph").unwrap()),
+            in_fence(text, text.find("graph").expect("text.find")),
             "so is its body"
         );
-        assert!(in_fence(text, text.find("A -->").unwrap()));
+        assert!(in_fence(text, text.find("A -->").expect("text.find")));
         assert!(
-            !in_fence(text, text.rfind("```").unwrap()),
+            !in_fence(text, text.rfind("```").expect("text.rfind")),
             "the closing line is not"
         );
         assert!(!in_fence("just a note", 3));

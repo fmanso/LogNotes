@@ -2796,7 +2796,6 @@ fn chunk_from(start: &str, count: u32) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
     use lognotes_core::Store;
@@ -3008,10 +3007,10 @@ mod tests {
     }
 
     fn blocks(store: &Store, date: &str) -> Vec<String> {
-        let page = store.journal_page(date).unwrap().expect("day exists");
+        let page = store.journal_page(date).expect("store.journal_page").expect("day exists");
         store
             .page_blocks(page.id)
-            .unwrap()
+            .expect("page_blocks")
             .into_iter()
             .map(|block| block.content)
             .collect()
@@ -3022,8 +3021,8 @@ mod tests {
     #[test]
     fn a_slash_command_writes_its_text_and_its_state_in_one_command() {
         let mut store = session();
-        let day = store.ensure_journal_page("2026-04-13").unwrap();
-        let block = store.insert_block(day, None, "order filament /todo").unwrap() as i32;
+        let day = store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
+        let block = store.insert_block(day, None, "order filament /todo").expect("store.insert_block") as i32;
 
         run_command(
             &mut store,
@@ -3033,13 +3032,13 @@ mod tests {
                 text: "order filament".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["order filament"]);
-        assert_eq!(store.page_blocks(day).unwrap()[0].marker, Some(Marker::Todo));
+        assert_eq!(store.page_blocks(day).expect("store.page_blocks")[0].marker, Some(Marker::Todo));
 
-        run_command(&mut store, Command::Undo).unwrap();
+        run_command(&mut store, Command::Undo).expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["order filament /todo"]);
-        assert_eq!(store.page_blocks(day).unwrap()[0].marker, None);
+        assert_eq!(store.page_blocks(day).expect("store.page_blocks")[0].marker, None);
 
         run_command(
             &mut store,
@@ -3049,8 +3048,8 @@ mod tests {
                 text: "order filament /scheduled".into(),
             },
         )
-        .unwrap();
-        let row = &store.page_blocks(day).unwrap()[0];
+        .expect("run_command");
+        let row = &store.page_blocks(day).expect("store.page_blocks")[0];
         assert_eq!(row.content, "order filament /scheduled");
         assert_eq!(row.scheduled_date.as_deref(), Some("2026-04-14"));
     }
@@ -3060,9 +3059,9 @@ mod tests {
     #[test]
     fn a_day_shown_as_a_page_carries_its_date_and_no_star() {
         let mut store = session();
-        let day = store.ensure_journal_page("2026-04-13").unwrap();
-        store.insert_block(day, None, "written that day").unwrap();
-        store.set_favourite(day, true).unwrap();
+        let day = store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
+        store.insert_block(day, None, "written that day").expect("store.insert_block");
+        store.set_favourite(day, true).expect("store.set_favourite");
 
         let mut diagrams = Diagrams::default();
         let outcome = snapshot(
@@ -3087,7 +3086,7 @@ mod tests {
     #[test]
     fn a_named_page_has_no_date_in_its_header() {
         let mut store = session();
-        store.ensure_page("My Project").unwrap();
+        store.ensure_page("My Project").expect("store.ensure_page");
 
         let mut diagrams = Diagrams::default();
         let outcome = snapshot(
@@ -3112,7 +3111,7 @@ mod tests {
                 text: "hello".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
 
         assert_eq!(blocks(&store, "2026-04-13"), ["hello"]);
     }
@@ -3126,9 +3125,9 @@ mod tests {
                 name: "Fresh Page".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
 
-        let page = store.page_by_name("Fresh Page").unwrap().expect("created");
+        let page = store.page_by_name("Fresh Page").expect("store.page_by_name").expect("created");
         assert_eq!(
             page.kind,
             lognotes_core::PageKind::Page,
@@ -3145,7 +3144,7 @@ mod tests {
                 name: "Fresh Page".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
         run_command(
             &mut store,
             Command::Materialize {
@@ -3153,10 +3152,10 @@ mod tests {
                 text: "first note".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
 
-        let page = store.page_by_name("Fresh Page").unwrap().expect("created");
-        let blocks = store.page_blocks(page.id).unwrap();
+        let page = store.page_by_name("Fresh Page").expect("store.page_by_name").expect("created");
+        let blocks = store.page_blocks(page.id).expect("store.page_blocks");
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].content, "first note");
     }
@@ -3171,11 +3170,11 @@ mod tests {
                 text: "helloworld".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
         let id = store
             .journal_page("2026-04-13")
-            .unwrap()
-            .map(|page| store.page_blocks(page.id).unwrap()[0].id as i32)
+            .expect("journal_page")
+            .map(|page| store.page_blocks(page.id).expect("store.page_blocks")[0].id as i32)
             .expect("a block exists");
 
         run_command(
@@ -3187,7 +3186,7 @@ mod tests {
                 offset: 5,
             },
         )
-        .unwrap();
+        .expect("run_command");
 
         // Pre-setting the left half before splitting would leave an empty tail instead of "world".
         assert_eq!(blocks(&store, "2026-04-13"), ["hello", "world"]);
@@ -3203,11 +3202,11 @@ mod tests {
                 text: "hello".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
         let id = store
             .journal_page("2026-04-13")
-            .unwrap()
-            .map(|page| store.page_blocks(page.id).unwrap()[0].id as i32)
+            .expect("journal_page")
+            .map(|page| store.page_blocks(page.id).expect("store.page_blocks")[0].id as i32)
             .expect("a block exists");
 
         run_command(
@@ -3219,7 +3218,7 @@ mod tests {
                 offset: 5,
             },
         )
-        .unwrap();
+        .expect("run_command");
 
         assert_eq!(blocks(&store, "2026-04-13"), ["hello", ""]);
     }
@@ -3237,7 +3236,7 @@ mod tests {
                 offset: 5,
             },
         )
-        .unwrap();
+        .expect("run_command");
 
         assert_eq!(blocks(&store, "2026-04-13"), ["hello", "world"]);
     }
@@ -3252,11 +3251,11 @@ mod tests {
                 text: "hello".into(),
             },
         )
-        .unwrap();
+        .expect("run_command");
         let id = store
             .journal_page("2026-04-13")
-            .unwrap()
-            .map(|page| store.page_blocks(page.id).unwrap()[0].id as i32)
+            .expect("journal_page")
+            .map(|page| store.page_blocks(page.id).expect("store.page_blocks")[0].id as i32)
             .expect("a block exists");
         run_command(
             &mut store,
@@ -3267,12 +3266,12 @@ mod tests {
                 offset: 5,
             },
         )
-        .unwrap();
+        .expect("run_command");
 
-        run_command(&mut store, Command::Undo).unwrap();
+        run_command(&mut store, Command::Undo).expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["helloworld"]);
 
-        run_command(&mut store, Command::Redo).unwrap();
+        run_command(&mut store, Command::Redo).expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["hello", "world"]);
     }
 

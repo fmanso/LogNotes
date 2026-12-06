@@ -291,7 +291,6 @@ fn same_file(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
 
@@ -332,7 +331,7 @@ mod tests {
 
         let names: Vec<String> = copies(&dir.join("backups"))
             .iter()
-            .map(|copy| copy.path.file_name().unwrap().to_string_lossy().into_owned())
+            .map(|copy| copy.path.file_name().expect("copy.path.file_name").to_string_lossy().into_owned())
             .collect();
         assert_eq!(names.len(), 2, "{names:?}");
         // The day's copy still sorts first, and the manual one is not mistaken for another day.

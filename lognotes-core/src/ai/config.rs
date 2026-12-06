@@ -337,7 +337,6 @@ where
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
 
@@ -377,7 +376,7 @@ mod tests {
     #[test]
     fn an_invalid_file_names_the_field() {
         let path = temp_path("no-model");
-        std::fs::write(&path, r#"{"base_url": "http://127.0.0.1:1234"}"#).unwrap();
+        std::fs::write(&path, r#"{"base_url": "http://127.0.0.1:1234"}"#).expect("std::fs::write");
         let error = Config::load(&path).expect_err("no model");
         assert!(error.to_string().contains("\"model\""));
         let _ = std::fs::remove_file(&path);
@@ -467,7 +466,7 @@ mod tests {
                 "json": {"field": null, "retry_without": false}
             }"#,
         )
-        .unwrap();
+        .expect("std::fs::write");
         let config = Config::load(&path).expect("a config");
         assert_eq!(config.json.field, None);
         assert!(!config.json.retry_without);

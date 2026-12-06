@@ -62,7 +62,6 @@ pub fn key_between(prev: Option<&str>, next: Option<&str>) -> Result<String> {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
 
@@ -78,7 +77,7 @@ mod tests {
 
     #[test]
     fn first_key_of_an_empty_page() {
-        let key = key_between(None, None).unwrap();
+        let key = key_between(None, None).expect("key_between");
         assert_eq!(key.len(), 1);
     }
 
@@ -98,7 +97,7 @@ mod tests {
         let mut prev: Option<String> = None;
         let mut seen = Vec::new();
         for _ in 0..200 {
-            let key = key_between(prev.as_deref(), None).unwrap();
+            let key = key_between(prev.as_deref(), None).expect("key_between");
             assert!(prev.as_deref().map(|p| p < key.as_str()).unwrap_or(true));
             prev = Some(key.clone());
             seen.push(key);
@@ -111,7 +110,7 @@ mod tests {
         let mut lo = "a".to_string();
         let hi = "b".to_string();
         for _ in 0..40 {
-            let key = key_between(Some(&lo), Some(&hi)).unwrap();
+            let key = key_between(Some(&lo), Some(&hi)).expect("key_between");
             assert!(lo < key && key < hi);
             lo = key;
         }

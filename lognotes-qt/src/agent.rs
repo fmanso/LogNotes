@@ -411,7 +411,6 @@ fn reference_json(reference: &ReferenceRow) -> Value {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
     use lognotes_core::Store;
@@ -419,7 +418,7 @@ mod tests {
 
     #[test]
     fn unknown_methods_are_refused() {
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = Store::open_in_memory().expect("Store::open_in_memory");
         let outcome = handle(&mut store, "run_sql", &json!({}));
         assert!(outcome.result.is_err());
         assert!(!outcome.changed);
@@ -427,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_malformed_consolidation_is_refused() {
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = Store::open_in_memory().expect("Store::open_in_memory");
         let outcome = handle(
             &mut store,
             "project_consolidation",

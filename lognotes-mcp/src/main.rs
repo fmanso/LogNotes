@@ -412,7 +412,6 @@ fn tools() -> Value {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "unwrap baseline, only shrinks")]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
@@ -422,7 +421,7 @@ mod tests {
         let mut raw = Vec::new();
         let mut chunk = [0u8; 1024];
         let header_end = loop {
-            let read = stream.read(&mut chunk).unwrap();
+            let read = stream.read(&mut chunk).expect("stream.read");
             assert!(read > 0, "the client closed before its headers");
             raw.extend_from_slice(&chunk[..read]);
             if let Some(at) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
@@ -436,7 +435,7 @@ mod tests {
             .and_then(|value| value.trim().parse::<usize>().ok())
             .unwrap_or(0);
         while raw.len() < header_end + 4 + length {
-            let read = stream.read(&mut chunk).unwrap();
+            let read = stream.read(&mut chunk).expect("stream.read");
             assert!(read > 0, "the client closed before its body");
             raw.extend_from_slice(&chunk[..read]);
         }
@@ -471,18 +470,18 @@ mod tests {
 
     #[test]
     fn a_stale_control_file_reports_the_app_as_not_running() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
+        let port = listener.local_addr().expect("listener.local_addr").port();
         drop(listener);
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-stale-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).expect("std::fs::create_dir_all");
         std::fs::write(
             dir.join(CONTROL_FILE),
             json!({"port": port, "token": "secret", "pid": 1}).to_string(),
         )
-        .unwrap();
-        let error = post(&dir, "get_agenda", json!({})).unwrap_err();
+        .expect("std::fs::write");
+        let error = post(&dir, "get_agenda", json!({})).expect_err("a stopped app refuses the call");
         assert!(error.contains("not running"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -491,9 +490,9 @@ mod tests {
     fn lists_the_documented_tools() {
         let names: Vec<String> = tools()
             .as_array()
-            .unwrap()
+            .expect("as_array")
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .map(|tool| tool["name"].as_str().expect("as_str").to_string())
             .collect();
         assert_eq!(
             names,
@@ -518,7 +517,7 @@ mod tests {
             &server,
             json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
         )
-        .unwrap();
+        .expect("handle_message");
         assert_eq!(response["result"]["protocolVersion"], PROTOCOL_VERSION);
         assert!(response["result"]["capabilities"]["tools"].is_object());
     }
@@ -532,15 +531,15 @@ mod tests {
             &server,
             json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         )
-        .unwrap();
-        assert!(response["result"]["tools"].as_array().unwrap().len() >= 7);
+        .expect("handle_message");
+        assert!(response["result"]["tools"].as_array().expect("as_array").len() >= 7);
     }
 
     #[test]
     fn a_missing_control_file_says_the_app_is_not_running() {
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).expect("std::fs::create_dir_all");
         let server = Server {
             data_dir: dir.clone(),
         };
@@ -548,12 +547,12 @@ mod tests {
             &server,
             json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_agenda","arguments":{}}}),
         )
-        .unwrap();
+        .expect("handle_message");
         assert_eq!(response["result"]["isError"], true);
         assert!(
             response["result"]["content"][0]["text"]
                 .as_str()
-                .unwrap()
+                .expect("as_str")
                 .contains("not running")
         );
         let _ = std::fs::remove_dir_all(dir);
@@ -561,19 +560,19 @@ mod tests {
 
     #[test]
     fn a_fake_control_server_answers_a_tool() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
+        let port = listener.local_addr().expect("listener.local_addr").port();
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-fake-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).expect("std::fs::create_dir_all");
         std::fs::write(
             dir.join(CONTROL_FILE),
             json!({"port": port, "token": "secret", "pid": 1}).to_string(),
         )
-        .unwrap();
+        .expect("std::fs::write");
 
         let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let (mut stream, _) = listener.accept().expect("listener.accept");
             let text = read_full_request(&mut stream);
             assert!(text.contains("Authorization: Bearer secret"));
             assert!(text.contains("\"method\":\"get_agenda\""));
@@ -583,30 +582,30 @@ mod tests {
                 body.len(),
                 body
             );
-            stream.write_all(response.as_bytes()).unwrap();
+            stream.write_all(response.as_bytes()).expect("stream.write_all");
         });
 
-        let answer = post(&dir, "get_agenda", json!({})).unwrap();
+        let answer = post(&dir, "get_agenda", json!({})).expect("post");
         assert!(answer.contains("\"rows\":[]"));
-        handle.join().unwrap();
+        handle.join().expect("handle.join");
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_bridge_error_is_returned_as_the_tool_error() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
+        let port = listener.local_addr().expect("listener.local_addr").port();
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-error-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).expect("std::fs::create_dir_all");
         std::fs::write(
             dir.join(CONTROL_FILE),
             json!({"port": port, "token": "secret", "pid": 1}).to_string(),
         )
-        .unwrap();
+        .expect("std::fs::write");
 
         let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let (mut stream, _) = listener.accept().expect("listener.accept");
             let _ = read_full_request(&mut stream);
             let body = json!({"error":"editor_busy"}).to_string();
             let response = format!(
@@ -614,14 +613,14 @@ mod tests {
                 body.len(),
                 body
             );
-            stream.write_all(response.as_bytes()).unwrap();
+            stream.write_all(response.as_bytes()).expect("stream.write_all");
         });
 
         assert_eq!(
-            post(&dir, "project_consolidation", json!({})).unwrap_err(),
+            post(&dir, "project_consolidation", json!({})).expect_err("a busy editor refuses the call"),
             "editor_busy"
         );
-        handle.join().unwrap();
+        handle.join().expect("handle.join");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
