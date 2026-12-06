@@ -621,7 +621,7 @@ pub fn run() -> ! {
         "enter inside a fence kept the whole of it in one block",
         blocks_before_fence == fenced.len()
             && fenced.iter().any(|block| block.contains("```mermaid") && block.contains('\n')),
-        format!("blocks={:?}", fenced),
+        format!("blocks={fenced:?}"),
     );
     // The save that carries the finished fence runs on the worker thread; on a slow runner the frame
     // photographed above can still be the one from before it landed. Wait for the model to answer
@@ -2016,7 +2016,7 @@ pub fn run() -> ! {
         !before_flush.is_empty()
             && after_flush.len() == before_flush.len()
             && after_flush[0] == format!("{} now", before_flush[0]),
-        format!("{:?} -> {:?}", before_flush, after_flush),
+        format!("{before_flush:?} -> {after_flush:?}"),
     );
 
     println!(

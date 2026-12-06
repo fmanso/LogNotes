@@ -9,6 +9,7 @@ rust-version = "1.85"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
+uninlined_format_args = "deny"
 
 [workspace.lints.rust]
 unfulfilled_lint_expectations = "deny"
