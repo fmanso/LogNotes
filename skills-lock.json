@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "deterministify": {
+      "commit": "4ed0d10b27cbb89bb2d39188f3d7f6771ced653c",
+      "computedHash": "b961e79b5dfb4e855ec1a2ae43f18c9029acf33213f83fc99dc683dc19c7aa79",
+      "skillPath": ".agents/skills/deterministify/SKILL.md",
+      "source": "CodelyTV/agent-harness",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
