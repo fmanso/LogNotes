@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "chrono::Utc::now", reason = "stored timestamps go through the store's now(); file names and the rest use local time" },
+]

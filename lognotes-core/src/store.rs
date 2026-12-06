@@ -2084,7 +2084,7 @@ fn copy_before_migration(conn: &Connection, backup_dir: &Path) -> Result<Option<
     }
 
     std::fs::create_dir_all(backup_dir).map_err(|error| Error::Backup(error.to_string()))?;
-    let stamp = Utc::now().format("%Y-%m-%dT%H%M%S").to_string();
+    let stamp = Local::now().format("%Y-%m-%dT%H%M%S").to_string();
     let name = format!(
         "pre-migration-v{version}-to-v{SCHEMA_VERSION}-{stamp}-{}.db",
         std::process::id()
@@ -2912,6 +2912,7 @@ fn ensure_date(date: &str) -> Result<NaiveDate> {
     Ok(parsed)
 }
 
+#[expect(clippy::disallowed_methods, reason = "stored timestamps are UTC")]
 fn now() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
