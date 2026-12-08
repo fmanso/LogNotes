@@ -86,6 +86,14 @@ fn request(through: &str, older: &str) -> ConsolidationRequest {
     }
 }
 
+// Scenario: agent-tasks / Agent task subtrees are excluded from consolidation / Project-linked task root
+// Scenario: project-digest / Project context comes from explicit journal references / A root with children
+// Scenario: project-digest / Project context comes from explicit journal references / A nested root
+// Scenario: project-digest / Project context comes from explicit journal references / The project page
+// Scenario: project-digest / Project context comes from explicit journal references / Agent tasks
+// Scenario: project-digest / Project context comes from explicit journal references / Plain mention
+// Scenario: project-digest / Nothing new is not invented work / Full re-synthesis
+// Scenario: project-digest / Human notes are context, never a write target / Human notes inform the brief
 #[test]
 fn context_has_roots_children_and_framing_but_not_self_agent_or_mentions() {
     let (mut store, project, older, newer) = setup_project();
@@ -190,6 +198,7 @@ fn context_has_roots_children_and_framing_but_not_self_agent_or_mentions() {
     assert_eq!(full.sources.len(), 3);
 }
 
+// Scenario: project-digest / A project page has one agent-owned digest section / Ambiguous section
 #[test]
 fn digest_section_exposes_last_date_and_hides_from_human_notes() {
     let (mut store, project, older, _) = setup_project();
@@ -286,6 +295,15 @@ fn a_malformed_last_consolidated_date_is_treated_as_absent() {
     assert_eq!(context.digest.last_consolidated, None);
 }
 
+// Scenario: agent-tasks / Agent tasks live in a marked block on today's journal / First task of the day
+// Scenario: agent-tasks / Agent tasks carry provenance / Task from a past day
+// Scenario: agent-tasks / Agent tasks are unscheduled / Task creation
+// Scenario: agent-tasks / Task changes are one undoable action / Undo tasks
+// Scenario: project-digest / A project page has one agent-owned digest section / First consolidation
+// Scenario: project-digest / Consolidated claims carry source days / A decision
+// Scenario: project-digest / Consolidated claims carry source days / A timeline entry
+// Scenario: project-digest / Consolidation is validated and reports its result / Successful result
+// Scenario: project-digest / Human notes are context, never a write target / Human notes survive
 #[test]
 fn consolidation_writes_digest_tasks_and_one_undo() {
     let (mut store, project, older, _) = setup_project();
@@ -375,6 +393,10 @@ fn consolidation_writes_digest_tasks_and_one_undo() {
     let _ = digest;
 }
 
+// Scenario: agent-tasks / Agent tasks live in a marked block on today's journal / More tasks later that day
+// Scenario: agent-tasks / Agent tasks are deduplicated across days / Re-running a consolidation
+// Scenario: project-digest / A project page has one agent-owned digest section / Later consolidation
+// Scenario: project-digest / The digest separates a living brief from a timeline / Re-running the same day
 #[test]
 fn repeat_consolidation_does_not_duplicate_timeline_or_tasks() {
     let (mut store, project, older, _) = setup_project();
@@ -414,6 +436,8 @@ fn repeat_consolidation_does_not_duplicate_timeline_or_tasks() {
     );
 }
 
+// Scenario: agent-tasks / Agent tasks are deduplicated across days / Completed task
+// Scenario: agent-tasks / Agent tasks are deduplicated across days / Earlier day
 #[test]
 fn agent_tasks_are_deduped_across_days_and_done_tasks_stay_done() {
     let (mut store, _project, older, _) = setup_project();
@@ -463,6 +487,7 @@ fn agent_tasks_are_deduped_across_days_and_done_tasks_stay_done() {
     );
 }
 
+// Scenario: agent-tasks / The agent closes only its own tasks / Closing an agent task
 #[test]
 fn closing_an_agent_task_changes_only_its_marker() {
     let (mut store, _project, older, _) = setup_project();
@@ -506,6 +531,7 @@ fn closing_an_agent_task_changes_only_its_marker() {
     assert_eq!(after.content, before);
 }
 
+// Scenario: agent-tasks / The agent closes only its own tasks / Human task
 #[test]
 fn human_tasks_cannot_be_closed_by_an_agent() {
     let (mut store, _project, older, _) = setup_project();
@@ -554,6 +580,11 @@ fn human_tasks_cannot_be_closed_by_an_agent() {
     );
 }
 
+// Scenario: agent-bridge / An agent write is one undoable action / Failed write
+// Scenario: agent-tasks / Agent tasks carry provenance / No provenance
+// Scenario: project-digest / A project page has one agent-owned digest section / Self-link
+// Scenario: project-digest / Consolidation is validated and reports its result / Invalid target
+// Scenario: project-digest / Consolidation is validated and reports its result / Invalid date
 #[test]
 fn invalid_requests_are_refused_before_writing() {
     let (mut store, project, older, _) = setup_project();
@@ -602,6 +633,7 @@ fn invalid_requests_are_refused_before_writing() {
     );
 }
 
+// Scenario: agent-tasks / Agent tasks live in a marked block on today's journal / Nothing to do
 #[test]
 fn noop_does_not_create_a_digest() {
     let (mut store, project, _older, _) = setup_project();
@@ -627,6 +659,7 @@ fn noop_does_not_create_a_digest() {
     );
 }
 
+// Scenario: project-digest / Nothing new is not invented work / No new sources
 #[test]
 fn nothing_new_is_reported_after_consolidation() {
     let (mut store, _project, older, _) = setup_project();

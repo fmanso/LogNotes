@@ -4,6 +4,10 @@
 # that caused it.
 set -e
 
+# The spec contract is checked on every commit, not only one that touches Rust: adding a scenario is
+# exactly the change that leaves it unreachable.
+make --no-print-directory spec-coverage
+
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 
 if echo "$staged" | grep -qx 'Cargo.toml'; then

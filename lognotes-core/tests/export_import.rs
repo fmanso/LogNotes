@@ -11,6 +11,7 @@ fn temp(name: &str) -> PathBuf {
     path
 }
 
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Export a graph
 #[test]
 fn a_graph_survives_a_round_trip() {
     let dir = temp("lognotes-round-trip");
@@ -111,6 +112,7 @@ fn contents(store: &Store, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+// Scenario: markdown-portability / Import mode is explicit / Merge
 #[test]
 fn merge_replaces_named_pages_and_leaves_the_rest_alone() {
     let dir = folder(
@@ -143,6 +145,8 @@ fn merge_replaces_named_pages_and_leaves_the_rest_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Import is one atomic action / Successful import
+// Scenario: markdown-portability / Import mode is explicit / Replace all
 #[test]
 fn replace_all_clears_unnamed_pages_and_one_undo_restores_everything() {
     let dir = folder("lognotes-replace", &[("My Project", "- fresh project\n")]);
@@ -166,6 +170,8 @@ fn replace_all_clears_unnamed_pages_and_one_undo_restores_everything() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Import is one atomic action / A file cannot be read
+// Scenario: markdown-portability / Import and export report what moved / Failure note
 #[test]
 fn an_unreadable_page_stops_before_anything_is_written() {
     let dir = folder("lognotes-bad-page", &[("My Project", "- fresh project\n")]);
@@ -195,6 +201,7 @@ fn an_unreadable_page_stops_before_anything_is_written() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Names that are paths
 #[test]
 fn a_page_name_that_looks_like_a_path_survives_the_round_trip() {
     let dir = temp("lognotes-escaped-name");

@@ -341,6 +341,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / Backup retention is per kind / Daily retention
     #[test]
     fn only_the_newest_week_is_kept() {
         let dir = temp_dir("lognotes-backup-prune");
@@ -363,6 +364,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / Backup retention is per kind / Manual retention is independent
+    // Scenario: note-storage / Backup retention is per kind / Safety retention
     #[test]
     fn manual_and_safety_copies_have_their_own_pools() {
         let dir = temp_dir("lognotes-backup-pools");
@@ -443,6 +446,7 @@ mod tests {
             .clone()
     }
 
+    // Scenario: note-storage / A backup can be restored from the app / Restore from settings
     #[test]
     fn a_restore_swaps_in_the_chosen_graph_and_keeps_the_old_one() {
         let dir = temp_dir("lognotes-restore-success");
@@ -470,6 +474,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / A backup can be restored from the app / Restore fails
     #[test]
     fn an_unusable_backup_is_refused_before_the_live_files_move() {
         let dir = temp_dir("lognotes-restore-invalid");
@@ -491,6 +496,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / A backup can be restored from the app / Restore after a failed open
     #[test]
     fn an_unopenable_live_file_is_set_aside_before_the_restore() {
         let dir = temp_dir("lognotes-restore-unopenable");

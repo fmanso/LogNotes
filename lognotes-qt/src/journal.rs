@@ -2894,6 +2894,7 @@ mod tests {
         assert_eq!(rows[1].block_id, -1, "the placeholder is never a real row");
     }
 
+    // Scenario: journal-navigation / A written day opens as its page / Written day
     #[test]
     fn a_day_renders_its_blocks_under_the_heading_with_depth() {
         let rows = day_rows(
@@ -2969,6 +2970,8 @@ mod tests {
         assert!(!journal.can_restore);
     }
 
+    // Scenario: app-lifecycle / One running instance per data folder / Second launch
+    // Scenario: app-lifecycle / One running instance per data folder / Lock released
     #[test]
     fn a_data_folder_has_one_writer_lock() {
         let dir = std::env::temp_dir().join(format!("lognotes-lock-{}", std::process::id()));
@@ -2988,6 +2991,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Scenario: journal-navigation / An unwritten day opens without creating a row / An empty past day
     #[test]
     fn an_unwritten_date_is_a_page_without_a_row() {
         let store = session();
@@ -3025,6 +3029,8 @@ mod tests {
         assert_eq!(link_query_json("plain", 5), "");
     }
 
+    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions
+    // Scenario: page-lifecycle / Page actions live on the page they change / Refusal keeps the notes open
     #[test]
     fn page_actions_rename_delete_and_refuse() {
         let mut store = session();

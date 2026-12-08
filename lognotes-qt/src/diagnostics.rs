@@ -130,6 +130,7 @@ mod tests {
         path
     }
 
+    // Scenario: app-lifecycle / The log rotates and keeps a short history / Rotation
     #[test]
     fn a_log_that_passes_the_limit_rotates_and_keeps_three() {
         let dir = temp("rotate");
@@ -172,6 +173,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: app-lifecycle / The log rotates and keeps a short history / No old logs
     #[test]
     fn opening_a_missing_log_creates_it() {
         let dir = temp("missing");
@@ -182,6 +184,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: app-lifecycle / Startup and failures are recorded in a rotating log / Normal start
     #[test]
     fn the_header_names_the_build_the_platform_and_the_data_path() {
         let line = header(Path::new("/home/person/.local/share/lognotes/lognotes.db"));
@@ -190,6 +193,7 @@ mod tests {
         assert!(line.contains("/home/person/.local/share/lognotes/lognotes.db"));
     }
 
+    // Scenario: app-lifecycle / Startup and failures are recorded in a rotating log / Unwritable log
     #[test]
     fn an_unusable_log_path_returns_no_file() {
         let dir = temp("unusable");

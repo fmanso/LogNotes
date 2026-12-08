@@ -10,6 +10,7 @@ fn temp(name: &str) -> PathBuf {
     path
 }
 
+// Scenario: note-storage / A backup write never destroys the previous copy / Successful backup
 #[test]
 fn a_backup_holds_what_the_database_held() {
     let live = temp("lognotes-backup-live.db");
@@ -55,6 +56,7 @@ fn backing_up_again_over_the_same_file_rewrites_it() {
     let _ = std::fs::remove_file(&copy);
 }
 
+// Scenario: note-storage / A backup write never destroys the previous copy / Failed backup
 #[test]
 fn a_failed_backup_leaves_the_previous_copy_untouched() {
     let live = temp("lognotes-backup-failure.db");

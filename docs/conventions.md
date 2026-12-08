@@ -31,3 +31,9 @@ Enforced by: cargo fmt · --check (in `make lint`, the pre-commit hook, and CI's
 `rust-toolchain.toml` pins Rust 1.99.1 with `clippy` and `rustfmt`; cargo, the hook and CI install and run that version. `Cargo.toml`'s `rust-version = "1.85"` is the MSRV, not the toolchain a build runs.
 
 Enforced by: rustup · rust-toolchain.toml
+
+## Every spec scenario is cited by a test, or listed in the shrinking baseline
+
+A test that proves a scenario carries `// Scenario: <spec> / <requirement> / <scenario>`. A scenario with no test yet lives in `openspec/coverage-baseline.txt`; covering it means deleting its line, and a new scenario must be cited or baselined in the same change.
+
+Enforced by: `make spec-coverage`
