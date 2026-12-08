@@ -1,0 +1,69 @@
+# Scenarios with no test yet. This file only shrinks.
+#
+# Each line is the same key a test cites: spec / requirement / scenario.
+# Covering one means deleting its line; adding a scenario means citing it here or in a test in the
+# same change. `make spec-coverage` fails on an uncovered scenario, a stale line, or a line that is
+# already covered.
+
+# agent-bridge
+agent-bridge / The app remains the only writer / A consolidation writes links
+agent-bridge / Bridge use is local and auditable / App exits
+agent-bridge / Bridge failures are explicit and harmless / App closes during a request
+agent-bridge / The agent client is configured with the local server / No remote endpoint
+
+# agent-tasks
+agent-tasks / Agent tasks live in a marked block on today's journal / Ambiguous roots
+agent-tasks / The agent closes only its own tasks / Text change
+agent-tasks / Agent tasks are unscheduled / Existing human schedule
+agent-tasks / Agent task subtrees are excluded from consolidation / Human marker removed
+
+# app-identity
+app-identity / The About section names the project / Project identity
+app-identity / A release matches the version it claims / Matching tag
+app-identity / A release matches the version it claims / Mismatched tag
+
+# app-lifecycle
+app-lifecycle / One running instance per data folder / Lock unavailable
+app-lifecycle / Startup and failures are recorded in a rotating log / Store failure
+app-lifecycle / Startup and failures are recorded in a rotating log / Panic
+
+# block-arrangement
+block-arrangement / Folding hides a block's children and is remembered / Folding a focused parent
+block-arrangement / A folded block shows that it hides something / A leaf block
+
+# block-navigation
+block-navigation / Up and Down cross into the neighbouring block at a text edge / Inside a multi-line block
+block-navigation / Up and Down cross into the neighbouring block at a text edge / An empty block
+block-navigation / Navigation follows what is on screen / Skip a heading
+block-navigation / Navigation follows what is on screen / Skip an agenda row
+block-navigation / Selection and popups keep their keys / Shift selection
+
+# dialog-presentation
+dialog-presentation / Dialogs follow the active theme / System palette disagrees
+dialog-presentation / Dialogs share the window's surface and controls / One presentation across dialogs
+dialog-presentation / Editable dialog fields stay legible in both themes / Rename field in either theme
+dialog-presentation / Theming does not change dialog interaction / Escape backs out
+
+# journal-navigation
+journal-navigation / A date can be opened from the journal / Pick a day
+
+# link-authoring
+link-authoring / Typing `[[` opens page completion / Filter as you type
+link-authoring / Typing `[[` opens page completion / Written days are offered
+link-authoring / Typing `[[` opens page completion / Inside code
+link-authoring / Committing inserts a complete link / Esc
+link-authoring / Committing inserts a complete link / Empty query
+link-authoring / Completion is keyboard and mouse driven / Keyboard
+link-authoring / Completion is keyboard and mouse driven / Mouse
+link-authoring / Completion follows the current graph / New page appears
+
+# markdown-portability
+markdown-portability / Export asks before replacing a folder's notes / Non-empty destination
+markdown-portability / Export asks before replacing a folder's notes / Export declined
+markdown-portability / Import mode is explicit / Cancel
+markdown-portability / Import and export report what moved / Success note
+
+# project-digest
+project-digest / The digest separates a living brief from a timeline / A new day
+project-digest / The digest separates a living brief from a timeline / Existing history
+project-digest / Consolidation is validated and reports its result / Failure

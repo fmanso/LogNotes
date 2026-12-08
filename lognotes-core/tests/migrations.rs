@@ -61,6 +61,7 @@ fn fixtures_open_at_the_version_they_declare() {
     }
 }
 
+// Scenario: note-storage / Schema upgrades are atomic / An older file upgrades
 #[test]
 fn older_graphs_reach_the_current_schema_with_their_data() {
     for name in ["v1", "v2"] {
@@ -107,6 +108,7 @@ fn older_graphs_reach_the_current_schema_with_their_data() {
     }
 }
 
+// Scenario: note-storage / Schema upgrades are atomic / A newer schema
 #[test]
 fn a_newer_schema_is_refused_and_left_alone() {
     let dir = temp("newer");
@@ -130,6 +132,7 @@ fn a_newer_schema_is_refused_and_left_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: note-storage / Schema upgrades are atomic / A step fails
 #[test]
 fn a_failed_step_rolls_back_and_the_next_open_retries() {
     let dir = temp("rollback");
@@ -181,6 +184,7 @@ fn pre_migration_copies(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+// Scenario: note-storage / An existing database is copied before upgrade / Upgrade makes a copy
 #[test]
 fn an_upgrade_writes_the_old_graph_before_it_changes_it() {
     let dir = temp("pre-migration");
@@ -208,6 +212,7 @@ fn an_upgrade_writes_the_old_graph_before_it_changes_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: note-storage / An existing database is copied before upgrade / Copy cannot be written
 #[test]
 fn an_unusable_backup_directory_blocks_the_upgrade() {
     let dir = temp("pre-migration-failure");
@@ -226,6 +231,7 @@ fn an_unusable_backup_directory_blocks_the_upgrade() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: note-storage / An existing database is copied before upgrade / Fresh database
 #[test]
 fn a_fresh_database_needs_no_pre_migration_copy() {
     let dir = temp("pre-migration-fresh");

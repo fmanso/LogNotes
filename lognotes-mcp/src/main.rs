@@ -488,6 +488,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // Scenario: agent-bridge / The agent client is configured with the local server / Agent client setup
     #[test]
     fn lists_the_documented_tools() {
         let names: Vec<String> = tools()
@@ -543,6 +544,7 @@ mod tests {
         );
     }
 
+    // Scenario: agent-bridge / The bridge exists only while LogNotes is running / App not running
     #[test]
     fn a_missing_control_file_says_the_app_is_not_running() {
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-missing-{}", std::process::id()));
@@ -566,6 +568,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // Scenario: agent-bridge / The app remains the only writer / Direct database access is absent
     #[test]
     fn a_fake_control_server_answers_a_tool() {
         let listener =

@@ -329,6 +329,7 @@ mod tests {
         Ok(json!({"got": params}).to_string())
     }
 
+    // Scenario: agent-bridge / The bridge exists only while LogNotes is running / Unauthenticated or remote request
     #[test]
     fn a_missing_or_stale_token_is_refused() {
         let (status, _) = process_request("GET", "/health", None, "secret", b"", false, &answer);
@@ -375,6 +376,7 @@ mod tests {
         assert_eq!(status, 404);
     }
 
+    // Scenario: agent-bridge / Bridge failures are explicit and harmless / Malformed request
     #[test]
     fn a_bad_payload_is_refused() {
         let (status, _) = process_request(

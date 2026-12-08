@@ -2958,6 +2958,7 @@ mod tests {
     use super::*;
     use crate::export::{Bullet, ParsedPage};
 
+    // Scenario: markdown-portability / Import is one atomic action / A write fails
     #[test]
     fn an_import_that_fails_while_writing_leaves_the_graph_unchanged() {
         let mut store = Store::open_in_memory().expect("a store");

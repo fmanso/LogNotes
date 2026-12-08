@@ -162,6 +162,8 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
+    // Scenario: block-navigation / Up and Down cross into the neighbouring block at a text edge / Up from the first line
+    // Scenario: block-navigation / Up and Down cross into the neighbouring block at a text edge / Down from the last line
     // Up/Down at the text edge move the caret into the neighbouring block, and a keystroke lands
     // there immediately afterwards.
     driver::press_key(key::UP, modifier::NONE);
@@ -211,6 +213,7 @@ pub fn run() -> ! {
         format!("indentGuide visible={guides}"),
     );
 
+    // Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold and unfold
     // Folding hides the child, and unfolding restores it; neither enters undo.
     let rows_before_fold = driver::row_count();
     driver::click_named(&QString::from("foldButton"), 0);
@@ -491,6 +494,7 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
+    // Scenario: journal-navigation / The journal is one step away / Back to the journal
     let switched_back = driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
     check(
@@ -865,6 +869,7 @@ pub fn run() -> ! {
     );
     driver::click_named(&QString::from("renamePageMenuItem"), 0);
     driver::settle();
+    // Scenario: dialog-presentation / Dialogs follow the active theme / Light theme
     shot("29a-rename-dialog-light");
     check(
         "the rename dialog opens in the light theme",
@@ -875,6 +880,7 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme")).to_string()
         ),
     );
+    // Scenario: dialog-presentation / Dialogs follow the active theme / Dark theme
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("29a-rename-dialog-dark");
@@ -889,12 +895,14 @@ pub fn run() -> ! {
     );
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
+    // Scenario: dialog-presentation / Theming does not change dialog interaction / Rename keeps its keyboard path
     driver::click_named(&QString::from("renamePageField"), 0);
     driver::settle();
     driver::press_key(key::A, modifier::CTRL);
     driver::type_text(&QString::from("Renamed Project"));
     driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| action_note().starts_with("Renamed") || action_note().starts_with("could not"));
+    // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
     check(
         "a page rename keeps the page and its block",
         page_blocks(&root, "Renamed Project")
@@ -980,6 +988,7 @@ pub fn run() -> ! {
     driver::click_named(&QString::from("confirmDeletePage"), 0);
     wait_until(|| action_note().starts_with("Deleted"));
     let after_delete = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    // Scenario: page-lifecycle / Page actions live on the page they change / Successful delete
     check(
         "an unlinked page is deleted and the journal returns",
         after_delete
@@ -1008,6 +1017,7 @@ pub fn run() -> ! {
         format!("focus={}", driver::focus_name().to_string()),
     );
 
+    // Scenario: journal-navigation / A date can be opened from the journal / Today and the future
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0)
@@ -1028,6 +1038,7 @@ pub fn run() -> ! {
     );
     driver::click_block_at(0, 0.25);
     driver::settle();
+    // Scenario: journal-navigation / An unwritten day opens without creating a row / First keystroke
     driver::type_text(&QString::from("future day"));
     driver::settle();
     let written = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
@@ -1085,6 +1096,7 @@ pub fn run() -> ! {
         format!("blocks={after_menu:?} todos {todo_before} -> {todos_now}"),
     );
 
+    // Scenario: block-navigation / Selection and popups keep their keys / A menu is open
     // Typing after the "/" narrows the list; Down moves the highlight to today's date command, which
     // writes a link to the journal day instead of setting anything on the block.
     let today_link = format!("[[{today}]]");
@@ -1173,6 +1185,7 @@ pub fn run() -> ! {
     driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
     driver::settle();
 
+    // Scenario: journal-navigation / A written day opens as its page / Date link
     // A date link really is a link to the day: clicking it opens that day as a page, under the same day
     // heading the column uses and without the star a named page carries. Down leaves the block first,
     // so it is rendered and its link can be clicked.
@@ -1215,6 +1228,9 @@ pub fn run() -> ! {
         backup_path.ends_with("backups"),
         backup_path.clone(),
     );
+    // Scenario: app-identity / Settings shows the build that is running / Settings identifies the build
+    // Scenario: app-identity / Settings shows the build that is running / The version follows the build
+    // Scenario: app-identity / Settings shows the build that is running / Offline
     let about = driver::named_text(&QString::from("aboutVersion"), 0).to_string();
     check(
         "the About section names the build and the version is the package version",
@@ -1514,6 +1530,8 @@ pub fn run() -> ! {
     wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
     wait_until(|| root.join("lognotes-agent.json").exists());
     shot("31g-agent-project");
+    // Scenario: agent-bridge / The bridge exists only while LogNotes is running / App ready
+    // Scenario: agent-bridge / The bridge exposes only named agent operations / Documented operation
     let context = bridge_call(
         &root,
         "project_context",
@@ -1620,6 +1638,7 @@ pub fn run() -> ! {
     );
     shot("31h-agent-digest");
 
+    // Scenario: agent-bridge / An agent write is one undoable action / Undo a consolidation
     driver::set_agent_busy(false);
     driver::press_key(key::Z, modifier::CTRL);
     driver::settle();
@@ -1751,6 +1770,7 @@ pub fn run() -> ! {
     driver::settle();
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
+    // Scenario: link-authoring / Typing `[[` opens page completion / Start a link
     driver::type_text(&QString::from("[[Rest"));
     driver::settle();
     check(
@@ -1760,6 +1780,7 @@ pub fn run() -> ! {
     );
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
+    // Scenario: link-authoring / Committing inserts a complete link / Choose a page
     check(
         "completion inserts a complete link",
         blocks(&root)
@@ -1782,6 +1803,7 @@ pub fn run() -> ! {
             .and_then(|store| store.page_by_name("fresh").ok().flatten())
             .is_some()
     });
+    // Scenario: link-authoring / Committing inserts a complete link / A new name
     check(
         "a new name commits and creates its page",
         lognotes_core::Store::open(&root.join("lognotes.db"))
