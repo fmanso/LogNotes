@@ -288,7 +288,9 @@ fn is_property(line: &str) -> bool {
 
 /// A page name as a file name: the characters a filesystem refuses are escaped the way Logseq escapes them.
 fn file_name(name: &str) -> String {
-    name.replace('/', "%2F").replace(':', "%3A").replace('\\', "%5C")
+    name.replace('/', "%2F")
+        .replace(':', "%3A")
+        .replace('\\', "%5C")
 }
 
 #[cfg(test)]
@@ -348,7 +350,10 @@ mod tests {
         let read_back = parse(&text);
 
         assert_eq!(read_back.len(), 1, "one bullet, not four");
-        assert_eq!(read_back[0].content, "```python\ndef f():\n    return 1\n```");
+        assert_eq!(
+            read_back[0].content,
+            "```python\ndef f():\n    return 1\n```"
+        );
     }
 
     #[test]
@@ -367,7 +372,10 @@ mod tests {
         let text = "- one\n\t- two\n    - three\n";
         let bullets = parse(text);
 
-        assert_eq!(bullets.iter().map(|b| b.depth).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(
+            bullets.iter().map(|b| b.depth).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
     }
 
     #[test]

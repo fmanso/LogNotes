@@ -7,9 +7,15 @@ fn store() -> Store {
 }
 
 fn write(store: &mut Store, day: &str, content: &str) -> i64 {
-    let page = store.ensure_journal_page(day).expect("store.ensure_journal_page");
-    let block = store.insert_block(page, None, content).expect("store.insert_block");
-    store.update_content(block, content).expect("store.update_content");
+    let page = store
+        .ensure_journal_page(day)
+        .expect("store.ensure_journal_page");
+    let block = store
+        .insert_block(page, None, content)
+        .expect("store.insert_block");
+    store
+        .update_content(block, content)
+        .expect("store.update_content");
     block
 }
 
@@ -17,7 +23,9 @@ fn write(store: &mut Store, day: &str, content: &str) -> i64 {
 fn pages_rank_exact_then_prefix_then_anywhere() {
     let mut store = store();
     store.ensure_page("project").expect("store.ensure_page");
-    store.ensure_page("project notes").expect("store.ensure_page");
+    store
+        .ensure_page("project notes")
+        .expect("store.ensure_page");
     store.ensure_page("My Project").expect("store.ensure_page");
     store.ensure_page("unrelated").expect("store.ensure_page");
 
@@ -32,9 +40,13 @@ fn pages_rank_exact_then_prefix_then_anywhere() {
 fn a_page_search_is_capped() {
     let mut store = store();
     for index in 0..6 {
-        store.ensure_page(&format!("note {index}")).expect("store.ensure_page");
+        store
+            .ensure_page(&format!("note {index}"))
+            .expect("store.ensure_page");
     }
-    store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
+    store
+        .ensure_journal_page("2026-04-13")
+        .expect("store.ensure_journal_page");
 
     let found = store.search("note", 4, 10).expect("store.search");
 
@@ -45,19 +57,29 @@ fn a_page_search_is_capped() {
 #[test]
 fn a_written_day_is_found_by_its_date() {
     let mut store = store();
-    store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
+    store
+        .ensure_journal_page("2026-04-13")
+        .expect("store.ensure_journal_page");
     store.ensure_page("notes").expect("store.ensure_page");
 
     let found = store.search("2026-04", 5, 10).expect("store.search");
     let names: Vec<&str> = found.pages.iter().map(|page| page.name.as_str()).collect();
 
-    assert_eq!(names, ["2026-04-13"], "a date is a name, so the switcher can find it");
+    assert_eq!(
+        names,
+        ["2026-04-13"],
+        "a date is a name, so the switcher can find it"
+    );
 }
 
 #[test]
 fn a_half_typed_word_already_matches_block_text() {
     let mut store = store();
-    let block = write(&mut store, "2026-04-13", "call the plumber about the boiler");
+    let block = write(
+        &mut store,
+        "2026-04-13",
+        "call the plumber about the boiler",
+    );
 
     let found = store.search("plumb", 5, 20).expect("store.search");
 
@@ -72,15 +94,33 @@ fn words_inside_a_block_match_too() {
     let mut store = store();
     write(&mut store, "2026-04-13", "the boiler needs a service");
 
-    assert_eq!(store.search("boiler", 5, 20).expect("store.search").blocks.len(), 1);
-    assert_eq!(store.search("service", 5, 20).expect("store.search").blocks.len(), 1);
+    assert_eq!(
+        store
+            .search("boiler", 5, 20)
+            .expect("store.search")
+            .blocks
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .search("service", 5, 20)
+            .expect("store.search")
+            .blocks
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn a_block_hit_says_which_page_it_lives_on() {
     let mut store = store();
-    let page = store.ensure_page("Reading list").expect("store.ensure_page");
-    store.insert_block(page, None, "finish the search chapter").expect("store.insert_block");
+    let page = store
+        .ensure_page("Reading list")
+        .expect("store.ensure_page");
+    store
+        .insert_block(page, None, "finish the search chapter")
+        .expect("store.insert_block");
 
     let found = store.search("chapter", 5, 20).expect("store.search");
 
@@ -120,7 +160,10 @@ fn a_long_block_is_shown_as_a_window_around_the_match() {
     let snippet = &found.blocks[0].snippet;
 
     assert!(snippet.contains("needle"));
-    assert!(snippet.starts_with('…') && snippet.ends_with('…'), "got {snippet:?}");
+    assert!(
+        snippet.starts_with('…') && snippet.ends_with('…'),
+        "got {snippet:?}"
+    );
     assert!(snippet.chars().count() < long.chars().count() / 2);
 }
 
@@ -128,18 +171,30 @@ fn a_long_block_is_shown_as_a_window_around_the_match() {
 fn a_block_remembers_the_page_it_belongs_to() {
     let mut store = store();
     let page = store.ensure_page("My Project").expect("store.ensure_page");
-    let block = store.insert_block(page, None, "a note").expect("store.insert_block");
+    let block = store
+        .insert_block(page, None, "a note")
+        .expect("store.insert_block");
 
-    assert_eq!(store.page_of_block(block).expect("store.page_of_block").id, page);
+    assert_eq!(
+        store.page_of_block(block).expect("store.page_of_block").id,
+        page
+    );
 }
 
 #[test]
 fn query_punctuation_cannot_break_the_search() {
     let mut store = store();
-    write(&mut store, "2026-04-13", "a note about the \"boiler\" and (pipes)");
+    write(
+        &mut store,
+        "2026-04-13",
+        "a note about the \"boiler\" and (pipes)",
+    );
 
     // None of these is FTS syntax once the query is quoted; all of them must answer, not error.
     for query in ["\"boiler", "pipes)", "a-note", "*", "(pipes"] {
-        assert!(store.search(query, 5, 20).is_ok(), "query {query:?} was refused");
+        assert!(
+            store.search(query, 5, 20).is_ok(),
+            "query {query:?} was refused"
+        );
     }
 }

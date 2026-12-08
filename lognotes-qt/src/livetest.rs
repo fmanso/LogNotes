@@ -11,8 +11,8 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use lognotes_core::{BlockRow, Marker, Store};
 use serde_json::{Value, json};
 
-use crate::driver::{self, key, modifier};
 use crate::MAIN_QML;
+use crate::driver::{self, key, modifier};
 
 /// Call the running app's local agent bridge, as the MCP adapter would.
 fn bridge_call(root: &std::path::Path, method: &str, params: Value) -> Result<Value, String> {
@@ -38,7 +38,9 @@ fn bridge_call(root: &std::path::Path, method: &str, params: Value) -> Result<Va
         .write_all(request.as_bytes())
         .map_err(|error| error.to_string())?;
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(|error| error.to_string())?;
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|error| error.to_string())?;
     let split = raw
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -56,7 +58,12 @@ fn bridge_call(root: &std::path::Path, method: &str, params: Value) -> Result<Va
     } else {
         let message = serde_json::from_str::<Value>(&body)
             .ok()
-            .and_then(|value| value.get("error").and_then(Value::as_str).map(str::to_string))
+            .and_then(|value| {
+                value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or(body);
         Err(message)
     }
@@ -88,10 +95,7 @@ pub fn run() -> ! {
     let mut failures = 0u32;
 
     let mut check = |label: &str, ok: bool, detail: String| {
-        println!(
-            "{} {label}: {detail}",
-            if ok { "PASS" } else { "FAIL" }
-        );
+        println!("{} {label}: {detail}", if ok { "PASS" } else { "FAIL" });
         if !ok {
             failures += 1;
         }
@@ -253,7 +257,9 @@ pub fn run() -> ! {
 
     // Clicking a block puts the caret in it. Find the editor that shows the first block, click that,
     // and the text must land there — not in whichever block happened to hold the focus.
-    let seen: Vec<String> = (0..6).map(|index| driver::editor_text(index).to_string()).collect();
+    let seen: Vec<String> = (0..6)
+        .map(|index| driver::editor_text(index).to_string())
+        .collect();
     let first_block = (0..6).find(|index| seen[*index] == "hello world");
     check(
         "the first block is on screen",
@@ -417,7 +423,8 @@ pub fn run() -> ! {
     driver::wait_ms(400);
     check(
         "ctrl+b hides the sidebar",
-        !driver::visible(&QString::from("sidebar")) && !driver::visible(&QString::from("sidebarRow")),
+        !driver::visible(&QString::from("sidebar"))
+            && !driver::visible(&QString::from("sidebarRow")),
         "sidebar rows are gone".to_string(),
     );
     driver::press_key(key::B, modifier::CTRL);
@@ -435,14 +442,20 @@ pub fn run() -> ! {
     check(
         "the theme button switches to dark",
         toggled && driver::journal_property(&QString::from("theme")).to_string() == "dark",
-        format!("theme={}", driver::journal_property(&QString::from("theme")).to_string()),
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
     driver::settle();
     check(
         "and back to light",
         driver::journal_property(&QString::from("theme")).to_string() == "light",
-        format!("theme={}", driver::journal_property(&QString::from("theme")).to_string()),
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
     );
 
     let expanded = driver::click_named(&QString::from("unlinkedToggle"), 0);
@@ -535,7 +548,8 @@ pub fn run() -> ! {
     let raw_after = driver::editor_text(marked).to_string();
     check(
         "clicking a rendered block edits it again with its marks intact",
-        raw_after.chars().count() == raw_before.chars().count() + 1 && raw_after.contains("**bold**"),
+        raw_after.chars().count() == raw_before.chars().count() + 1
+            && raw_after.contains("**bold**"),
         format!("{raw_before:?} -> {raw_after:?}"),
     );
 
@@ -563,7 +577,12 @@ pub fn run() -> ! {
     check(
         "typing straight after Enter is not lost",
         landed.is_some(),
-        format!("rows={:?}", (0..4).map(|i| driver::editor_text(i).to_string()).collect::<Vec<_>>()),
+        format!(
+            "rows={:?}",
+            (0..4)
+                .map(|i| driver::editor_text(i).to_string())
+                .collect::<Vec<_>>()
+        ),
     );
 
     // ---- starting a code block by typing ``` -----------------------------------------------
@@ -620,7 +639,9 @@ pub fn run() -> ! {
     check(
         "enter inside a fence kept the whole of it in one block",
         blocks_before_fence == fenced.len()
-            && fenced.iter().any(|block| block.contains("```mermaid") && block.contains('\n')),
+            && fenced
+                .iter()
+                .any(|block| block.contains("```mermaid") && block.contains('\n')),
         format!("blocks={fenced:?}"),
     );
     // The save that carries the finished fence runs on the worker thread; on a slow runner the frame
@@ -792,7 +813,10 @@ pub fn run() -> ! {
     check(
         "escape leaves the results and returns to the column",
         driver::journal_property(&QString::from("view")).to_string() == "journal",
-        format!("view={}", driver::journal_property(&QString::from("view")).to_string()),
+        format!(
+            "view={}",
+            driver::journal_property(&QString::from("view")).to_string()
+        ),
     );
 
     // ---- a link in a block at rest opens its page --------------------------------------------
@@ -894,11 +918,17 @@ pub fn run() -> ! {
     driver::settle();
     driver::press_key(key::Z, modifier::CTRL);
     driver::settle();
-    wait_until(|| blocks(&root).iter().any(|block| block.contains("[[My Project]]")));
+    wait_until(|| {
+        blocks(&root)
+            .iter()
+            .any(|block| block.contains("[[My Project]]"))
+    });
     let after_undo = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
     check(
         "one undo restores the old page and the link text",
-        blocks(&root).iter().any(|block| block.contains("[[My Project]]"))
+        blocks(&root)
+            .iter()
+            .any(|block| block.contains("[[My Project]]"))
             && after_undo
                 .page_by_name("renamed project")
                 .expect("a lookup")
@@ -911,13 +941,8 @@ pub fn run() -> ! {
     );
 
     // A page that is still linked refuses deletion; the dialog disables the button and the page stays.
-    driver::call_journal(
-        &QString::from("open_page"),
-        &QString::from("My Project"),
-    );
-    wait_until(|| {
-        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project"
-    });
+    driver::call_journal(&QString::from("open_page"), &QString::from("My Project"));
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
     let linked = driver::journal_property(&QString::from("page_linked"))
         .to_string()
         .parse::<i32>()
@@ -983,10 +1008,7 @@ pub fn run() -> ! {
         format!("focus={}", driver::focus_name().to_string()),
     );
 
-    driver::call_journal(
-        &QString::from("open_page"),
-        &QString::from("2027-01-01"),
-    );
+    driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0)
             .to_string()
@@ -999,7 +1021,10 @@ pub fn run() -> ! {
             .journal_page("2027-01-01")
             .expect("a lookup")
             .is_none(),
-        format!("heading={}", driver::named_text(&QString::from("pageHeading"), 0).to_string()),
+        format!(
+            "heading={}",
+            driver::named_text(&QString::from("pageHeading"), 0).to_string()
+        ),
     );
     driver::click_block_at(0, 0.25);
     driver::settle();
@@ -1076,7 +1101,9 @@ pub fn run() -> ! {
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
     let after_date = blocks(&root);
-    let target = after_date.iter().position(|text| text.contains(&today_link));
+    let target = after_date
+        .iter()
+        .position(|text| text.contains(&today_link));
     check(
         "down then enter picks the next match, and a date command writes a link to the day",
         target.is_some(),
@@ -1141,9 +1168,7 @@ pub fn run() -> ! {
         after_undo.get(target) == Some(&text_before)
             && after_undo.get(target) != Some(&dated)
             && dates_undone.get(target) == dates_before.get(target),
-        format!(
-            "blocks={after_undo:?} scheduled={dates_undone:?} was {dates_before:?}"
-        ),
+        format!("blocks={after_undo:?} scheduled={dates_undone:?} was {dates_before:?}"),
     );
     driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
     driver::settle();
@@ -1386,15 +1411,20 @@ pub fn run() -> ! {
             .unwrap_or_default()
     };
     let days = markdown_in("journals");
-    let wrote_a_day = days.iter().any(|path| {
-        std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("- "))
-    });
+    let wrote_a_day = days
+        .iter()
+        .any(|path| std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("- ")));
     let day_file = wrote_a_day.then(|| days[0].clone());
     shot("31-exported");
     check(
         "export writes bullets into journals/ and a file per page",
         day_file.is_some() && !markdown_in("pages").is_empty(),
-        format!("note={:?} days={} pages={}", note(), days.len(), markdown_in("pages").len()),
+        format!(
+            "note={:?} days={} pages={}",
+            note(),
+            days.len(),
+            markdown_in("pages").len()
+        ),
     );
 
     // The page has to hold up in the other theme too.
@@ -1404,7 +1434,10 @@ pub fn run() -> ! {
     check(
         "the settings page survives the theme switch",
         driver::visible(&QString::from("settingsPage")),
-        format!("theme={}", driver::journal_property(&QString::from("theme")).to_string()),
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
     driver::settle();
@@ -1487,12 +1520,17 @@ pub fn run() -> ! {
         json!({"page": "My Project", "full": true}),
     )
     .expect("the bridge answers project context");
-    let source_count = context["sources"].as_array().map(|items| items.len()).unwrap_or(0);
+    let source_count = context["sources"]
+        .as_array()
+        .map(|items| items.len())
+        .unwrap_or(0);
     check(
         "the agent bridge returns project context with journal sources",
         source_count > 0
             && context["digest"]["exists"] == false
-            && context["agent_tasks"].as_array().is_some_and(|items| items.is_empty()),
+            && context["agent_tasks"]
+                .as_array()
+                .is_some_and(|items| items.is_empty()),
         format!("context={context}"),
     );
 
@@ -1544,9 +1582,7 @@ pub fn run() -> ! {
     driver::settle();
     check(
         "the agent bridge applies a digest and a task",
-        applied["applied"] == true
-            && applied["tasks_created"] == 1
-            && applied["tasks_closed"] == 0,
+        applied["applied"] == true && applied["tasks_created"] == 1 && applied["tasks_closed"] == 0,
         format!("result={applied}"),
     );
 
@@ -1563,17 +1599,22 @@ pub fn run() -> ! {
     check(
         "the digest, timeline, and marked task are readable through the bridge",
         after_apply["digest"]["exists"] == true
-            && digest_blocks.iter().any(|block| block["content"]
-                .as_str()
-                .is_some_and(|text| text.contains("The project has a linked journal record")))
-            && digest_blocks.iter().any(|block| block["content"]
-                .as_str()
-                .is_some_and(|text| text.starts_with(
-                    &format!("{source_day}: Agent consolidation arrived"))))
-            && after_apply["agent_tasks"].as_array().is_some_and(|tasks| {
-                tasks.iter().any(|task| task["text"]
+            && digest_blocks.iter().any(|block| {
+                block["content"]
                     .as_str()
-                    .is_some_and(|text| text.contains("Review the agent digest")))
+                    .is_some_and(|text| text.contains("The project has a linked journal record"))
+            })
+            && digest_blocks.iter().any(|block| {
+                block["content"].as_str().is_some_and(|text| {
+                    text.starts_with(&format!("{source_day}: Agent consolidation arrived"))
+                })
+            })
+            && after_apply["agent_tasks"].as_array().is_some_and(|tasks| {
+                tasks.iter().any(|task| {
+                    task["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("Review the agent digest"))
+                })
             }),
         format!("context={after_apply}"),
     );
@@ -1646,7 +1687,10 @@ pub fn run() -> ! {
     );
     wait_until(|| note().contains("logseq-replace") || note().starts_with("could not"));
     let replaced = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
-    let replaced_day = replaced.day("2026-11-06").expect("the replacement day").blocks;
+    let replaced_day = replaced
+        .day("2026-11-06")
+        .expect("the replacement day")
+        .blocks;
     let old_day = replaced.day("2026-11-05").expect("the old day").blocks;
     check(
         "replace all clears the old blocks and writes the folder's",
@@ -1678,7 +1722,8 @@ pub fn run() -> ! {
         &QString::from(restore_source.to_string_lossy().as_ref()),
     );
     wait_until(|| note().starts_with("Restored") || note().starts_with("could not"));
-    let restored = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the restored store");
+    let restored =
+        lognotes_core::Store::open(&root.join("lognotes.db")).expect("the restored store");
     check(
         "restore swaps in the chosen graph",
         restored
@@ -1858,7 +1903,10 @@ pub fn run() -> ! {
         driver::named_text(&QString::from("dumpCount"), 0).to_string(),
     );
 
-    match dump_stub.seen.recv_timeout(std::time::Duration::from_secs(5)) {
+    match dump_stub
+        .seen
+        .recv_timeout(std::time::Duration::from_secs(5))
+    {
         Ok(request) => {
             let head = request.split("\r\n\r\n").next().unwrap_or("");
             let lowered = head.to_lowercase();
@@ -1872,8 +1920,10 @@ pub fn run() -> ! {
                 lowered.contains("authorization: bearer livetest")
                     && lowered.contains("x-opencode-session: livetest"),
                 head.lines()
-                    .filter(|line| line.to_lowercase().starts_with("authorization:")
-                        || line.to_lowercase().starts_with("x-opencode-session:"))
+                    .filter(|line| {
+                        line.to_lowercase().starts_with("authorization:")
+                            || line.to_lowercase().starts_with("x-opencode-session:")
+                    })
                     .collect::<Vec<_>>()
                     .join(" · "),
             );
@@ -1885,10 +1935,9 @@ pub fn run() -> ! {
         ),
     }
 
-    let dump_state: Value = serde_json::from_str(
-        &driver::journal_property(&QString::from("dump_state")).to_string(),
-    )
-    .unwrap_or(Value::Null);
+    let dump_state: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("dump_state")).to_string())
+            .unwrap_or(Value::Null);
     let dump_lines = dump_state.pointer("/sheet/lines").and_then(Value::as_array);
     check(
         "the sheet shows the proposed tree",
@@ -2024,7 +2073,10 @@ pub fn run() -> ! {
         if failures == 0 {
             format!("all steps passed — screenshots in {}", shots.display())
         } else {
-            format!("{failures} step(s) failed — screenshots in {}", shots.display())
+            format!(
+                "{failures} step(s) failed — screenshots in {}",
+                shots.display()
+            )
         }
     );
     std::process::exit(if failures == 0 { 0 } else { 1 });
@@ -2095,10 +2147,7 @@ pub fn run_scroll() -> ! {
 
     let mut failures = 0u32;
     let mut check = |label: &str, ok: bool, detail: String| {
-        println!(
-            "{} {label}: {detail}",
-            if ok { "PASS" } else { "FAIL" }
-        );
+        println!("{} {label}: {detail}", if ok { "PASS" } else { "FAIL" });
         if !ok {
             failures += 1;
         }
@@ -2117,7 +2166,11 @@ pub fn run_scroll() -> ! {
     driver::settle();
     shot("scroll-01-open");
     let rows = driver::row_count();
-    check("the seeded journal scrolls", rows > 20, format!("rows={rows}"));
+    check(
+        "the seeded journal scrolls",
+        rows > 20,
+        format!("rows={rows}"),
+    );
 
     let loaded_before = driver::journal_property(&QString::from("loaded_days")).to_string();
     let rev_before = driver::journal_property(&QString::from("revision")).to_string();
@@ -2306,7 +2359,11 @@ pub fn run_error() -> ! {
             failures += 1;
         }
     };
-    check("an unopenable database reports an error", !error.is_empty(), format!("error={error:?}"));
+    check(
+        "an unopenable database reports an error",
+        !error.is_empty(),
+        format!("error={error:?}"),
+    );
     check("the column stays hidden", !ready, format!("ready={ready}"));
     check(
         "no rows were rendered",
@@ -2315,7 +2372,11 @@ pub fn run_error() -> ! {
     );
     println!(
         "{} (screenshot {})",
-        if failures == 0 { "error path verified" } else { "error path FAILED" },
+        if failures == 0 {
+            "error path verified"
+        } else {
+            "error path FAILED"
+        },
         shot.display()
     );
     std::process::exit(if failures == 0 { 0 } else { 1 });

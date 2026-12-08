@@ -249,7 +249,11 @@ fn quoted(code: &str, from: usize, quote: char, escape: char) -> usize {
         if character == escape {
             index += character.len_utf8();
             if index < code.len() {
-                index += code[index..].chars().next().expect("on a character").len_utf8();
+                index += code[index..]
+                    .chars()
+                    .next()
+                    .expect("on a character")
+                    .len_utf8();
             }
             continue;
         }
@@ -285,39 +289,220 @@ const SHELL_KEYWORDS: &[&str] = &[
 ];
 
 const POWERSHELL_KEYWORDS: &[&str] = &[
-    "if", "elseif", "else", "switch", "foreach", "for", "while", "do", "until", "function", "param",
-    "return", "begin", "process", "end", "try", "catch", "finally", "throw", "filter", "in", "not",
-    "and", "or", "eq", "ne", "gt", "lt", "write-host", "write-output", "get-childitem", "select-object",
+    "if",
+    "elseif",
+    "else",
+    "switch",
+    "foreach",
+    "for",
+    "while",
+    "do",
+    "until",
+    "function",
+    "param",
+    "return",
+    "begin",
+    "process",
+    "end",
+    "try",
+    "catch",
+    "finally",
+    "throw",
+    "filter",
+    "in",
+    "not",
+    "and",
+    "or",
+    "eq",
+    "ne",
+    "gt",
+    "lt",
+    "write-host",
+    "write-output",
+    "get-childitem",
+    "select-object",
 ];
 
 const PYTHON_KEYWORDS: &[&str] = &[
     "def", "class", "return", "if", "elif", "else", "for", "while", "in", "import", "from", "as",
-    "with", "try", "except", "finally", "raise", "yield", "lambda", "pass", "break", "continue", "and",
-    "or", "not", "is", "none", "true", "false", "global", "nonlocal", "assert", "del", "async", "await",
+    "with", "try", "except", "finally", "raise", "yield", "lambda", "pass", "break", "continue",
+    "and", "or", "not", "is", "none", "true", "false", "global", "nonlocal", "assert", "del",
+    "async", "await",
 ];
 
 const C_LIKE_KEYWORDS: &[&str] = &[
-    "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
-    "goto", "sizeof", "typedef", "struct", "union", "enum", "static", "extern", "const", "volatile",
-    "inline", "register", "signed", "unsigned", "short", "long", "int", "char", "float", "double",
-    "void", "bool", "true", "false", "null", "nullptr", "this", "new", "delete", "class", "public",
-    "private", "protected", "virtual", "override", "final", "namespace", "using", "template",
-    "typename", "try", "catch", "finally", "throw", "throws", "interface", "extends", "implements",
-    "package", "import", "export", "default", "async", "await", "yield", "function", "typeof",
-    "instanceof", "in", "of", "let", "var", "fn", "pub", "impl", "trait", "mod", "use", "match", "loop",
-    "mut", "ref", "dyn", "where", "self", "super", "crate", "go", "defer", "chan", "select", "range",
-    "type", "map", "func", "string", "number", "boolean", "any", "unknown", "never", "undefined",
+    "if",
+    "else",
+    "for",
+    "while",
+    "do",
+    "switch",
+    "case",
+    "default",
+    "break",
+    "continue",
+    "return",
+    "goto",
+    "sizeof",
+    "typedef",
+    "struct",
+    "union",
+    "enum",
+    "static",
+    "extern",
+    "const",
+    "volatile",
+    "inline",
+    "register",
+    "signed",
+    "unsigned",
+    "short",
+    "long",
+    "int",
+    "char",
+    "float",
+    "double",
+    "void",
+    "bool",
+    "true",
+    "false",
+    "null",
+    "nullptr",
+    "this",
+    "new",
+    "delete",
+    "class",
+    "public",
+    "private",
+    "protected",
+    "virtual",
+    "override",
+    "final",
+    "namespace",
+    "using",
+    "template",
+    "typename",
+    "try",
+    "catch",
+    "finally",
+    "throw",
+    "throws",
+    "interface",
+    "extends",
+    "implements",
+    "package",
+    "import",
+    "export",
+    "default",
+    "async",
+    "await",
+    "yield",
+    "function",
+    "typeof",
+    "instanceof",
+    "in",
+    "of",
+    "let",
+    "var",
+    "fn",
+    "pub",
+    "impl",
+    "trait",
+    "mod",
+    "use",
+    "match",
+    "loop",
+    "mut",
+    "ref",
+    "dyn",
+    "where",
+    "self",
+    "super",
+    "crate",
+    "go",
+    "defer",
+    "chan",
+    "select",
+    "range",
+    "type",
+    "map",
+    "func",
+    "string",
+    "number",
+    "boolean",
+    "any",
+    "unknown",
+    "never",
+    "undefined",
 ];
 
 const MARKUP_KEYWORDS: &[&str] = &[];
 
 const SQL_KEYWORDS: &[&str] = &[
-    "select", "from", "where", "insert", "into", "values", "update", "set", "delete", "join", "left",
-    "right", "inner", "outer", "full", "cross", "on", "group", "by", "order", "having", "limit",
-    "offset", "create", "table", "view", "index", "trigger", "drop", "alter", "add", "column", "as",
-    "and", "or", "not", "null", "is", "in", "like", "between", "exists", "distinct", "count", "sum",
-    "avg", "min", "max", "case", "when", "then", "else", "end", "union", "all", "primary", "key",
-    "foreign", "references", "unique", "default", "asc", "desc", "pragma",
+    "select",
+    "from",
+    "where",
+    "insert",
+    "into",
+    "values",
+    "update",
+    "set",
+    "delete",
+    "join",
+    "left",
+    "right",
+    "inner",
+    "outer",
+    "full",
+    "cross",
+    "on",
+    "group",
+    "by",
+    "order",
+    "having",
+    "limit",
+    "offset",
+    "create",
+    "table",
+    "view",
+    "index",
+    "trigger",
+    "drop",
+    "alter",
+    "add",
+    "column",
+    "as",
+    "and",
+    "or",
+    "not",
+    "null",
+    "is",
+    "in",
+    "like",
+    "between",
+    "exists",
+    "distinct",
+    "count",
+    "sum",
+    "avg",
+    "min",
+    "max",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "union",
+    "all",
+    "primary",
+    "key",
+    "foreign",
+    "references",
+    "unique",
+    "default",
+    "asc",
+    "desc",
+    "pragma",
 ];
 
 #[cfg(test)]
@@ -369,7 +554,8 @@ mod tests {
 
         assert!(found.contains(&("def".into(), TokenKind::Keyword)));
         assert!(found.iter().any(|(text, kind)| *kind == TokenKind::String
-            && text.starts_with("\"\"\"One") && text.ends_with("\"\"\"")));
+            && text.starts_with("\"\"\"One")
+            && text.ends_with("\"\"\"")));
         assert!(found.contains(&("1".into(), TokenKind::Number)));
     }
 
@@ -379,7 +565,8 @@ mod tests {
         let found = coloured(code, Language::CLike);
 
         assert!(found.iter().any(|(text, kind)| *kind == TokenKind::Comment
-            && text.starts_with("/* why") && text.ends_with("*/")));
+            && text.starts_with("/* why")
+            && text.ends_with("*/")));
         assert!(found.contains(&("int".into(), TokenKind::Keyword)));
         assert!(found.contains(&("// trailing".into(), TokenKind::Comment)));
         assert!(found.contains(&("1".into(), TokenKind::Number)));
@@ -409,7 +596,13 @@ mod tests {
 
         let found = coloured(code, Language::Shell);
 
-        assert_eq!(found.iter().filter(|(_, kind)| *kind == TokenKind::String).count(), 1);
+        assert_eq!(
+            found
+                .iter()
+                .filter(|(_, kind)| *kind == TokenKind::String)
+                .count(),
+            1
+        );
         assert!(found.contains(&("\"unclosed".into(), TokenKind::String)));
     }
 

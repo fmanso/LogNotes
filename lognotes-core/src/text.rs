@@ -37,7 +37,10 @@ fn push(links: &mut Vec<ExtractedLink>, target: &str, kind: &'static str) {
     if target.is_empty() || target.starts_with('#') {
         return;
     }
-    if links.iter().any(|link| link.target.eq_ignore_ascii_case(target)) {
+    if links
+        .iter()
+        .any(|link| link.target.eq_ignore_ascii_case(target))
+    {
         return;
     }
     links.push(ExtractedLink {

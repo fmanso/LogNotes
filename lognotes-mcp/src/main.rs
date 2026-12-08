@@ -470,7 +470,8 @@ mod tests {
 
     #[test]
     fn a_stale_control_file_reports_the_app_as_not_running() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
+        let listener =
+            std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
         let port = listener.local_addr().expect("listener.local_addr").port();
         drop(listener);
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-stale-{}", std::process::id()));
@@ -481,7 +482,8 @@ mod tests {
             json!({"port": port, "token": "secret", "pid": 1}).to_string(),
         )
         .expect("std::fs::write");
-        let error = post(&dir, "get_agenda", json!({})).expect_err("a stopped app refuses the call");
+        let error =
+            post(&dir, "get_agenda", json!({})).expect_err("a stopped app refuses the call");
         assert!(error.contains("not running"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -532,7 +534,13 @@ mod tests {
             json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         )
         .expect("handle_message");
-        assert!(response["result"]["tools"].as_array().expect("as_array").len() >= 7);
+        assert!(
+            response["result"]["tools"]
+                .as_array()
+                .expect("as_array")
+                .len()
+                >= 7
+        );
     }
 
     #[test]
@@ -560,7 +568,8 @@ mod tests {
 
     #[test]
     fn a_fake_control_server_answers_a_tool() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
+        let listener =
+            std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
         let port = listener.local_addr().expect("listener.local_addr").port();
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-fake-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -582,7 +591,9 @@ mod tests {
                 body.len(),
                 body
             );
-            stream.write_all(response.as_bytes()).expect("stream.write_all");
+            stream
+                .write_all(response.as_bytes())
+                .expect("stream.write_all");
         });
 
         let answer = post(&dir, "get_agenda", json!({})).expect("post");
@@ -593,7 +604,8 @@ mod tests {
 
     #[test]
     fn a_bridge_error_is_returned_as_the_tool_error() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
+        let listener =
+            std::net::TcpListener::bind(("127.0.0.1", 0)).expect("std::net::TcpListener::bind");
         let port = listener.local_addr().expect("listener.local_addr").port();
         let dir = std::env::temp_dir().join(format!("lognotes-mcp-error-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -613,11 +625,14 @@ mod tests {
                 body.len(),
                 body
             );
-            stream.write_all(response.as_bytes()).expect("stream.write_all");
+            stream
+                .write_all(response.as_bytes())
+                .expect("stream.write_all");
         });
 
         assert_eq!(
-            post(&dir, "project_consolidation", json!({})).expect_err("a busy editor refuses the call"),
+            post(&dir, "project_consolidation", json!({}))
+                .expect_err("a busy editor refuses the call"),
             "editor_busy"
         );
         handle.join().expect("handle.join");

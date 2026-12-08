@@ -1,6 +1,7 @@
 #!/bin/sh
-# Lints the crates of the staged Rust files with the workspace rules before a commit.
-# CI lints the whole workspace; this only keeps the failure in the commit that caused it.
+# Checks formatting and lints the crates of the staged Rust files with the workspace rules before a
+# commit. CI runs the same checks over the whole workspace; this only keeps the failure in the commit
+# that caused it.
 set -e
 
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
@@ -12,6 +13,8 @@ else
 fi
 
 [ -n "$crates" ] || exit 0
+
+cargo fmt --all --check
 
 for crate in $crates; do
 	cargo clippy -p "$crate" --all-targets

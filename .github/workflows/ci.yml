@@ -21,7 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust
+        shell: bash
+        run: |
+          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
 
       # Qt comes from the Qt project rather than the distribution: both jobs then build against the same
       # version, and neither depends on what a distro happens to ship.
@@ -41,6 +45,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libgl1-mesa-dev
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --all --check
 
       - name: Lints
         run: |
@@ -65,7 +72,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust
+        shell: bash
+        run: |
+          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
 
       - name: Qt
         shell: pwsh

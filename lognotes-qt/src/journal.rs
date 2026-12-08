@@ -89,7 +89,11 @@ const INK_DARK: markdown::Ink<'_> = markdown::Ink {
 };
 
 fn ink(theme: &str) -> &'static markdown::Ink<'static> {
-    if theme == "dark" { &INK_DARK } else { &INK_LIGHT }
+    if theme == "dark" {
+        &INK_DARK
+    } else {
+        &INK_LIGHT
+    }
 }
 
 /// How many recently opened pages the sidebar remembers.
@@ -543,25 +547,70 @@ fn destination(mode: &Mode, row: &Row) -> Destination {
 }
 
 enum Command {
-    Update { block_id: i32, text: String },
-    Materialize { destination: Destination, text: String },
-    Submit { destination: Destination, block_id: i32, text: String, offset: usize },
+    Update {
+        block_id: i32,
+        text: String,
+    },
+    Materialize {
+        destination: Destination,
+        text: String,
+    },
+    Submit {
+        destination: Destination,
+        block_id: i32,
+        text: String,
+        offset: usize,
+    },
     /// Create a page if it does not exist and record the visit — what opening one does, whether the
     /// name came from a link or the sidebar.
-    OpenPage { name: String },
-    SetTheme { name: String },
-    SetFontFamily { name: String },
-    SetFavourite { name: String, favourite: bool },
-    Indent { block_id: i32 },
-    Outdent { block_id: i32 },
-    Delete { block_id: i32 },
-    CycleMarker { block_id: i32 },
-    SetMarker { block_id: i32, marker: Option<Marker> },
+    OpenPage {
+        name: String,
+    },
+    SetTheme {
+        name: String,
+    },
+    SetFontFamily {
+        name: String,
+    },
+    SetFavourite {
+        name: String,
+        favourite: bool,
+    },
+    Indent {
+        block_id: i32,
+    },
+    Outdent {
+        block_id: i32,
+    },
+    Delete {
+        block_id: i32,
+    },
+    CycleMarker {
+        block_id: i32,
+    },
+    SetMarker {
+        block_id: i32,
+        marker: Option<Marker>,
+    },
     /// A slash command's marker with the text it rewrote, so one undo takes back both halves.
-    SetMarkerWithContent { block_id: i32, marker: Option<Marker>, text: String },
-    SetScheduled { block_id: i32, date: Option<String> },
-    SetScheduledWithContent { block_id: i32, date: Option<String>, text: String },
-    SetCollapsed { block_id: i32, collapsed: bool },
+    SetMarkerWithContent {
+        block_id: i32,
+        marker: Option<Marker>,
+        text: String,
+    },
+    SetScheduled {
+        block_id: i32,
+        date: Option<String>,
+    },
+    SetScheduledWithContent {
+        block_id: i32,
+        date: Option<String>,
+        text: String,
+    },
+    SetCollapsed {
+        block_id: i32,
+        collapsed: bool,
+    },
     Undo,
     Redo,
 }
@@ -596,7 +645,10 @@ enum PageActionKind {
 #[allow(private_interfaces)]
 pub(crate) enum Job {
     /// The quick switcher's query: no snapshot, just an answer.
-    Search { query: String, queue: CxxQtThread<Journal> },
+    Search {
+        query: String,
+        queue: CxxQtThread<Journal>,
+    },
     Start {
         dates: Vec<String>,
         mode: Mode,
@@ -626,10 +678,7 @@ pub(crate) enum Job {
         queue: CxxQtThread<Journal>,
     },
     /// Run a command and signal completion, so the caller can wait for the write to land.
-    Flush {
-        command: Command,
-        done: Sender<()>,
-    },
+    Flush { command: Command, done: Sender<()> },
     /// One call from the local agent bridge. The worker answers on `reply`; a write also refreshes the
     /// view so the app shows what the agent did.
     Agent {
@@ -759,12 +808,12 @@ impl qobject::Journal {
             Role::Date => QVariant::from(&QString::from(row.date.as_str())),
             Role::BlockId => QVariant::from(&row.block_id),
             Role::Placeholder => QVariant::from(&(row.kind == Kind::Placeholder)),
-            Role::Marker => QVariant::from(&QString::from(
-                row.marker.map(Marker::label).unwrap_or(""),
-            )),
-            Role::Scheduled => QVariant::from(&QString::from(
-                row.scheduled.as_deref().unwrap_or(""),
-            )),
+            Role::Marker => {
+                QVariant::from(&QString::from(row.marker.map(Marker::label).unwrap_or("")))
+            }
+            Role::Scheduled => {
+                QVariant::from(&QString::from(row.scheduled.as_deref().unwrap_or("")))
+            }
             Role::Source => QVariant::from(&QString::from(row.source.as_str())),
             Role::Overdue => QVariant::from(&row.overdue),
             Role::Html => QVariant::from(&QString::from(row.html.as_str())),
@@ -875,8 +924,7 @@ impl qobject::Journal {
 
         self.as_mut()
             .set_data_path(QString::from(database.to_string_lossy().as_ref()));
-        self.as_mut()
-            .set_data_folder(url_of(data_folder));
+        self.as_mut().set_data_folder(url_of(data_folder));
         self.as_mut()
             .set_backup_path(QString::from(backups.to_string_lossy().as_ref()));
         self.as_mut().set_backup_folder(url_of(&backups));
@@ -926,8 +974,10 @@ impl qobject::Journal {
     }
 
     fn import_from(mut self: Pin<&mut Self>, directory: &QString) {
-        self.as_mut()
-            .send_settings(SettingsAction::Import(directory.to_string(), ImportMode::Merge));
+        self.as_mut().send_settings(SettingsAction::Import(
+            directory.to_string(),
+            ImportMode::Merge,
+        ));
     }
 
     fn import_replace_all(mut self: Pin<&mut Self>, directory: &QString) {
@@ -947,9 +997,9 @@ impl qobject::Journal {
         ["pages", "journals"].iter().any(|folder| {
             let dir = Path::new(&directory.to_string()).join(folder);
             std::fs::read_dir(dir).is_ok_and(|entries| {
-                entries.filter_map(|entry| entry.ok()).any(|entry| {
-                    entry.path().extension().is_some_and(|ext| ext == "md")
-                })
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .any(|entry| entry.path().extension().is_some_and(|ext| ext == "md"))
             })
         })
     }
@@ -1061,7 +1111,8 @@ impl qobject::Journal {
 
     fn cycle_marker(mut self: Pin<&mut Self>, row: i32) {
         if let Some(block_id) = self.block_at(row) {
-            self.as_mut().dispatch(Some(Command::CycleMarker { block_id }));
+            self.as_mut()
+                .dispatch(Some(Command::CycleMarker { block_id }));
         }
     }
 
@@ -1100,11 +1151,12 @@ impl qobject::Journal {
             let date = date.to_string();
             let text = text.to_string();
             let date = if date.is_empty() { None } else { Some(date) };
-            self.as_mut().dispatch(Some(Command::SetScheduledWithContent {
-                block_id,
-                date,
-                text,
-            }));
+            self.as_mut()
+                .dispatch(Some(Command::SetScheduledWithContent {
+                    block_id,
+                    date,
+                    text,
+                }));
         }
     }
 
@@ -1124,8 +1176,9 @@ impl qobject::Journal {
         let source = text.to_string();
         if let Err(error) = lognotes_core::ai::check_source(&source) {
             self.as_mut().rust_mut().dump = None;
-            self.as_mut()
-                .set_dump_state(QString::from(ai::state_error(&error.to_string(), "").as_str()));
+            self.as_mut().set_dump_state(QString::from(
+                ai::state_error(&error.to_string(), "").as_str(),
+            ));
             return;
         }
 
@@ -1183,7 +1236,11 @@ impl qobject::Journal {
         self.as_mut()
             .set_dump_state(QString::from(ai::state_applying().as_str()));
         let queue = self.as_mut().qt_thread();
-        self.send(Job::AcceptDump { row, request, queue });
+        self.send(Job::AcceptDump {
+            row,
+            request,
+            queue,
+        });
     }
 
     fn reject_dump(mut self: Pin<&mut Self>, generation: u64) {
@@ -1274,7 +1331,8 @@ impl qobject::Journal {
 
     fn link_at(self: Pin<&mut Self>, text: &QString, position: i32) -> QString {
         let text = text.to_string();
-        let Some(link) = markdown::link_at(&text, byte_offset(&text, position.max(0) as u32)) else {
+        let Some(link) = markdown::link_at(&text, byte_offset(&text, position.max(0) as u32))
+        else {
             return QString::from("");
         };
         let target = match link.kind {
@@ -1328,7 +1386,11 @@ impl qobject::Journal {
     }
 
     fn apply_theme(mut self: Pin<&mut Self>, name: &QString) {
-        let name = if name.to_string() == "dark" { "dark" } else { "light" };
+        let name = if name.to_string() == "dark" {
+            "dark"
+        } else {
+            "light"
+        };
         // Show it at once; the write only has to reach the store before the next launch.
         self.as_mut().set_theme(QString::from(name));
 
@@ -1514,9 +1576,11 @@ impl qobject::Journal {
                 self.as_mut().set_ready(true);
                 self.as_mut().set_can_undo(outcome.can_undo);
                 self.as_mut().set_can_redo(outcome.can_redo);
-                self.as_mut().set_sidebar(QString::from(outcome.sidebar.as_str()));
+                self.as_mut()
+                    .set_sidebar(QString::from(outcome.sidebar.as_str()));
                 self.as_mut().set_loaded_days(outcome.days.len() as i32);
-                self.as_mut().set_theme(QString::from(outcome.theme.as_str()));
+                self.as_mut()
+                    .set_theme(QString::from(outcome.theme.as_str()));
                 self.as_mut()
                     .set_font_family(QString::from(outcome.font_family.as_str()));
                 self.as_mut().set_view(QString::from(outcome.view));
@@ -1563,9 +1627,11 @@ impl qobject::Journal {
         self.as_mut().set_ready(outcome.ready);
         self.as_mut().set_can_undo(outcome.can_undo);
         self.as_mut().set_can_redo(outcome.can_redo);
-        self.as_mut().set_sidebar(QString::from(outcome.sidebar.as_str()));
+        self.as_mut()
+            .set_sidebar(QString::from(outcome.sidebar.as_str()));
         self.as_mut().set_loaded_days(outcome.days.len() as i32);
-        self.as_mut().set_theme(QString::from(outcome.theme.as_str()));
+        self.as_mut()
+            .set_theme(QString::from(outcome.theme.as_str()));
         self.as_mut()
             .set_font_family(QString::from(outcome.font_family.as_str()));
         self.as_mut().set_view(QString::from(outcome.view));
@@ -1643,11 +1709,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 let opened = match DATABASE_PATH.get() {
                     // The storage error already names the file, so it is not appended again. Opening
                     // through the backup-aware path makes an upgrade write the pre-migration copy.
-                    Some(path) => Store::open_with_migration_backup(
-                        path,
-                        crate::backup::directory(path),
-                    )
-                    .map_err(|error| error.to_string()),
+                    Some(path) => {
+                        Store::open_with_migration_backup(path, crate::backup::directory(path))
+                            .map_err(|error| error.to_string())
+                    }
                     None => Err("no database path was configured".to_string()),
                 };
                 match opened {
@@ -1668,7 +1733,9 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                     "daily backup: {}",
                                     copy.display()
                                 )),
-                                None => crate::diagnostics::warn("could not write the daily backup"),
+                                None => {
+                                    crate::diagnostics::warn("could not write the daily backup")
+                                }
                             }
                         }
                         let theme = theme_name(&opened);
@@ -1805,9 +1872,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                         crate::diagnostics::error(&note);
                                     }
                                     let backups = backups_json();
-                                    let _ = queue.clone().queue(move |journal: Pin<&mut Journal>| {
-                                        journal.apply_settings(note, backups)
-                                    });
+                                    let _ =
+                                        queue.clone().queue(move |journal: Pin<&mut Journal>| {
+                                            journal.apply_settings(note, backups)
+                                        });
                                     let theme = theme_name(store.as_ref().expect("just opened"));
                                     let outcome = snapshot(
                                         store.as_ref().expect("just opened"),
@@ -1865,13 +1933,14 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         (note, false)
                     }
                     SettingsAction::Export(directory) => {
-                        let note = match lognotes_core::export_markdown(store, Path::new(&directory)) {
-                            Ok(moved) => format!(
-                                "Exported {} pages and {} days to {directory}",
-                                moved.pages, moved.days
-                            ),
-                            Err(error) => format!("could not export: {error}"),
-                        };
+                        let note =
+                            match lognotes_core::export_markdown(store, Path::new(&directory)) {
+                                Ok(moved) => format!(
+                                    "Exported {} pages and {} days to {directory}",
+                                    moved.pages, moved.days
+                                ),
+                                Err(error) => format!("could not export: {error}"),
+                            };
                         if note.starts_with("could not") {
                             crate::diagnostics::error(&note);
                         } else {
@@ -1880,14 +1949,17 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         (note, false)
                     }
                     SettingsAction::Import(directory, mode) => {
-                        let note =
-                            match lognotes_core::import_markdown(store, Path::new(&directory), mode) {
-                                Ok(moved) => format!(
-                                    "Imported {} pages and {} days from {directory}",
-                                    moved.pages, moved.days
-                                ),
-                                Err(error) => format!("could not import: {error}"),
-                            };
+                        let note = match lognotes_core::import_markdown(
+                            store,
+                            Path::new(&directory),
+                            mode,
+                        ) {
+                            Ok(moved) => format!(
+                                "Imported {} pages and {} days from {directory}",
+                                moved.pages, moved.days
+                            ),
+                            Err(error) => format!("could not import: {error}"),
+                        };
                         if note.starts_with("could not") {
                             crate::diagnostics::error(&note);
                         } else {
@@ -1899,9 +1971,9 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     SettingsAction::Restore(_) => (String::new(), false),
                 };
                 let backups = backups_json();
-                let _ = queue.clone().queue(move |journal: Pin<&mut Journal>| {
-                    journal.apply_settings(note, backups)
-                });
+                let _ = queue
+                    .clone()
+                    .queue(move |journal: Pin<&mut Journal>| journal.apply_settings(note, backups));
                 if reload {
                     let theme = theme_name(store);
                     let outcome = snapshot(store, &dates, &mode, &mut diagrams, &theme);
@@ -1926,13 +1998,8 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         }
                     }
                     let theme = theme_name(store);
-                    let outcome = snapshot(
-                        store,
-                        &current_dates,
-                        &current_mode,
-                        &mut diagrams,
-                        &theme,
-                    );
+                    let outcome =
+                        snapshot(store, &current_dates, &current_mode, &mut diagrams, &theme);
                     deliver(queue, outcome);
                 }
                 let _ = reply.send(answer.result);
@@ -1954,8 +2021,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     Ok(replaced) => {
                         let mut outcome =
                             snapshot(store, &current_dates, &current_mode, &mut diagrams, &theme);
-                        outcome.note =
-                            Some(format!("Replaced the dump with {} blocks", replaced.inserted));
+                        outcome.note = Some(format!(
+                            "Replaced the dump with {} blocks",
+                            replaced.inserted
+                        ));
                         outcome.dump_state = Some(ai::state_idle());
                         outcome.focus_row = Some(row);
                         outcome
@@ -2084,7 +2153,9 @@ fn backups_json() -> String {
         let Some(name) = copy.path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        let bytes = std::fs::metadata(&copy.path).map(|meta| meta.len()).unwrap_or(0);
+        let bytes = std::fs::metadata(&copy.path)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
         if index > 0 {
             out.push(',');
         }
@@ -2130,7 +2201,9 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
     let fail = |error: lognotes_core::Error| error.to_string();
 
     match command {
-        Command::Update { block_id, text } => store.update_content(block_id as i64, &text).map_err(fail),
+        Command::Update { block_id, text } => {
+            store.update_content(block_id as i64, &text).map_err(fail)
+        }
         Command::OpenPage { name } => {
             // Opening a page from a link can name one that was never written: create it, so the
             // click lands on a page you can type in, and record the visit for the sidebar.
@@ -2144,10 +2217,7 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
             let page = store.ensure_page(&name).map_err(fail)?;
             store.set_favourite(page, favourite).map_err(fail)
         }
-        Command::Materialize {
-            destination,
-            text,
-        } => {
+        Command::Materialize { destination, text } => {
             let page = page_for(store, &destination)?;
             store.insert_block(page, None, &text).map_err(fail)?;
             Ok(())
@@ -2183,9 +2253,9 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
         Command::Outdent { block_id } => store.outdent(block_id as i64).map_err(fail),
         Command::Delete { block_id } => store.delete_block(block_id as i64).map_err(fail),
         Command::CycleMarker { block_id } => store.cycle_marker(block_id as i64).map_err(fail),
-        Command::SetMarker { block_id, marker } => store
-            .set_marker(block_id as i64, marker)
-            .map_err(fail),
+        Command::SetMarker { block_id, marker } => {
+            store.set_marker(block_id as i64, marker).map_err(fail)
+        }
         Command::SetMarkerWithContent {
             block_id,
             marker,
@@ -2203,7 +2273,10 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
         } => store
             .set_scheduled_with_content(block_id as i64, date.as_deref(), &text)
             .map_err(fail),
-        Command::SetCollapsed { block_id, collapsed } => store
+        Command::SetCollapsed {
+            block_id,
+            collapsed,
+        } => store
             .set_collapsed(block_id as i64, collapsed)
             .map_err(fail),
         Command::Undo => store.undo().map(|_| ()).map_err(fail),
@@ -2215,7 +2288,9 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
 /// whose text did. Block rows carry the block and where it lives, so their "from …" label can go there.
 fn search_outcome(store: &Store, query: &str) -> Outcome {
     let colours = ink(&theme_name(store));
-    let found = store.search(query, ALL_PAGES, ALL_BLOCKS).unwrap_or_default();
+    let found = store
+        .search(query, ALL_PAGES, ALL_BLOCKS)
+        .unwrap_or_default();
     let mut rows = vec![section_row(
         Kind::PageHeader,
         &format!("All results ({}) · {query}", found.total),
@@ -2414,11 +2489,7 @@ fn snapshot(
 
 /// Draw the diagrams of every block that has a mermaid fence. Content-hashed, so a snapshot that changes
 /// one block elsewhere in the column redraws nothing.
-fn drawn_for(
-    blocks: &[BlockRow],
-    diagrams: &mut Diagrams,
-    theme: &str,
-) -> HashMap<i64, Drawn> {
+fn drawn_for(blocks: &[BlockRow], diagrams: &mut Diagrams, theme: &str) -> HashMap<i64, Drawn> {
     let mut drawn = HashMap::new();
     for block in blocks {
         if let Some(diagram) = diagrams.for_text(&block.content, theme) {
@@ -2454,12 +2525,7 @@ fn shows_day(index: usize, blocks: &[BlockRow]) -> bool {
     index == 0 || !blocks.is_empty()
 }
 
-fn day_rows(
-    date: &str,
-    blocks: &[BlockRow],
-    drawn: &HashMap<i64, Drawn>,
-    theme: &str,
-) -> Vec<Row> {
+fn day_rows(date: &str, blocks: &[BlockRow], drawn: &HashMap<i64, Drawn>, theme: &str) -> Vec<Row> {
     let mut rows = vec![heading(date)];
 
     if blocks.is_empty() {
@@ -2534,7 +2600,11 @@ fn reference_rows(references: &[ReferenceRow], theme: &str) -> Vec<Row> {
 
     if !linked.is_empty() {
         rows.push(section_row(Kind::ReferenceHeader, "Linked References"));
-        rows.extend(linked.into_iter().map(|entry| reference_row(entry, Kind::ReferenceRow, theme)));
+        rows.extend(
+            linked
+                .into_iter()
+                .map(|entry| reference_row(entry, Kind::ReferenceRow, theme)),
+        );
     }
 
     if !mentions.is_empty() {
@@ -2688,10 +2758,7 @@ fn font_family_name(store: &Store) -> String {
 /// The sidebar as the view reads it: the starred pages, then the most recently opened ones.
 fn sidebar_json(store: &Store) -> String {
     let names = |pages: Vec<lognotes_core::Page>| -> String {
-        let quoted: Vec<String> = pages
-            .iter()
-            .map(|page| json_string(&page.name))
-            .collect();
+        let quoted: Vec<String> = pages.iter().map(|page| json_string(&page.name)).collect();
         format!("[{}]", quoted.join(","))
     };
 
@@ -2723,24 +2790,26 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &str) -> Vec<Row> {
         children: 0,
     }];
 
-    rows.extend(agenda.iter().map(|entry| Row {
-        kind: Kind::AgendaRow,
-        date: entry.block.scheduled_date.clone().unwrap_or_default(),
-        block_id: entry.block.id as i32,
-        depth: 0,
-        html: markdown::to_html(&entry.block.content, ink(theme)),
-        text: entry.block.content.clone(),
-        marker: entry.block.marker,
-        scheduled: entry.block.scheduled_date.clone(),
-        source: entry
-            .journal_date
-            .clone()
-            .unwrap_or_else(|| entry.page_name.clone()),
-        overdue: entry.overdue,
-        diagram: String::new(),
-        diagram_error: String::new(),
-        collapsed: false,
-        children: 0,
+    rows.extend(agenda.iter().map(|entry| {
+        Row {
+            kind: Kind::AgendaRow,
+            date: entry.block.scheduled_date.clone().unwrap_or_default(),
+            block_id: entry.block.id as i32,
+            depth: 0,
+            html: markdown::to_html(&entry.block.content, ink(theme)),
+            text: entry.block.content.clone(),
+            marker: entry.block.marker,
+            scheduled: entry.block.scheduled_date.clone(),
+            source: entry
+                .journal_date
+                .clone()
+                .unwrap_or_else(|| entry.page_name.clone()),
+            overdue: entry.overdue,
+            diagram: String::new(),
+            diagram_error: String::new(),
+            collapsed: false,
+            children: 0,
+        }
     }));
     rows
 }
@@ -2844,7 +2913,10 @@ mod tests {
     #[test]
     fn a_past_day_with_nothing_in_it_is_not_shown() {
         assert!(shows_day(0, &[]), "today is shown even when it is empty");
-        assert!(!shows_day(1, &[]), "yesterday is not, when nothing was written");
+        assert!(
+            !shows_day(1, &[]),
+            "yesterday is not, when nothing was written"
+        );
         assert!(shows_day(1, &[block(1, 0, "something")]));
     }
 
@@ -3007,7 +3079,10 @@ mod tests {
     }
 
     fn blocks(store: &Store, date: &str) -> Vec<String> {
-        let page = store.journal_page(date).expect("store.journal_page").expect("day exists");
+        let page = store
+            .journal_page(date)
+            .expect("store.journal_page")
+            .expect("day exists");
         store
             .page_blocks(page.id)
             .expect("page_blocks")
@@ -3021,8 +3096,12 @@ mod tests {
     #[test]
     fn a_slash_command_writes_its_text_and_its_state_in_one_command() {
         let mut store = session();
-        let day = store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
-        let block = store.insert_block(day, None, "order filament /todo").expect("store.insert_block") as i32;
+        let day = store
+            .ensure_journal_page("2026-04-13")
+            .expect("store.ensure_journal_page");
+        let block = store
+            .insert_block(day, None, "order filament /todo")
+            .expect("store.insert_block") as i32;
 
         run_command(
             &mut store,
@@ -3034,11 +3113,17 @@ mod tests {
         )
         .expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["order filament"]);
-        assert_eq!(store.page_blocks(day).expect("store.page_blocks")[0].marker, Some(Marker::Todo));
+        assert_eq!(
+            store.page_blocks(day).expect("store.page_blocks")[0].marker,
+            Some(Marker::Todo)
+        );
 
         run_command(&mut store, Command::Undo).expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["order filament /todo"]);
-        assert_eq!(store.page_blocks(day).expect("store.page_blocks")[0].marker, None);
+        assert_eq!(
+            store.page_blocks(day).expect("store.page_blocks")[0].marker,
+            None
+        );
 
         run_command(
             &mut store,
@@ -3059,8 +3144,12 @@ mod tests {
     #[test]
     fn a_day_shown_as_a_page_carries_its_date_and_no_star() {
         let mut store = session();
-        let day = store.ensure_journal_page("2026-04-13").expect("store.ensure_journal_page");
-        store.insert_block(day, None, "written that day").expect("store.insert_block");
+        let day = store
+            .ensure_journal_page("2026-04-13")
+            .expect("store.ensure_journal_page");
+        store
+            .insert_block(day, None, "written that day")
+            .expect("store.insert_block");
         store.set_favourite(day, true).expect("store.set_favourite");
 
         let mut diagrams = Diagrams::default();
@@ -3098,7 +3187,10 @@ mod tests {
         );
         let page = outcome.page.expect("a page view");
         assert_eq!(page.journal_date, None);
-        assert_eq!(page_header(&page.name, page.journal_date.as_deref()).date, "");
+        assert_eq!(
+            page_header(&page.name, page.journal_date.as_deref()).date,
+            ""
+        );
     }
 
     #[test]
@@ -3127,7 +3219,10 @@ mod tests {
         )
         .expect("run_command");
 
-        let page = store.page_by_name("Fresh Page").expect("store.page_by_name").expect("created");
+        let page = store
+            .page_by_name("Fresh Page")
+            .expect("store.page_by_name")
+            .expect("created");
         assert_eq!(
             page.kind,
             lognotes_core::PageKind::Page,
@@ -3154,7 +3249,10 @@ mod tests {
         )
         .expect("run_command");
 
-        let page = store.page_by_name("Fresh Page").expect("store.page_by_name").expect("created");
+        let page = store
+            .page_by_name("Fresh Page")
+            .expect("store.page_by_name")
+            .expect("created");
         let blocks = store.page_blocks(page.id).expect("store.page_blocks");
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].content, "first note");
