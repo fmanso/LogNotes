@@ -453,10 +453,7 @@ mod tests {
 
     #[test]
     fn the_control_file_is_user_only() {
-        let path = std::env::temp_dir().join(format!(
-            "lognotes-agent-{}.json",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("lognotes-agent-{}.json", std::process::id()));
         write_control(&path, 1234, "token").expect("write_control");
         let body = std::fs::read_to_string(&path).expect("std::fs::read_to_string");
         assert!(body.contains("\"port\":1234"));
@@ -464,7 +461,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).expect("std::fs::metadata").permissions().mode() & 0o777;
+            let mode = std::fs::metadata(&path)
+                .expect("std::fs::metadata")
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_file(path);

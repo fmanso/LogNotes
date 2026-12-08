@@ -17,8 +17,8 @@ mod store;
 mod text;
 
 pub use ai::{
-    ChatRequest, Config, ConfigError, DumpProposal, FetchError, JsonMode, Line, Message, ParsedDump,
-    ParseError, Role, Session, SourceError,
+    ChatRequest, Config, ConfigError, DumpProposal, FetchError, JsonMode, Line, Message,
+    ParseError, ParsedDump, Role, Session, SourceError,
 };
 pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};

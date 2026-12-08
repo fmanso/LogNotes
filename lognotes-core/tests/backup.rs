@@ -16,8 +16,12 @@ fn a_backup_holds_what_the_database_held() {
     let copy = temp("lognotes-backup-copy.db");
     let mut store = Store::open(&live).expect("a store");
     let page = store.ensure_journal_page("2026-04-13").expect("a day");
-    let block = store.insert_block(page, None, "keep this [[Page]]").expect("a block");
-    store.update_content(block, "keep this [[Page]]").expect("indexed");
+    let block = store
+        .insert_block(page, None, "keep this [[Page]]")
+        .expect("a block");
+    store
+        .update_content(block, "keep this [[Page]]")
+        .expect("indexed");
 
     store.backup_into(&copy).expect("a backup");
 

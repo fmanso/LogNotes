@@ -105,9 +105,8 @@ pub(crate) fn fetch(
 ) {
     std::thread::spawn(move || {
         let result = interpret(&source, &pages);
-        let _ = queue.queue(move |journal: Pin<&mut Journal>| {
-            journal.apply_dump(generation, result)
-        });
+        let _ =
+            queue.queue(move |journal: Pin<&mut Journal>| journal.apply_dump(generation, result));
     });
 }
 

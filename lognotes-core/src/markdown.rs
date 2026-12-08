@@ -302,7 +302,12 @@ pub fn to_html_marked(text: &str, mark: (usize, usize), colours: &Ink) -> String
     render(text, false, Some(colours), Some(mark))
 }
 
-fn render(text: &str, keep_lines: bool, colours: Option<&Ink>, mark: Option<(usize, usize)>) -> String {
+fn render(
+    text: &str,
+    keep_lines: bool,
+    colours: Option<&Ink>,
+    mark: Option<(usize, usize)>,
+) -> String {
     let scan = scan(text);
     let mut html = String::new();
     let mut cursor = 0;
@@ -344,7 +349,14 @@ fn render(text: &str, keep_lines: bool, colours: Option<&Ink>, mark: Option<(usi
     }
 
     if cursor < text.len() {
-        escape_into_marked(&mut html, &text[cursor..], keep_lines, cursor, mark, colours);
+        escape_into_marked(
+            &mut html,
+            &text[cursor..],
+            keep_lines,
+            cursor,
+            mark,
+            colours,
+        );
     }
 
     if keep_lines {
@@ -1114,7 +1126,10 @@ mod tests {
     fn a_fence_of_an_unknown_language_stays_plain() {
         let html = to_html_block("```mermaid\ngraph TD\n```", &INK);
 
-        assert!(!html.contains("<span style=\"color:"), "coloured anyway: {html}");
+        assert!(
+            !html.contains("<span style=\"color:"),
+            "coloured anyway: {html}"
+        );
         assert!(html.contains("<code>graph TD</code>"));
     }
 
@@ -1158,9 +1173,18 @@ mod tests {
         let open = open_link(multiple, multiple.len()).expect("the last token");
         assert_eq!(&multiple[open.start..], "[[B");
 
-        assert!(open_link("[[My]]", 6).is_none(), "a closed link is not open");
-        assert!(open_link("[[My\n", 5).is_none(), "a link does not cross a line");
-        assert!(open_link("`[[My`", 6).is_none(), "inline code is not a link");
+        assert!(
+            open_link("[[My]]", 6).is_none(),
+            "a closed link is not open"
+        );
+        assert!(
+            open_link("[[My\n", 5).is_none(),
+            "a link does not cross a line"
+        );
+        assert!(
+            open_link("`[[My`", 6).is_none(),
+            "inline code is not a link"
+        );
         assert!(
             open_link("```\n[[My\n", 12).is_none(),
             "a fence is not a link"

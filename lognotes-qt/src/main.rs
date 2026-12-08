@@ -125,13 +125,7 @@ fn linux_database_path(
 ) -> std::path::PathBuf {
     let base = xdg
         .map(std::path::PathBuf::from)
-        .or_else(|| {
-            home.map(|home| {
-                std::path::PathBuf::from(home)
-                    .join(".local")
-                    .join("share")
-            })
-        })
+        .or_else(|| home.map(|home| std::path::PathBuf::from(home).join(".local").join("share")))
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     base.join("lognotes").join("lognotes.db")
 }
@@ -216,10 +210,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "lognotes-path-{name}-{}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("lognotes-path-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("a directory");
         path
@@ -227,12 +219,25 @@ mod tests {
 
     #[test]
     fn windows_prefers_local_app_data_and_falls_back_to_roaming() {
-        let local = windows_database_path(Some(std::ffi::OsStr::new(r"C:\Local")), Some(std::ffi::OsStr::new(r"C:\Roaming")))
-            .expect("a path");
-        assert_eq!(local, PathBuf::from(r"C:\Local").join("LogNotes").join("lognotes.db"));
-        let roaming = windows_database_path(None, Some(std::ffi::OsStr::new(r"C:\Roaming")))
-            .expect("a path");
-        assert_eq!(roaming, PathBuf::from(r"C:\Roaming").join("LogNotes").join("lognotes.db"));
+        let local = windows_database_path(
+            Some(std::ffi::OsStr::new(r"C:\Local")),
+            Some(std::ffi::OsStr::new(r"C:\Roaming")),
+        )
+        .expect("a path");
+        assert_eq!(
+            local,
+            PathBuf::from(r"C:\Local")
+                .join("LogNotes")
+                .join("lognotes.db")
+        );
+        let roaming =
+            windows_database_path(None, Some(std::ffi::OsStr::new(r"C:\Roaming"))).expect("a path");
+        assert_eq!(
+            roaming,
+            PathBuf::from(r"C:\Roaming")
+                .join("LogNotes")
+                .join("lognotes.db")
+        );
         assert!(windows_database_path(None, None).is_none());
     }
 
@@ -268,8 +273,14 @@ mod tests {
 
         migrate_windows_graph(&old, &new).expect("the move");
 
-        assert_eq!(std::fs::read(new.join("lognotes.db")).expect("db"), b"graph");
-        assert_eq!(std::fs::read(new.join("lognotes.db-wal")).expect("wal"), b"wal");
+        assert_eq!(
+            std::fs::read(new.join("lognotes.db")).expect("db"),
+            b"graph"
+        );
+        assert_eq!(
+            std::fs::read(new.join("lognotes.db-wal")).expect("wal"),
+            b"wal"
+        );
         assert_eq!(
             std::fs::read(new.join("backups").join("lognotes-2026-11-02.db")).expect("copy"),
             b"copy"
@@ -290,8 +301,14 @@ mod tests {
 
         migrate_windows_graph(&old, &new).expect("a no-op");
 
-        assert_eq!(std::fs::read(new.join("lognotes.db")).expect("new"), b"local");
-        assert_eq!(std::fs::read(old.join("lognotes.db")).expect("old"), b"roaming");
+        assert_eq!(
+            std::fs::read(new.join("lognotes.db")).expect("new"),
+            b"local"
+        );
+        assert_eq!(
+            std::fs::read(old.join("lognotes.db")).expect("old"),
+            b"roaming"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
