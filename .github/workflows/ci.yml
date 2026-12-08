@@ -49,6 +49,9 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
 
+      - name: Spec coverage
+        run: python3 scripts/spec-coverage.py
+
       - name: Lints
         run: |
           cargo clippy --workspace --all-targets --jobs 2
