@@ -42,6 +42,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Formatting
+        run: cargo fmt --all --check
+
       - name: Lints
         run: |
           cargo clippy --workspace --all-targets --jobs 2

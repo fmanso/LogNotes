@@ -26,9 +26,9 @@ release:
 test:
 	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo test --workspace'
 
-## Clippy over every target, with the rules of [workspace.lints]; the driver feature adds the window harness.
+## Formatting, then clippy over every target with the rules of [workspace.lints]; the driver feature adds the window harness.
 lint:
-	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo clippy --workspace --all-targets && $(JOBS) cargo clippy --workspace --all-targets --features lognotes-qt/driver'
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && $(JOBS) cargo clippy --workspace --all-targets && $(JOBS) cargo clippy --workspace --all-targets --features lognotes-qt/driver'
 
 ## Run the tracked pre-commit hook in this clone; once per clone.
 hooks:
