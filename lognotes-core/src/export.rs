@@ -35,6 +35,7 @@ pub(crate) struct ParsedPage {
     pub(crate) name: String,
     pub(crate) journal_date: Option<String>,
     pub(crate) bullets: Vec<Bullet>,
+    pub(crate) board: bool,
 }
 
 /// Write every page and every written day as Markdown under `directory`.
@@ -52,7 +53,8 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
             continue;
         }
         let blocks = store.page_blocks(page.id)?;
-        let text = render_page(&blocks);
+        let board = store.board_of_page(page.id)?.is_some();
+        let text = render_page(&blocks, board);
         let path = pages_dir.join(format!("{}.md", file_name(&page.name)));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         moved.pages += 1;
@@ -64,7 +66,7 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
             continue;
         };
         let blocks = store.page_blocks(page.id)?;
-        let text = render_page(&blocks);
+        let text = render_page(&blocks, false);
         let path = journals_dir.join(format!("{}.md", date.replace('-', "_")));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         moved.days += 1;
@@ -94,6 +96,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             name: date.clone(),
             journal_date: Some(date),
             bullets: parse(&text),
+            board: false,
         });
     }
 
@@ -113,6 +116,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             name,
             journal_date: None,
             bullets: parse(&text),
+            board: has_board_marker(&text),
         });
     }
 
@@ -145,9 +149,13 @@ fn day_of(file: &Path) -> Option<String> {
     Some(date.format("%Y-%m-%d").to_string())
 }
 
-/// One page as Markdown: a bullet per block, two spaces per level.
-fn render_page(blocks: &[crate::BlockRow]) -> String {
+/// One page as Markdown: a bullet per block, two spaces per level. A board page carries a marker the
+/// Logseq reader ignores, so a LogNotes import can tell the page is a canvas.
+fn render_page(blocks: &[crate::BlockRow], board: bool) -> String {
     let mut out = String::new();
+    if board {
+        out.push_str("whiteboard:: true\n\n");
+    }
     for block in blocks {
         let indent = "  ".repeat(block.depth as usize);
         let marker = block.marker.map(Marker::label).unwrap_or("");
@@ -271,6 +279,12 @@ fn scheduled_in(line: &str) -> Option<String> {
     Some(parsed.format("%Y-%m-%d").to_string())
 }
 
+/// The marker that tells a LogNotes import a page is a board. The block parser drops it as a property,
+/// so `read_folder` looks for it in the raw file before parsing.
+fn has_board_marker(text: &str) -> bool {
+    text.lines().any(|line| line.trim() == "whiteboard:: true")
+}
+
 /// A block property this app does not keep: Logseq's `key:: value`, and its date properties, which use
 /// a single colon.
 fn is_property(line: &str) -> bool {
@@ -322,7 +336,7 @@ mod tests {
             },
         ];
 
-        let text = render_page(&blocks);
+        let text = render_page(&blocks, false);
 
         assert_eq!(
             text,
@@ -344,7 +358,7 @@ mod tests {
             child_count: 0,
         }];
 
-        let text = render_page(&blocks);
+        let text = render_page(&blocks, false);
         let read_back = parse(&text);
 
         assert_eq!(read_back.len(), 1, "one bullet, not four");

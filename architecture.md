@@ -136,6 +136,15 @@ the same context query and writes through the same worker and store as the UI. D
 bypass link reindexing, undo, and the single-writer lock, so it is deliberately absent. The bridge is
 loopback-only, token-authenticated, and refuses writes while an editor has unsaved focus.
 
+**A board is a named page with a canvas.** A `board` row attaches a canvas to a page; `node` rows carry
+geometry and paint order, and `edge` rows carry directed connections. A card points at a block and never
+stores its text. A page's own blocks are owned cards; a block on another page is a portal card. The
+distinction is in the schema and its triggers, not in a convention: an owned block delete cascades its
+card, a portal source delete detaches the card, and an edge cannot cross boards. A board page is never a
+journal day, so one rule still decides what a date means. A board mutation is one `Action`, so a drag, a
+connect, and a delete each cost one `Ctrl+Z`. Freehand ink, images, and routing are phase 2; the canvas is
+native Qt Quick, not a web view.
+
 ## Invariants
 
 - A block has exactly one owning page; nesting is a tree within that page and never crosses pages.
@@ -160,6 +169,11 @@ loopback-only, token-authenticated, and refuses writes while an editor has unsav
   an empty journal.
 - The database is the only source of note state; the backups and the log are recovery copies and
   diagnostics, not a second truth. Deleting the database loses the notes; the newest backup is the way back.
+- A board card stores no text. An owned card's block belongs to the board page; a portal card's block
+  belongs elsewhere. Deleting a block removes an owned card and detaches a portal card, and undo restores
+  both the block and the link.
+- A board page is a named page, never a journal day. One page has one canvas, and a node or edge belongs
+  to exactly one board.
 
 ## Storage
 
@@ -186,7 +200,8 @@ requirement: Qt's SVG image plugin, without which a drawn diagram silently rende
 ## Out of scope
 
 The following are absent by decision, not yet to be built: sync between devices, plugin hosting, and the
-2.x features the maker does not use (queries, properties, graph view, whiteboards, flashcards). The
+2.x features the maker does not use (queries, properties, graph view, flashcards). Boards are a named-page
+canvas with cards, shapes, and edges; freehand ink and images are phase 2. The
 Markdown bridge (`export_markdown` / `import_markdown`) exists so the canonical database is not a trap:
 the graph can leave as Logseq 0.x folders and come back. The local MCP adapter is not a plugin host either:
 it is a separate local client, it exists only while the app runs, and it writes through the app.

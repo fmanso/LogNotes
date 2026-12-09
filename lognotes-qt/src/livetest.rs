@@ -1998,6 +1998,154 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
+    // ---- a board: cards, a shape, an edge, undo, export, and the theme ------------------------
+    driver::call_journal(
+        &QString::from("create_board"),
+        &QString::from("Board Test"),
+    );
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
+    shot("34a-board-empty");
+    check(
+        "a named page opens as a board",
+        driver::visible(&QString::from("boardView"))
+            && driver::journal_property(&QString::from("view")).to_string() == "board",
+        format!(
+            "view={}",
+            driver::journal_property(&QString::from("view")).to_string()
+        ),
+    );
+
+    driver::click_named(&QString::from("boardAddCard"), 0);
+    wait_until(|| board_value()["nodes"].as_array().is_some_and(|nodes| nodes.len() == 1));
+    driver::click_named(&QString::from("boardAddDiamond"), 0);
+    wait_until(|| board_value()["nodes"].as_array().is_some_and(|nodes| nodes.len() == 2));
+    shot("34b-board-nodes");
+    check(
+        "the toolbar adds an owned card and a shape",
+        board_counts(&root, "Board Test") == (2, 0),
+        format!("counts={:?}", board_counts(&root, "Board Test")),
+    );
+
+    let board = board_value();
+    let nodes = board["nodes"].as_array().cloned().unwrap_or_default();
+    let first = nodes.first().and_then(|node| node["nodeId"].as_i64()).unwrap_or(0);
+    let second = nodes.get(1).and_then(|node| node["nodeId"].as_i64()).unwrap_or(0);
+    driver::call_journal(
+        &QString::from("board_set_frames"),
+        &QString::from(format!(
+            "[{{\"id\":{first},\"x\":80,\"y\":80,\"w\":240,\"h\":60}},\
+              {{\"id\":{second},\"x\":500,\"y\":80,\"w\":120,\"h\":80}}]"
+        )),
+    );
+    driver::settle();
+    driver::click_named(&QString::from("boardFit"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("boardConnect"), 0);
+    driver::click_named(&QString::from("boardNode"), 0);
+    driver::click_named(&QString::from("boardNode"), 1);
+    wait_until(|| board_value()["edges"].as_array().is_some_and(|edges| edges.len() == 1));
+    driver::settle();
+    shot("34c-board-edge");
+    check(
+        "two nodes connect with one directed edge",
+        board_counts(&root, "Board Test").1 == 1,
+        format!("counts={:?}", board_counts(&root, "Board Test")),
+    );
+
+    driver::press_key(key::Z, modifier::CTRL);
+    wait_until(|| board_value()["edges"].as_array().is_some_and(|edges| edges.is_empty()));
+    check(
+        "one undo takes the edge back",
+        board_counts(&root, "Board Test").1 == 0,
+        format!("counts={:?}", board_counts(&root, "Board Test")),
+    );
+
+    let shape_id = board_value()["nodes"]
+        .as_array()
+        .and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|node| node["shape"] == "diamond")
+                .and_then(|node| node["nodeId"].as_i64())
+        })
+        .unwrap_or(-1);
+    driver::set_named_number(&QString::from("boardView"), &QString::from("editingNode"), shape_id as f64);
+    driver::settle();
+    driver::type_text(&QString::from("Decision"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        board_value()["nodes"].as_array().is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|node| node["shape"] == "diamond" && node["text"] == "Decision")
+        })
+    });
+    driver::set_named_number(&QString::from("boardView"), &QString::from("editingNode"), shape_id as f64);
+    driver::settle();
+    shot("34e-shape-editor");
+    check(
+        "editing a shape hides the static label",
+        !driver::visible(&QString::from("boardShapeText"))
+            && driver::visible(&QString::from("boardNodeEditor")),
+        format!(
+            "static={} editor={}",
+            driver::visible(&QString::from("boardShapeText")),
+            driver::visible(&QString::from("boardNodeEditor"))
+        ),
+    );
+    driver::set_named_number(&QString::from("boardView"), &QString::from("editingNode"), -1.0);
+    driver::settle();
+
+    let board_export = root.join("board-export");
+    driver::call_journal(
+        &QString::from("export_to"),
+        &QString::from(board_export.to_string_lossy().as_ref()),
+    );
+    wait_until(|| {
+        std::fs::read_to_string(board_export.join("pages/Board Test.md"))
+            .map(|text| text.starts_with("whiteboard:: true"))
+            .unwrap_or(false)
+    });
+    let board_file =
+        std::fs::read_to_string(board_export.join("pages/Board Test.md")).unwrap_or_default();
+    check(
+        "the board export writes the marker and its owned blocks",
+        board_file.starts_with("whiteboard:: true") && board_file.contains("- New card"),
+        format!("file={board_file:?}"),
+    );
+
+    driver::call_journal(
+        &QString::from("import_from"),
+        &QString::from(board_export.to_string_lossy().as_ref()),
+    );
+    wait_until(|| board_counts(&root, "Board Test").0 >= 2);
+    check(
+        "re-importing the folder keeps the board and its canvas-only nodes",
+        board_counts(&root, "Board Test").0 >= 2
+            && lognotes_core::Store::open(&root.join("lognotes.db"))
+                .expect("the store")
+                .board_by_name("Board Test")
+                .expect("a lookup")
+                .is_some(),
+        format!("counts={:?}", board_counts(&root, "Board Test")),
+    );
+
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
+    driver::settle();
+    shot("34d-board-dark");
+    check(
+        "the canvas follows the dark theme",
+        driver::journal_property(&QString::from("theme")).to_string() == "dark",
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
+    );
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+
     // The close test below types into row 0, so leave the caret there.
     driver::click_block(0);
     driver::settle();
@@ -2038,6 +2186,32 @@ fn rows(root: &std::path::Path) -> Vec<BlockRow> {
 
 fn blocks(root: &std::path::Path) -> Vec<String> {
     rows(root).into_iter().map(|block| block.content).collect()
+}
+
+fn board_value() -> Value {
+    serde_json::from_str(
+        &driver::journal_property(&QString::from("board")).to_string(),
+    )
+    .unwrap_or(Value::Null)
+}
+
+fn board_counts(root: &std::path::Path, name: &str) -> (usize, usize) {
+    let mut store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
+    let Some(board) = store.board_by_name(name).expect("look up the board") else {
+        return (0, 0);
+    };
+    let ink = lognotes_core::markdown::Ink {
+        link: "",
+        keyword: "",
+        string: "",
+        comment: "",
+        number: "",
+        highlight: "",
+    };
+    match store.board_snapshot(board.page_id, &ink) {
+        Ok(snapshot) => (snapshot.nodes.len(), snapshot.edges.len()),
+        Err(_) => (0, 0),
+    }
 }
 
 /// The row whose editor holds `needle`, found by content: a row's index moves as rows come and go, and a

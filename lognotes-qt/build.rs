@@ -2,7 +2,9 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 
 fn main() {
     let mut builder = CxxQtBuilder::new_qml_module(
-        QmlModule::new("com.lognotes.app").qml_file("qml/main.qml"),
+        QmlModule::new("com.lognotes.app")
+            .qml_file("qml/main.qml")
+            .qml_file("qml/BoardView.qml"),
     )
     .qt_module("Quick")
     .files(["src/journal.rs"]);

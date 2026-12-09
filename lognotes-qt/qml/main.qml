@@ -1897,6 +1897,28 @@ ApplicationWindow {
             }
 
             QuietButton {
+                objectName: "boardButton"
+                text: journal.view === "board" ? qsTr("Outline") : qsTr("Board")
+                height: 28
+                visible: journal.view === "page" || journal.view === "board"
+                variant: journal.view === "board" ? "active" : "default"
+                onClicked: {
+                    if (journal.view === "board") journal.show_outline(root.activePage)
+                    else journal.open_board(root.activePage)
+                }
+            }
+
+            QuietButton {
+                objectName: "newBoardButton"
+                text: qsTr("Board +")
+                height: 28
+                onClicked: {
+                    boardNameField.text = ""
+                    newBoardDialog.open()
+                }
+            }
+
+            QuietButton {
                 objectName: "dateButton"
                 text: qsTr("Date")
                 height: 28
@@ -2331,7 +2353,7 @@ ApplicationWindow {
         // the rebuild lingers in the tree — invisible on screen, visible to anything that walks it.
         cacheBuffer: 0
         boundsBehavior: Flickable.StopAtBounds
-        visible: journal.ready && journal.error === ""
+        visible: journal.ready && journal.error === "" && journal.view !== "board"
 
         ScrollBar.vertical: ScrollBar {}
 
@@ -3107,6 +3129,19 @@ ApplicationWindow {
         }
     }
 
+    BoardView {
+        id: boardView
+        objectName: "boardView"
+        anchors.top: topBar.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: root.sidebarOpen ? sidebar.right : parent.left
+        anchors.right: parent.right
+        anchors.margins: 12
+        visible: journal.ready && journal.error === "" && journal.view === "board"
+        palette: theme
+        bridge: journal
+    }
+
     Rectangle {
         id: errorPane
         anchors.fill: parent
@@ -3190,6 +3225,63 @@ ApplicationWindow {
             border.color: theme.border
             radius: 6
         }
+    }
+
+    ThemedDialog {
+        id: newBoardDialog
+        title: qsTr("New board")
+        modal: true
+        width: 400
+
+        contentItem: Column {
+            width: 360
+            spacing: 10
+
+            Label {
+                width: parent.width
+                text: qsTr("A board is a named page with a canvas. Its own notes stay editable in the outline.")
+                color: theme.textMuted
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+
+            QuietField {
+                id: boardNameField
+                width: parent.width
+                placeholderText: qsTr("Board name")
+                onAccepted: {
+                    if (text.trim() !== "") {
+                        root.activePage = text.trim()
+                        journal.create_board(root.activePage)
+                        newBoardDialog.close()
+                    }
+                }
+            }
+
+            Row {
+                spacing: 8
+                anchors.right: parent.right
+
+                QuietButton {
+                    text: qsTr("Cancel")
+                    onClicked: newBoardDialog.close()
+                }
+
+                QuietButton {
+                    text: qsTr("Create")
+                    variant: "primary"
+                    onClicked: {
+                        if (boardNameField.text.trim() !== "") {
+                            root.activePage = boardNameField.text.trim()
+                            journal.create_board(root.activePage)
+                            newBoardDialog.close()
+                        }
+                    }
+                }
+            }
+        }
+
+        onOpened: boardNameField.forceActiveFocus()
     }
 
     // ---- the settings page ----------------------------------------------------------------

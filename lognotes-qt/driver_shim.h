@@ -49,6 +49,10 @@ QString lognotes_editor_debug(int index);
 // Clicks the centre of the index-th visible item with this objectName.
 bool lognotes_click_named(const QString& name, int index);
 
+// Sets a numeric property on the index-th item with this objectName. Used by the board scenario to
+// open an editor without a synthetic double-click.
+bool lognotes_set_named_number(const QString& name, const QString& property, double value);
+
 // Text shown by the index-th visible item with this objectName — a Label's text, an Image's source —
 // or an empty string. How a rendered summary row and a drawn diagram are checked.
 QString lognotes_named_text(const QString& name, int index);

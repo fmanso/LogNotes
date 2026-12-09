@@ -305,6 +305,20 @@ bool lognotes_click_named(const QString& name, int index) {
     return true;
 }
 
+bool lognotes_set_named_number(const QString& name, const QString& property, double value) {
+    auto* w = window();
+    if (!w) {
+        return false;
+    }
+    QList<QQuickItem*> matches;
+    collect_named(w->contentItem(), name, matches);
+    if (matches.isEmpty()) {
+        return false;
+    }
+    matches.first()->setProperty(property.toUtf8().constData(), value);
+    return true;
+}
+
 QString lognotes_named_text(const QString& name, int index) {
     auto* w = window();
     if (!w) {

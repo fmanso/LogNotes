@@ -2,7 +2,19 @@
 
 use std::path::PathBuf;
 
-use lognotes_core::{ImportMode, Marker, Store, export_markdown, import_markdown};
+use lognotes_core::markdown::Ink;
+use lognotes_core::{ImportMode, Marker, Rect, ShapeKind, Store, export_markdown, import_markdown};
+
+fn ink() -> Ink<'static> {
+    Ink {
+        link: "",
+        keyword: "",
+        string: "",
+        comment: "",
+        number: "",
+        highlight: "",
+    }
+}
 
 fn temp(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(name);
@@ -159,6 +171,131 @@ fn an_unreadable_page_stops_before_anything_is_written() {
         "nothing from the folder was created"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_board_exports_its_owned_blocks_and_a_marker() {
+    let dir = temp("lognotes-board-export");
+    let mut store = Store::open_in_memory().expect("a store");
+    let board = store.create_board("Auth flow").expect("a board");
+    store
+        .add_owned_card(board.id, None, None, "Login", Rect::new(0.0, 0.0, 240.0, 60.0))
+        .expect("a card");
+    store
+        .add_shape(board.id, ShapeKind::Diamond, Rect::new(400.0, 0.0, 120.0, 80.0))
+        .expect("a shape");
+    let source = store.ensure_page("Project Alpha").expect("a page");
+    let block = store.insert_block(source, None, "portal source").expect("a block");
+    store
+        .add_portal(board.id, block, Rect::new(800.0, 0.0, 240.0, 60.0))
+        .expect("a portal");
+
+    export_markdown(&store, &dir).expect("an export");
+    let text = std::fs::read_to_string(dir.join("pages/Auth flow.md")).expect("the board file");
+    assert!(text.starts_with("whiteboard:: true\n"), "the marker: {text:?}");
+    assert!(text.contains("- Login"), "the owned block: {text:?}");
+    assert!(!text.contains("portal source"), "a portal is not copied");
+    assert!(!text.contains("Diamond"), "a shape is not in the folder");
+    assert!(!text.contains("240"), "geometry is not in the folder");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_marked_page_imports_as_a_board() {
+    let dir = folder(
+        "lognotes-board-import",
+        &[("Auth flow", "whiteboard:: true\n\n- Login\n- Token\n")],
+    );
+    let mut store = Store::open_in_memory().expect("a store");
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
+
+    let board = store
+        .board_by_name("Auth flow")
+        .expect("a lookup")
+        .expect("a board");
+    assert_eq!(contents(&store, "Auth flow"), ["Login", "Token"]);
+    let snapshot = store.board_snapshot(board.page_id, &ink()).expect("a snapshot");
+    assert_eq!(snapshot.nodes.len(), 2, "the blocks are cards");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_marker_with_no_blocks_imports_as_an_empty_board() {
+    let dir = folder(
+        "lognotes-board-empty",
+        &[("Empty board", "whiteboard:: true\n")],
+    );
+    let mut store = Store::open_in_memory().expect("a store");
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
+    let board = store
+        .board_by_name("Empty board")
+        .expect("a lookup")
+        .expect("a board");
+    assert!(store.page_blocks(board.page_id).expect("blocks").is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_board_marker_in_a_journal_file_is_ignored() {
+    let dir = temp("lognotes-board-journal");
+    std::fs::create_dir_all(dir.join("journals")).expect("journals");
+    std::fs::write(
+        dir.join("journals/2026_12_09.md"),
+        "whiteboard:: true\n\n- a day note\n",
+    )
+    .expect("a day");
+    let mut store = Store::open_in_memory().expect("a store");
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
+    assert!(
+        store
+            .board_by_name("2026-12-09")
+            .expect("a lookup")
+            .is_none(),
+        "a journal day is never a board"
+    );
+    let day = store.day("2026-12-09").expect("a day");
+    assert_eq!(day.blocks.len(), 1);
+    assert_eq!(day.blocks[0].content, "a day note");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_reimport_keeps_portal_cards_and_shapes() {
+    let dir = temp("lognotes-board-reimport");
+    let mut store = Store::open_in_memory().expect("a store");
+    let board = store.create_board("Auth flow").expect("a board");
+    store
+        .add_owned_card(board.id, None, None, "Login", Rect::new(0.0, 0.0, 240.0, 60.0))
+        .expect("a card");
+    let shape = store
+        .add_shape(board.id, ShapeKind::Diamond, Rect::new(400.0, 0.0, 120.0, 80.0))
+        .expect("a shape");
+    let source = store.ensure_page("Project Alpha").expect("a page");
+    let block = store.insert_block(source, None, "portal source").expect("a block");
+    let portal = store
+        .add_portal(board.id, block, Rect::new(800.0, 0.0, 240.0, 60.0))
+        .expect("a portal");
+
+    export_markdown(&store, &dir).expect("an export");
+    std::fs::write(
+        dir.join("pages/Auth flow.md"),
+        "whiteboard:: true\n\n- Login again\n",
+    )
+    .expect("a changed board file");
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("a re-import");
+
+    let snapshot = store.board_snapshot(board.id, &ink()).expect("a snapshot");
+    assert!(
+        snapshot.nodes.iter().any(|row| row.node.id == shape),
+        "the shape survives"
+    );
+    assert!(
+        snapshot.nodes.iter().any(|row| row.node.id == portal),
+        "the portal survives"
+    );
+    assert_eq!(contents(&store, "Auth flow"), ["Login again"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

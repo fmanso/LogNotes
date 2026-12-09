@@ -6,6 +6,7 @@
 //! See `lognotes-core/SPEC.md` for the contract this implements.
 
 pub mod ai;
+pub mod board;
 pub mod code;
 mod error;
 pub mod export;
@@ -19,6 +20,10 @@ mod text;
 pub use ai::{
     ChatRequest, Config, ConfigError, DumpProposal, FetchError, JsonMode, Line, Message, ParsedDump,
     ParseError, Role, Session, SourceError,
+};
+pub use board::{
+    Board, BoardLayout, BoardSnapshot, CardBlock, Edge, EdgeRow, FrameSource, Node, NodeKind,
+    NodeRow, NodeStyle, Point, Rect, ShapeKind,
 };
 pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};

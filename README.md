@@ -23,6 +23,11 @@ diagrams — and the block you are typing in stays plain text.
   ```mermaid diagrams — in a block at rest; click it and you get the raw markdown, plain, to edit. Typing
   `/` opens the block's commands, including `Code block`, which starts a fence without typing three
   backticks.
+- **Boards.** A named page can be a canvas: its own blocks become cards, a block from another page can be
+  a portal card, and cards connect with directed, labelled edges. Rectangles, ellipses, diamonds, sticky
+  notes, pan, zoom, drag, resize, and one undo per gesture are there. The Markdown export keeps the board's
+  own blocks and a `whiteboard:: true` marker; layout, portal cards, shapes, and edge labels stay in the
+  database.
 - **Dump and sort.** `/dump` sends one block to the chat-completions endpoint you configure and shows the
   proposed tree in a sheet. Accept writes it as ordinary blocks, with markers and dates, in one undo step.
   Nothing leaves the machine until you add `lognotes-ai.json`; [docs/ai.md](docs/ai.md) has the details.

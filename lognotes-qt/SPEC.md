@@ -66,6 +66,12 @@ Two more belong to the quick switcher: `hits` is the last search answer as
 `{"error": "…", "hits": […]}` (its own change signal is what rebuilds the list, so no counter is needed),
 and `focus_row` is the row a search hit asked the caret to go to, -1 when none.
 
+`board` is the canvas as one JSON value, empty outside a board. It carries the page id and name, background,
+world size, a `nodes` array, and an `edges` array. A node has `nodeId`, `blockId` (-1 for a shape), `kind`
+(`card` or `shape`), frame, `text` and `raw` (the shape label or the card's block text), `html`, `diagram`,
+`diagramError`, `marker`, `scheduled`, `source`, `missing`, `shape`, and the theme-role style. An edge has
+`edgeId`, endpoints, `label`, `style`, `arrow`, resolved `ax/ay/bx/by`, and a label anchor.
+
 Two of those roles carry rendering rather than data: `html` is a read-only row's text already rendered
 from the same scan the editor styles with (marks dropped, links carrying `page:` or a URL), and `diagram`
 is the `file://` URL of the SVG drawn for that block's fence, with `diagramError` holding one line when
@@ -74,22 +80,49 @@ the fence did not parse.
 Placeholder rows are why scrolling a year into the past cannot bloat the database: only a keystroke
 materialises a day (`ensure_journal_page` + insert). This is a view-layer rule, not a schema one.
 
-## Two views
+## Three views
 
-The model shows either the journal column or one page — a named page, or a journal day reached by its date.
-`open_page(name)` / `show_journal()` set the mode, which is carried to the worker with every job so each
-snapshot is built for the view that asked for it: a page snapshot is its blocks plus `references(page)`, and
-for a date that page is the journal day itself; a journal snapshot is days plus the agenda. So a day has two
-views — where it sits in the column, and its own page — and only the column carries the agenda.
+The model shows the journal column, one page, or one page's board — a named page, or a journal day reached by
+its date. `open_page(name)` / `show_journal()` set the mode, which is carried to the worker with every job so
+each snapshot is built for the view that asked for it: a page snapshot is its blocks plus `references(page)`,
+and for a date that page is the journal day itself; a journal snapshot is days plus the agenda. A board is a
+`Mode::Board(name)` snapshot, and `Mode::Outline(name)` forces a board page to its blocks. Opening a page that
+has a board lands on the canvas; `show_outline` is the control back. So a day has two views — where it sits
+in the column, and its own page — and only the column carries the agenda.
 
 The page list for the switcher rides along with each snapshot as a JSON array (`page_names`), so opening the
 switcher costs no round trip. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
 caret in the new view's first block once its snapshot lands — without that, the caret is nowhere and typing
-after a switch goes into the void.
+after a switch goes into the void. A board snapshot replaces the row list with zero rows and a new `board`
+value; `BoardView.qml` parses it and rebuilds the canvas.
 
-The collapsed state of the unlinked-mentions group is view-only state (`unlinkedExpanded`); the rows are
-always in the model, at height 0 while collapsed. Keeping the model unaware of it means the toggle costs no
-query.
+## The board canvas
+
+`BoardView.qml` is a separate file with three required inputs: the window's `palette` (the same `theme`
+object), the `bridge` (the `Journal`), and nothing else. It draws a clipped viewport with a world item at
+`x/y/scale`, so pointer input maps to board units. A dot grid and every edge share the world; nodes are a
+`Repeater` of cards and shapes; edges are a `Repeater` of `Canvas` lines with labels. A `MouseArea` behind the
+nodes handles middle-drag pan, marquee selection, wheel pan, `Ctrl+wheel` zoom, and double-click to add a card.
+A node drag moves the delegate locally and commits one `board_set_frames` on release; a resize handle does the
+same. Selection, marquee, zoom, pan, and the open label editor are view state and never enter the store.
+
+The toolbar carries the board name, Card, Note, Portal, Rect, Ellipse, Diamond, Connect, Arrange, Delete,
+counts, zoom, Fit, and Outline. The portal picker searches blocks with the same `search` query the switcher
+uses. A card at rest shows its `html` and `diagram`; double-click swaps in a plain `TextEdit` over `raw`, and
+the commit calls `edit_block` (for a card) or `board_set_text` (for a shape). A detached card shows
+`Missing block`.
+
+The board invokables are `open_board`, `show_outline`, `create_board`, `board_add_card`, `board_add_note`,
+`board_add_portal`, `board_add_shape`, `board_set_frames`, `board_delete`, `board_add_edge`,
+`board_set_edge_label`, `board_remove_edges`, `board_arrange`, `board_set_text`, `board_repoint`, and
+`edit_block`. A typed refusal answers with a `note` and a fresh board snapshot, not `Outcome::error`: a
+duplicate edge or a bad label must not replace the canvas with the fatal error pane.
+
+The canvas keys are `Delete`/`Backspace` (remove selection), `Ctrl+Z`/`Ctrl+Shift+Z` (undo/redo), `Esc` (clear
+selection and tool), and `Tab` (next node in reading order). Buttons are the pointer path; the live test opens a
+board, adds an owned card and a diamond, connects them, undoes the edge, exports the marker, re-imports the
+folder, and screenshots light and dark. The core tests cover the portal, detach, relink, label, and layout
+paths that the headless picker cannot click.
 
 ## Threading and delivery
 
@@ -98,10 +131,13 @@ re-open after an error), `Run` (an optional command, then a fresh snapshot of th
 `Flush` (a command plus a completion signal, for writes that must land before the process exits). It
 delivers results by queueing a closure back onto the object's thread, so model resets and property
 changes only ever happen on the GUI thread. Commands are `Update`, `Materialize`, `Submit`, `Indent`,
-`Outdent`, `Delete`, `Undo`, `Redo` — each a thin translation to exactly one core call, except `Submit`,
-which is a single command so that pressing Enter is a single undo step, and `SetMarkerWithContent` /
-`SetScheduledWithContent`, which exist for the same reason: a slash command's rewritten text and the state
-it set are one command, so one `Ctrl+Z` takes the whole command back.
+`Outdent`, `Delete`, `Undo`, `Redo` — each a thin translation to exactly one core call — plus the board
+commands `BoardAddCard`, `BoardAddNote`, `BoardAddPortal`, `BoardAddShape`, `BoardSetFrames`,
+`BoardDelete`, `BoardAddEdge`, `BoardSetEdgeLabel`, `BoardRemoveEdges`, `BoardArrange`, `BoardSetText`, and
+`BoardRepoint`. `Submit`, `SetMarkerWithContent`, and `SetScheduledWithContent` are single commands so one
+`Ctrl+Z` takes a whole user action back; a board drag or resize sends one `BoardSetFrames` on release, not
+one per pointer move. A board command that the store refuses answers with a `note` and a fresh snapshot
+instead of the fatal error pane.
 
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
 list by `CHUNK_DAYS` (14) and asks for a snapshot of the larger window.

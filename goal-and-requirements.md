@@ -64,6 +64,11 @@ application small enough to fully own and trim.
   leaves a task rather than the letters. Each one is a single undo.
 - **A shell you can work from.** A bar with a search field, a way back to the journal, and a light/dark theme
   switch that is remembered; a sidebar of the pages you starred and the ones you opened most recently.
+- **Boards.** A named page can be a canvas. Its own blocks are cards, a block from another page can be a
+  portal card, and cards connect with directed, labelled edges. Rectangles, ellipses, and diamonds are
+  short-labelled shapes; a sticky note is an owned card. Pan, zoom, selection, drag, resize, and connect
+  each cost one undo. The Markdown export keeps the board's own notes and a marker; layout, portal cards,
+  shapes, and edge labels stay in the database.
 - **Search.** `Ctrl+K` opens a quick switcher over the whole graph: page names and written journal days
   first, then blocks whose text matches, as you type. `Enter` opens the page or day, or puts the caret on the
   match in the block it found.
@@ -80,9 +85,10 @@ application small enough to fully own and trim.
 
 ## Out of scope (by decision)
 
-Not built: queries and block properties, graph view, whiteboards, flashcards, plugins and themes, syncing
-between devices, and publishing. *(Read as the maker's non-selection of these features — inferred,
-unconfirmed as hard exclusions.)*
+Not built: queries and block properties, graph view, flashcards, plugins and themes, syncing between
+devices, and publishing. Boards are a named-page canvas with cards, shapes, and edges; freehand ink and
+images are future work, not part of this capability. *(Read as the maker's non-selection of these
+features — inferred, unconfirmed as hard exclusions.)*
 
 ## Alternatives Considered
 
