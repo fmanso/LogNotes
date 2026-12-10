@@ -71,6 +71,14 @@ flags: Qt.platform.os === "windows" ? (...) : Qt.Window
 Declarative flags are applied when the native window is created. Setting them afterwards calls
 `setWindowFlags_sys`, which recreates the HWND mid-fade and can flash the window at its new size.
 
+### `topPadding: 0`, because the safe area would push the bar down
+
+With `ExpandedClientAreaHint` the Windows plugin reports the title bar height (~31 DIP) as the window's
+safe-area margin. Since Qt 6.9 an `ApplicationWindow` binds its `topPadding` to that margin, so the whole
+content item starts below it and the window colour shows as an empty strip above the bar. The app's bar is
+the title bar, so it overrides the padding once (`topPadding: 0`); the other three margins are zero on this
+platform and stay automatic.
+
 ### The three controls are QML items, not font glyphs
 
 Each control is 44 x 48, flush to the window's right edge, with a full-height hover. The glyphs are drawn
