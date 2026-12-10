@@ -36,13 +36,16 @@ pub(crate) struct ParsedPage {
     pub(crate) journal_date: Option<String>,
     pub(crate) bullets: Vec<Bullet>,
     pub(crate) board: bool,
+    /// The canvas read from `boards/<name>.excalidraw`, when the folder has one.
+    pub(crate) document: Option<String>,
 }
 
 /// Write every page and every written day as Markdown under `directory`.
 pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
     let pages_dir = directory.join("pages");
     let journals_dir = directory.join("journals");
-    for dir in [&pages_dir, &journals_dir] {
+    let boards_dir = directory.join("boards");
+    for dir in [&pages_dir, &journals_dir, &boards_dir] {
         fs::create_dir_all(dir).map_err(|error| Error::Backup(error.to_string()))?;
     }
 
@@ -53,10 +56,15 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
             continue;
         }
         let blocks = store.page_blocks(page.id)?;
-        let board = store.board_of_page(page.id)?.is_some();
-        let text = render_page(&blocks, board);
+        let board = store.board_of_page(page.id)?;
+        let text = render_page(&blocks, board.is_some());
         let path = pages_dir.join(format!("{}.md", file_name(&page.name)));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
+        if let Some(board) = board {
+            let path = boards_dir.join(format!("{}.excalidraw", file_name(&page.name)));
+            fs::write(&path, board.document)
+                .map_err(|error| Error::Backup(error.to_string()))?;
+        }
         moved.pages += 1;
         moved.blocks += blocks.len();
     }
@@ -97,6 +105,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             journal_date: Some(date),
             bullets: parse(&text),
             board: false,
+            document: None,
         });
     }
 
@@ -112,15 +121,43 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             continue;
         }
         let text = read(&file)?;
+        let board = has_board_marker(&text);
+        let document = if board {
+            let path = directory
+                .join("boards")
+                .join(format!("{}.excalidraw", file_name(&name)));
+            Some(read_document(&path)?)
+        } else {
+            None
+        };
         pages.push(ParsedPage {
             name,
             journal_date: None,
             bullets: parse(&text),
-            board: has_board_marker(&text),
+            board,
+            document,
         });
     }
 
     Ok(pages)
+}
+
+/// A board's canvas file. A marked page without one opens empty; an unreadable or invalid file stops
+/// the import before anything is written.
+fn read_document(path: &Path) -> Result<String> {
+    if !path.exists() {
+        return Ok(crate::board::EMPTY_DOCUMENT.to_string());
+    }
+    let text = read(path)?;
+    let parsed: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|_| Error::Backup(format!("{}: not valid Excalidraw JSON", path.display())))?;
+    if !parsed.is_object() {
+        return Err(Error::Backup(format!(
+            "{}: not valid Excalidraw JSON",
+            path.display()
+        )));
+    }
+    Ok(text)
 }
 
 fn read(file: &Path) -> Result<String> {

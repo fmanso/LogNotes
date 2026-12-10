@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Dialogs
+import QtWebEngine
+import QtWebChannel
 import com.lognotes.app 1.0
 
 ApplicationWindow {
@@ -277,9 +279,25 @@ ApplicationWindow {
         root.unsaved = ({})
     }
 
+    property bool boardCloseFlushed: false
+
     onClosing: function (close) {
+        // Give the canvas one turn to flush a debounced document save before the web view goes away.
+        if (blockWeb.loaded && journal.view === "board" && !root.boardCloseFlushed) {
+            root.boardCloseFlushed = true
+            blockWeb.runJavaScript("window.lognotesFlush ? window.lognotesFlush() : null")
+            close.accepted = false
+            boardCloseTimer.restart()
+            return
+        }
         root.flushUnsaved()
         close.accepted = true
+    }
+
+    Timer {
+        id: boardCloseTimer
+        interval: 250
+        onTriggered: root.close()
     }
 
     // Every button in the window: an outlined, quiet control in the app's own palette, instead of the
@@ -396,7 +414,55 @@ ApplicationWindow {
         const families = Qt.fontFamilies()
         families.sort((a, b) => a.localeCompare(b))
         root.fontFamilies = families
+        blockChannel.registerObjects({ "bridge": journal })
         journal.start()
+    }
+
+    /// The block picker: "add" from the board header, "relink" from a missing card.
+    property string pickerMode: ""
+    property string pickerElement: ""
+
+    function loadBoardDocument() {
+        if (!blockWeb.loaded || !blockWeb.visible || journal.view !== "board" || journal.board === "") {
+            return
+        }
+        const document = JSON.stringify(journal.board)
+        const theme = JSON.stringify(journal.theme)
+        if (!blockWeb.initialized) {
+            blockWeb.initialized = true
+            blockWeb.runJavaScript("window.lognotesInit(" + document + "," + theme + ")")
+        } else {
+            blockWeb.runJavaScript("window.lognotesLoad(" + document + ")")
+        }
+    }
+
+    function openBlockPicker(request) {
+        if (request === "") {
+            return
+        }
+        let parsed = { mode: "add", elementId: "" }
+        try {
+            parsed = JSON.parse(request)
+        } catch (error) {
+            return
+        }
+        root.pickerMode = parsed.mode === "relink" ? "relink" : "add"
+        root.pickerElement = parsed.elementId || ""
+        pickerModel.clear()
+        pickerField.text = ""
+        blockPicker.open()
+        pickerField.forceActiveFocus()
+    }
+
+    function choosePickerBlock(blockId) {
+        blockPicker.close()
+        if (root.pickerMode === "relink") {
+            blockWeb.runJavaScript("window.lognotesRelink(" + JSON.stringify(root.pickerElement)
+                                   + "," + blockId + ")")
+        } else {
+            blockWeb.runJavaScript("window.lognotesAddBlock(" + blockId + ")")
+        }
+        journal.board_clear_pick()
     }
 
     // The app opens ready to type: today's empty block has the caret before the first keystroke.
@@ -435,6 +501,14 @@ ApplicationWindow {
             searchModel.clear()
             for (const hit of body.hits) {
                 searchModel.append(hit)
+            }
+            if (blockPicker.visible) {
+                pickerModel.clear()
+                for (const hit of body.hits) {
+                    if (hit.kind === "block") {
+                        pickerModel.append(hit)
+                    }
+                }
             }
             // The preview is a preview: when there is more, the last row says so and opens the rest.
             if (body.total > body.hits.length) {
@@ -993,6 +1067,10 @@ ApplicationWindow {
 
     ListModel {
         id: searchModel
+    }
+
+    ListModel {
+        id: pickerModel
     }
 
     ListModel {
@@ -1909,6 +1987,14 @@ ApplicationWindow {
             }
 
             QuietButton {
+                objectName: "boardBlockButton"
+                text: qsTr("Block +")
+                height: 28
+                visible: journal.view === "board"
+                onClicked: journal.board_begin_pick()
+            }
+
+            QuietButton {
                 objectName: "newBoardButton"
                 text: qsTr("Board +")
                 height: 28
@@ -1968,6 +2054,7 @@ ApplicationWindow {
             radius: 14
             color: theme.page
             border.color: searchField.activeFocus ? theme.accent : theme.border
+            clip: true
 
             TextInput {
                 id: searchField
@@ -3129,8 +3216,14 @@ ApplicationWindow {
         }
     }
 
-    BoardView {
-        id: boardView
+    // The canvas is Excalidraw in a local, offline bundle. The journal object is the only bridge: the
+    // page asks for blocks and saves the document, and QML pushes the answers back in.
+    WebChannel {
+        id: blockChannel
+    }
+
+    WebEngineView {
+        id: blockWeb
         objectName: "boardView"
         anchors.top: topBar.bottom
         anchors.bottom: parent.bottom
@@ -3138,8 +3231,50 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.margins: 12
         visible: journal.ready && journal.error === "" && journal.view === "board"
-        palette: theme
-        bridge: journal
+        url: journal.board_web_url()
+        webChannel: blockChannel
+        settings.localContentCanAccessFileUrls: true
+        settings.localContentCanAccessRemoteUrls: false
+        settings.javascriptCanOpenWindows: false
+        settings.fullScreenSupportEnabled: false
+
+        property bool loaded: false
+        property bool initialized: false
+
+        onLoadingChanged: function(loadRequest) {
+            if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+                loaded = true
+                root.loadBoardDocument()
+            } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
+                loaded = false
+            }
+        }
+
+        Connections {
+            target: journal
+
+            function onBoard_blocksChanged() {
+                if (blockWeb.loaded) {
+                    blockWeb.runJavaScript("window.lognotesBlocks(" + JSON.stringify(journal.board_blocks) + ")")
+                }
+            }
+
+            function onThemeChanged() {
+                if (blockWeb.loaded && blockWeb.initialized) {
+                    blockWeb.runJavaScript("window.lognotesTheme(" + JSON.stringify(journal.theme) + ")")
+                }
+            }
+
+            function onBoardChanged() {
+                if (blockWeb.loaded) {
+                    root.loadBoardDocument()
+                }
+            }
+
+            function onBoard_pickChanged() {
+                root.openBlockPicker(journal.board_pick)
+            }
+        }
     }
 
     Rectangle {
@@ -3282,6 +3417,56 @@ ApplicationWindow {
         }
 
         onOpened: boardNameField.forceActiveFocus()
+    }
+
+    // The block picker: search the graph, then add a card or relink a missing one.
+    Dialog {
+        id: blockPicker
+        objectName: "blockPicker"
+        title: root.pickerMode === "relink" ? qsTr("Relink block") : qsTr("Add a block")
+        modal: true
+        anchors.centerIn: parent
+        width: 420
+        padding: 18
+
+        onClosed: journal.board_clear_pick()
+
+        contentItem: Column {
+            spacing: 12
+
+            TextField {
+                id: pickerField
+                width: parent.width
+                placeholderText: qsTr("Search blocks")
+                onTextChanged: pickerSearch.restart()
+            }
+
+            ListView {
+                width: parent.width
+                height: 260
+                clip: true
+                model: pickerModel
+                delegate: ItemDelegate {
+                    objectName: "pickerHit"
+                    width: ListView.view.width
+                    text: model.title
+                    onClicked: root.choosePickerBlock(model.blockId)
+                }
+            }
+        }
+
+        Timer {
+            id: pickerSearch
+            interval: 120
+            onTriggered: {
+                const query = pickerField.text.trim()
+                if (query !== "") {
+                    journal.search(query)
+                } else {
+                    pickerModel.clear()
+                }
+            }
+        }
     }
 
     // ---- the settings page ----------------------------------------------------------------
@@ -3511,7 +3696,7 @@ ApplicationWindow {
 
                     Label {
                         width: parent.width
-                        text: qsTr("Export writes every page and day as Markdown, in the folders Logseq reads. Import reads such a folder back in.")
+                        text: qsTr("Export writes every page and day as Markdown, in the folders Logseq reads, and each board as boards/<name>.excalidraw. Block cards are local references: imported into a different graph they show Missing block, while shapes, arrows, and text travel in the document. Import reads such a folder back in.")
                         color: theme.textFaint
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
@@ -4113,7 +4298,7 @@ ApplicationWindow {
 
             Label {
                 width: parent.width
-                text: qsTr("That folder already holds notes with the same kind of names. Exporting will replace them.")
+                text: qsTr("That folder already holds notes with the same kind of names. Exporting will replace them. Board cards are local references and may show Missing block when imported into a different graph; the drawing itself travels in boards/.")
                 color: theme.text
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap

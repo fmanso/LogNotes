@@ -44,14 +44,12 @@ bool lognotes_click_block_at(int index, double fraction);
 // Text currently shown in the index-th visible block editor, or empty if there is none.
 QString lognotes_editor_text(int index);
 
-QString lognotes_editor_debug(int index);
 
 // Clicks the centre of the index-th visible item with this objectName.
 bool lognotes_click_named(const QString& name, int index);
 
 // Sets a numeric property on the index-th item with this objectName. Used by the board scenario to
 // open an editor without a synthetic double-click.
-bool lognotes_set_named_number(const QString& name, const QString& property, double value);
 
 // Text shown by the index-th visible item with this objectName — a Label's text, an Image's source —
 // or an empty string. How a rendered summary row and a drawn diagram are checked.
@@ -69,7 +67,6 @@ bool lognotes_visible(const QString& name);
 
 // The HTML of every block row currently rendering its markdown, concatenated — so a check about the
 // rendering does not depend on which row happens to be at index 0.
-QString lognotes_rendered_html();
 
 // The HTML the index-th block row renders at rest — what the markdown, or a coloured fence, produced.
 QString lognotes_row_html(int index);
@@ -114,3 +111,5 @@ bool lognotes_set_agent_busy(bool busy);
 
 // Calls the window's closeSettings() function; Settings has no visible close control.
 bool lognotes_close_settings();
+bool lognotes_run_web(const QString& script);
+QString lognotes_named_string(const QString& name, const QString& property);

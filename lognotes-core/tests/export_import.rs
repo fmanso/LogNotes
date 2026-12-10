@@ -2,19 +2,7 @@
 
 use std::path::PathBuf;
 
-use lognotes_core::markdown::Ink;
-use lognotes_core::{ImportMode, Marker, Rect, ShapeKind, Store, export_markdown, import_markdown};
-
-fn ink() -> Ink<'static> {
-    Ink {
-        link: "",
-        keyword: "",
-        string: "",
-        comment: "",
-        number: "",
-        highlight: "",
-    }
-}
+use lognotes_core::{ImportMode, Marker, Store, export_markdown, import_markdown};
 
 fn temp(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(name);
@@ -175,35 +163,32 @@ fn an_unreadable_page_stops_before_anything_is_written() {
 }
 
 #[test]
-fn a_board_exports_its_owned_blocks_and_a_marker() {
+fn a_board_exports_its_blocks_and_its_canvas_file() {
     let dir = temp("lognotes-board-export");
     let mut store = Store::open_in_memory().expect("a store");
     let board = store.create_board("Auth flow").expect("a board");
+    let login = store.insert_block(board.id, None, "Login").expect("a block");
+    let _ = login;
+    let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"card","type":"embeddable"}],"appState":{}}"#;
     store
-        .add_owned_card(board.id, None, None, "Login", Rect::new(0.0, 0.0, 240.0, 60.0))
-        .expect("a card");
-    store
-        .add_shape(board.id, ShapeKind::Diamond, Rect::new(400.0, 0.0, 120.0, 80.0))
-        .expect("a shape");
-    let source = store.ensure_page("Project Alpha").expect("a page");
-    let block = store.insert_block(source, None, "portal source").expect("a block");
-    store
-        .add_portal(board.id, block, Rect::new(800.0, 0.0, 240.0, 60.0))
-        .expect("a portal");
+        .save_board_document(board.id, document)
+        .expect("a document");
 
     export_markdown(&store, &dir).expect("an export");
-    let text = std::fs::read_to_string(dir.join("pages/Auth flow.md")).expect("the board file");
+    let text = std::fs::read_to_string(dir.join("pages/Auth flow.md")).expect("the page file");
     assert!(text.starts_with("whiteboard:: true\n"), "the marker: {text:?}");
-    assert!(text.contains("- Login"), "the owned block: {text:?}");
-    assert!(!text.contains("portal source"), "a portal is not copied");
-    assert!(!text.contains("Diamond"), "a shape is not in the folder");
-    assert!(!text.contains("240"), "geometry is not in the folder");
+    assert!(text.contains("- Login"), "the page's own block: {text:?}");
+    assert!(!text.contains("elements"), "the canvas is not in the page file");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("boards/Auth flow.excalidraw")).expect("the canvas"),
+        document
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn a_marked_page_imports_as_a_board() {
+fn a_marked_page_imports_as_a_board_without_automatic_cards() {
     let dir = folder(
         "lognotes-board-import",
         &[("Auth flow", "whiteboard:: true\n\n- Login\n- Token\n")],
@@ -216,8 +201,11 @@ fn a_marked_page_imports_as_a_board() {
         .expect("a lookup")
         .expect("a board");
     assert_eq!(contents(&store, "Auth flow"), ["Login", "Token"]);
-    let snapshot = store.board_snapshot(board.page_id, &ink()).expect("a snapshot");
-    assert_eq!(snapshot.nodes.len(), 2, "the blocks are cards");
+    assert_eq!(
+        board.document,
+        lognotes_core::EMPTY_DOCUMENT,
+        "the outline does not become cards"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -262,23 +250,20 @@ fn a_board_marker_in_a_journal_file_is_ignored() {
 }
 
 #[test]
-fn a_reimport_keeps_portal_cards_and_shapes() {
-    let dir = temp("lognotes-board-reimport");
+fn a_board_document_travels_beside_the_page_markdown() {
+    let dir = temp("lognotes-board-document");
     let mut store = Store::open_in_memory().expect("a store");
     let board = store.create_board("Auth flow").expect("a board");
+    let document = r##"{"type":"excalidraw","version":2,"elements":[{"id":"card","type":"embeddable","link":"lognotes://block/7"}],"appState":{"viewBackgroundColor":"#faf9f7"}}"##;
     store
-        .add_owned_card(board.id, None, None, "Login", Rect::new(0.0, 0.0, 240.0, 60.0))
-        .expect("a card");
-    let shape = store
-        .add_shape(board.id, ShapeKind::Diamond, Rect::new(400.0, 0.0, 120.0, 80.0))
-        .expect("a shape");
-    let source = store.ensure_page("Project Alpha").expect("a page");
-    let block = store.insert_block(source, None, "portal source").expect("a block");
-    let portal = store
-        .add_portal(board.id, block, Rect::new(800.0, 0.0, 240.0, 60.0))
-        .expect("a portal");
+        .save_board_document(board.id, document)
+        .expect("a document");
 
     export_markdown(&store, &dir).expect("an export");
+    let file = dir.join("boards/Auth flow.excalidraw");
+    assert!(file.exists(), "the canvas is written beside the page");
+    assert_eq!(std::fs::read_to_string(&file).expect("the file"), document);
+
     std::fs::write(
         dir.join("pages/Auth flow.md"),
         "whiteboard:: true\n\n- Login again\n",
@@ -286,16 +271,53 @@ fn a_reimport_keeps_portal_cards_and_shapes() {
     .expect("a changed board file");
     import_markdown(&mut store, &dir, ImportMode::Merge).expect("a re-import");
 
-    let snapshot = store.board_snapshot(board.id, &ink()).expect("a snapshot");
-    assert!(
-        snapshot.nodes.iter().any(|row| row.node.id == shape),
-        "the shape survives"
-    );
-    assert!(
-        snapshot.nodes.iter().any(|row| row.node.id == portal),
-        "the portal survives"
-    );
+    assert_eq!(store.board_document(board.id).expect("the document"), document);
     assert_eq!(contents(&store, "Auth flow"), ["Login again"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_marked_page_without_a_document_becomes_an_empty_board() {
+    let dir = temp("lognotes-board-empty-document");
+    std::fs::create_dir_all(dir.join("pages")).expect("pages");
+    std::fs::write(
+        dir.join("pages/Auth flow.md"),
+        "whiteboard:: true\n\n- a note\n",
+    )
+    .expect("a page");
+    let mut store = Store::open_in_memory().expect("a store");
+
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
+    let board = store
+        .board_by_name("Auth flow")
+        .expect("a lookup")
+        .expect("a board");
+    assert_eq!(board.document, lognotes_core::EMPTY_DOCUMENT);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_unreadable_board_document_stops_the_import_before_writing() {
+    let dir = temp("lognotes-board-bad-document");
+    std::fs::create_dir_all(dir.join("pages")).expect("pages");
+    std::fs::create_dir_all(dir.join("boards")).expect("boards");
+    std::fs::write(
+        dir.join("pages/Auth flow.md"),
+        "whiteboard:: true\n\n- a note\n",
+    )
+    .expect("a page");
+    std::fs::write(dir.join("boards/Auth flow.excalidraw"), "{not json")
+        .expect("a broken document");
+    let mut store = Store::open_in_memory().expect("a store");
+
+    assert!(
+        import_markdown(&mut store, &dir, ImportMode::Merge).is_err(),
+        "an invalid document stops the import"
+    );
+    assert!(
+        store.page_by_name("Auth flow").expect("a lookup").is_none(),
+        "nothing was written"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

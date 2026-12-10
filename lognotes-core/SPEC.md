@@ -83,13 +83,13 @@ list; and the app keeps its own settings (the theme) in the same file as the not
 app's settings share one file. Starring and visiting stay outside the undo history: a star is
 not an edit to a note, and neither is opening one.
 
-**v4** adds `board`, `node`, and `edge`. A board is a named page with a canvas. A node is a card or a
-shape; a card points at `own_block_id` (a block on the board page) or `portal_block_id` (a block on another
-page), never at both, and never stores text. A shape has a `shape` kind and a short `text` label. An edge
-joins two nodes of one board; the composite foreign keys make a cross-board edge unrepresentable. The
-triggers refuse a card that owns and portals at once, a block twice on one board, a board on a journal day,
-and an owned or portal card whose block is on the wrong page. `z_key` is the same fractional order key as
-a block's, unique per board. The step is additive.
+**v4** added `board`, `node`, and `edge`: a native whiteboard with owned cards, portal cards, shapes, and
+edges. It was replaced before release; the tables are dropped by v5.
+
+**v5** gives a board its canvas as one text column, `board.document`, holding the Excalidraw JSON the web
+view saves. A card is an `embeddable` element inside that document, named by a block id; the document stores
+no block text. The `node` and `edge` tables are dropped in the same step. A version 4 board keeps its page
+identity and opens with the empty document. The step is otherwise additive.
 
 Two conventions the schema encodes deliberately:
 
@@ -130,18 +130,10 @@ ever visible.
 | `record_visit(page)` | Records that a page was opened, by bumping a counter. Outside the undo history. |
 | `set_collapsed(block, bool)` | Persists fold state. Outside the undo history. |
 | `apply_consolidation(request)` | Writes one project digest (brief, timeline, last-consolidated date) and its agent tasks as a single composite action. Validates the target, dates, self-links, duplicates, task provenance, and text size before writing. Returns the through date, source days, counts, and block ids. |
-| `create_board(name)` | Finds or creates a named page and attaches a board to it. A page with blocks converts and keeps them as owned cards. A journal day is refused. Creation is outside undo, like page creation. |
-| `board_snapshot(page)` | Materialises a derived node row for every owned block that lacks one, then returns visible nodes and edges with rendered text and resolved routes. Idempotent; the materialisation is outside undo. |
-| `add_owned_card(board, parent, after, text, frame)` / `add_card_with_block(board, text, frame)` | Inserts a block on the board page and an authored card at `frame`, as one undo step. |
-| `add_owned_note(board, text, frame)` | The same, with the note fill. |
-| `add_portal(board, block, frame)` | Points a card at a block on another page. A block already on the board returns its existing node. Refuses a block on the board page. |
-| `add_shape(board, kind, frame)` | Adds a rectangle, ellipse, or diamond with a short label, as one undo step. |
-| `set_frames(frames)` / `resize_node(id, frame)` | Sets authored frames and flips an owned card from derived to authored. The inverse restores the old frames and sources. |
-| `set_node_text(id, text)` / `set_node_style(id, style)` | Sets a shape label (one line, at most 120 characters) or a node's theme-role style, as one undo step. |
-| `repoint_card(id, block)` | Relinks a detached or attached card. A block on the board page makes it owned; a block elsewhere makes it a portal. |
-| `remove_nodes(ids)` | Deletes selected nodes. An owned card deletes its block; a portal or shape deletes only the node. One undo restores blocks, cards, frames, and edges. |
-| `add_edge(board, from, to)` / `set_edge_label(id, label)` / `set_edge_style(id, style, arrow)` / `remove_edges(ids)` | Directed, labelled connections. A self-edge and a duplicate ordered pair are refused; one gesture, one undo step. |
-| `arrange_board(board)` | Returns every owned card to the derived layout and leaves portal cards and shapes in place. One undo step. |
+| `create_board(name)` | Finds or creates a named page and attaches a board with the empty document. A page with blocks keeps them in its outline; they are not placed on the canvas. A journal day is refused. Creation is outside undo, like page creation. |
+| `board_document(page)` | The stored Excalidraw document. A page without a board is `NotABoard`. |
+| `save_board_document(page, document)` | Stores the document after checking it is a JSON object. A plain debounced write, outside app undo; the canvas owns its own history. |
+| `board_blocks(ids, ink)` | The canonical projection for the cards: content, rendered HTML, marker, schedule, page name, journal day. A block that no longer exists returns `None`; the caller renders `Missing block`. |
 | `undo()` / `redo()` | Apply the recorded inverse (or replay it) and return whether anything happened. |
 
 Page creation is deliberately **outside** the history: undoing the first block of a day leaves an empty
@@ -168,39 +160,22 @@ mentions do not block. Journal days are never renamed or deleted.
 | `recent_pages(limit)` | Named pages ordered by `visit_order`, newest first — the sidebar's Recent. Ordering is exact because it is a counter, not a timestamp. |
 | `is_favourite(page)` | Whether a page is starred, for the star in its header. |
 | `setting(key)` / `set_setting(key, value)` | The app's own settings, `theme` today. A missing key is `None`, not an error. |
-| `board_of_page(page)` / `board_by_name(name)` | The board row, or none. A page without a board is not a board. |
-| `board_snapshot(page)` | `BoardSnapshot`: the page id and name, background, world size, visible `NodeRow`s in `z_key` order, and `EdgeRow`s with clipped endpoints and a label anchor. Owned cards without an authored frame use the derived layout; portal cards, shapes, and detached cards keep their frames. |
-| `search(query, page_limit, block_limit)` | `SearchResults`: pages and written days whose name contains the query — an exact name first, then a prefix, then anywhere, alphabetical within a rank — and blocks whose text matches it through `block_fts`, ranked by bm25. Each block hit carries its page's name or journal date, a window of its text around the match, and where inside that window the match sits; `total` counts every match, not only the capped ones. |
-| `page_of_block(block)` | The page a block belongs to — what the view needs to show a block a search found. |
-| `project_context(page, since?, full?)` | The named project page, its digest section and last-consolidated date, its human notes, the explicit journal source roots with their ancestor framing and subtrees, the agent's own tasks, and the human open tasks. The project page and any `[agent]` task subtree are excluded; plain mentions are not sources. `since` filters by journal day; `full` ignores it. `nothing_new` is true when the newest source is not later than the last-consolidated date. |
-| `journal_days_ending_at(date, count)` | `count` dates ending at `date`, newest first — the chunk the column loads. |
-| `agenda(today, horizon_days = 7)` | `AgendaRow`s: blocks with a marker in (`TODO`, `DOING`) and a `scheduled_date` up to `today + horizon`, **including past dates**, ordered by `scheduled_date` then page then order key. Each row carries the block, its owning page's name and journal date, and an `overdue` flag computed against `today` — so no caller has to compare dates itself. |
-| `references(page)` | Explicit references from `block_link`, plus plain mentions from `block_fts` matched on `name_key` as whole words and excluding blocks already listed. |
-
-The agenda rule and its unconfirmed parts are recorded in `lognotes`; this module implements them and
-does not redefine them. The same holds for the invariant that a flat, depth-carrying row list is the shape
-both `page_blocks` and `agenda` return — it is what lets one QML model render every view.
+| `board_of_page(page)` / `board_by_name(name)` | The board row — page id, document, background, timestamps — or none. A page without a board is not a board. |
+| `board_blocks(ids, ink)` | One `CardBlock` or `None` per id, in the order asked. |
 
 ## Boards
 
-A board is a view over a page, not a second document. Its own blocks are owned cards; a portal card points
-at a block on another page. The text is always the block's, so editing a card is an ordinary block update
-and links, markers, schedules, search, and export keep working.
+A board is a named page with one Excalidraw document. The store keeps the JSON text and never parses a
+shape; the view draws it. A block card is an `embeddable` element whose `link` is `lognotes://block/<id>` and
+whose `customData.blockId` is the same id. The element stores no block text: the app projects the canonical
+block on every request, so a card cannot drift from its block.
 
-The first board snapshot materialises a `frame_source = 'derived'` node for every owned block that lacks
-one. `board::layout` places those rows in one column per depth, in pre-order, pushing a card below an
-authored frame that it would overlap. A moved or resized owned card becomes `authored` and stops moving on
-its own; `arrange_board` flips it back. The layout is pure and lives in `board.rs`, not in QML.
+The document is written by a debounced `save_board_document`, outside app undo. Excalidraw owns the
+canvas's own undo. Deleting a board page captures the document (`BoardCapture`), so one app undo restores
+the page and its canvas; the blocks on the page remain ordinary blocks and are deleted with it.
 
-`board::route` clips the centre-to-centre segment against both frames; `board::hit_test` and
-`board::nodes_within` test the same frames. The canvas and `board::svg::document` call the same path
-helpers, so the picture on screen and the exported SVG cannot disagree. Selection, zoom, and pan are view
-state; they never enter the store or undo.
-
-A delete captures the board rows before the block cascade: an owned card and its edges are re-inserted on
-undo, and a portal card on any board is reattached to its restored block. `DeletePage` carries the board,
-its nodes, and its edges. One gesture is one `Action`, so a drag, a connect, and a delete each cost one
-`Ctrl+Z`.
+An import writes a board and its document through `Action::SetBoard`, which carries both the before and the
+after document, so the whole import is still one undo step and a re-import can replace the canvas.
 
 ## Project consolidation
 
@@ -327,7 +302,7 @@ bridge's business, not this crate's.
 `PRAGMA user_version` is the schema version. On open, the pending steps run in order; each step's SQL and the `user_version` it claims commit in one transaction, so a failure leaves the file at the last version that fully applied and a retry does not meet a half-created schema. Before an older file's first step, `Store::open_with_migration_backup` writes `pre-migration-v<from>-to-v<to>-<timestamp>-<pid>.db` into the backups folder with `VACUUM INTO`; if that copy cannot be written, the upgrade does not run. A
 file whose version is **newer** than the binary supports is refused with an error rather than opened —
 better a clear refusal than a silently damaged graph. Opened files run `PRAGMA foreign_keys = ON` and WAL.
-The `tests/fixtures/v1.sql` and `v2.sql` files pin the older schemas, and `tests/migrations.rs` upgrades
+The `tests/fixtures/v1.sql` through `v4.sql` pin the older schemas, and `tests/migrations.rs` upgrades
 both, refuses a newer file, and proves a failed step rolls back.
 
 ## Backups
@@ -356,10 +331,14 @@ nearest shallower block using the store's own order keys, and page creation stay
 because a page is an address. A page name is escaped into a file name (`/` → `%2F`, `:` → `%3A`, `\` →
 `%5C`) and decoded on the way back.
 
+A board also writes `boards/<name>.excalidraw` beside its page file, and an import reads it when the page
+carries the board marker; a marked page with no file opens empty and an unreadable document stops the import
+before writing. The document and the page write in the same transaction and the same undo step.
+
 The round trip is tested as one test rather than as two halves: a graph with a marker, a schedule, a nested
 child, a link and a four-line code block is exported, imported into an empty store, and compared. Separate
-tests cover page-level merge and its idempotence, replace-all with one undo, and an unreadable page failing
-before anything is written.
+tests cover page-level merge and its idempotence, replace-all with one undo, a board document round trip,
+and an unreadable page or document failing before anything is written.
 
 ## Errors
 
@@ -402,7 +381,7 @@ the project page, `[agent]` subtrees, and plain mentions excluded; the digest se
 notes; a folded digest still read in full; malformed and duplicate sections; one consolidation writing the
 brief, timeline, last date, and today's task root; one undo restoring both pages; idempotent timeline and
 task writes; dedupe across earlier days; closing only agent-owned tasks; self-link, future-date, journal
-target, provenance, and no-op refusals; and the schema version staying at 3.
+target, provenance, and no-op refusals; and the schema version staying at 5.
 
 Markdown is covered separately in `markdown`'s own tests: each syntax's spans and their dim marks, nested
 emphasis, an unclosed marker staying plain, `snake_case` not italicising, links and tags with their

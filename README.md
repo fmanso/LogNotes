@@ -23,11 +23,12 @@ diagrams — and the block you are typing in stays plain text.
   ```mermaid diagrams — in a block at rest; click it and you get the raw markdown, plain, to edit. Typing
   `/` opens the block's commands, including `Code block`, which starts a fence without typing three
   backticks.
-- **Boards.** A named page can be a canvas: its own blocks become cards, a block from another page can be
-  a portal card, and cards connect with directed, labelled edges. Rectangles, ellipses, diamonds, sticky
-  notes, pan, zoom, drag, resize, and one undo per gesture are there. The Markdown export keeps the board's
-  own blocks and a `whiteboard:: true` marker; layout, portal cards, shapes, and edge labels stay in the
-  database.
+- **Boards.** A named page can be a canvas, drawn with Excalidraw: shapes, freehand, text, sticky notes,
+  frames, arrows, pan, zoom, and the canvas's own undo. Any block can be placed as a read-only card, as
+  many times as you like; clicking a card opens the block's page or day with the caret in it, and editing
+  the block updates every card. A deleted block leaves `Missing block` with Relink and Remove. The board's
+  own blocks stay in its outline. The Markdown export keeps them and a `whiteboard:: true` marker, and
+  writes the canvas beside them as `boards/<name>.excalidraw`.
 - **Dump and sort.** `/dump` sends one block to the chat-completions endpoint you configure and shows the
   proposed tree in a sheet. Accept writes it as ordinary blocks, with markers and dates, in one undo step.
   Nothing leaves the machine until you add `lognotes-ai.json`; [docs/ai.md](docs/ai.md) has the details.
@@ -83,9 +84,13 @@ because an unsigned one adds no trust over the zip.
 
 ## Running it
 
-Requires Rust (stable), Qt 6.8 or newer with development headers, and a C++ toolchain (cxx-qt builds the
-bridge). The Linux tarball produced by `make dist` is linked against whatever Qt it was built with, so it
-needs that version or newer on the machine that runs it; the Windows zip carries its Qt libraries.
+Requires Rust (stable), Qt 6.8 or newer with development headers — including Qt WebEngine and Qt WebChannel
+for the board — and a C++ toolchain (cxx-qt builds the bridge). The Linux tarball produced by `make dist` is
+linked against whatever Qt it was built with, so it needs that version or newer on the machine that runs it;
+the Windows zip carries its Qt libraries, including `QtWebEngineProcess`.
+
+The board's Excalidraw bundle is prebuilt in `lognotes-qt/web/dist`, so running the app needs no Node. To
+rebuild it after changing the page, `make web` (Node 20+ and npm, build time only).
 
 ```bash
 make run          # build and start the app
@@ -93,6 +98,7 @@ make build        # the app, debug
 make release      # the app, release
 make test         # every unit test
 make livetest     # drive the real window through a scripted scenario, with screenshots
+make web          # rebuild the local Excalidraw bundle (needs Node and npm)
 ```
 
 Without `make`:

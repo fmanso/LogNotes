@@ -24,8 +24,14 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 
 /// The QML entry point inside the compiled resource bundle.
 const MAIN_QML: &str = "qrc:/qt/qml/com/lognotes/app/qml/main.qml";
+unsafe extern "C" {
+    fn lognotes_webengine_init();
+}
 
 fn main() {
+    // Web Engine must be initialised before the Qt application object exists.
+    unsafe { lognotes_webengine_init() };
+
     #[cfg(feature = "driver")]
     {
         let args: Vec<String> = std::env::args().collect();

@@ -40,32 +40,8 @@ pub enum Error {
     #[error("that page is not a board")]
     NotABoard,
 
-    #[error("no board node with id {0}")]
-    NodeNotFound(i64),
-
-    #[error("no board edge with id {0}")]
-    EdgeNotFound(i64),
-
-    #[error("that block is already on this board")]
-    BoardBlockExists,
-
-    #[error("a card needs a block on another page")]
-    BadBoardCard,
-
-    #[error("a board label must be one line of at most 120 characters")]
-    BadBoardLabel,
-
-    #[error("a board edge cannot connect a node to itself")]
-    BoardEdgeSelf,
-
-    #[error("that board edge already exists")]
-    BoardEdgeExists,
-
-    #[error("a shape needs a kind")]
-    BadBoardShape,
-
-    #[error("the node is not part of that board")]
-    WrongBoard,
+    #[error("the board document is not valid Excalidraw JSON")]
+    BadBoardDocument,
 
     #[error("offset {0} is not on a character boundary")]
     BadOffset(usize),

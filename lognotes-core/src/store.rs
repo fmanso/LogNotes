@@ -10,10 +10,7 @@ use chrono::{Days, Local, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::ai::{MAX_DEPTH, MAX_NODES};
-use crate::board::{
-    self, Board, BoardSnapshot, CardBlock, Edge, EdgeRow, FrameSource, Node, NodeKind, NodeRow,
-    NodeStyle, Rect, ShapeKind,
-};
+use crate::board::{self, Board, CardBlock};
 use crate::error::{Error, Result};
 use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
@@ -29,7 +26,7 @@ use crate::project::{
 };
 use crate::text::{extract_links, mentions_whole_words};
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = r#"
 CREATE TABLE page (
@@ -211,6 +208,15 @@ WHEN (SELECT kind FROM page WHERE id = NEW.page_id) <> 'page'
 BEGIN SELECT RAISE(ABORT, 'a board must be a named page'); END;
 "#;
 
+/// Schema v5: the canvas is one Excalidraw document, not a node and edge graph. The old tables are
+/// dropped; an existing board keeps its page identity and opens with the empty document the column
+/// default writes. Block cards are references inside the document and store no block text.
+const SCHEMA_V5: &str = r#"
+ALTER TABLE board ADD COLUMN document TEXT NOT NULL DEFAULT '{"type":"excalidraw","version":2,"elements":[],"appState":{}}';
+DROP TABLE edge;
+DROP TABLE node;
+"#;
+
 /// One reversible mutation. `apply` performs an action and returns the action that undoes it, which is
 /// how undo and redo stay symmetric without a second, hand-written undo path per command.
 #[derive(Debug, Clone)]
@@ -249,8 +255,14 @@ enum Action {
         to_key: String,
         changes: Vec<(i64, String)>,
     },
-    /// A board mutation. Every variant returns its inverse through `apply_action`.
-    Board(BoardOp),
+    /// Move a board from one document to another, or create/remove the board row. `None` means the
+    /// page was not a board; an import uses this to carry the canvas inside its single undo step.
+    SetBoard {
+        page_id: i64,
+        before: Option<String>,
+        after: Option<String>,
+    },
+    /// Deleting a page captures its board document so one undo restores the canvas with the page.
     DeletePage {
         page: PageRecord,
         blocks: Vec<BlockRecord>,
@@ -268,61 +280,13 @@ enum Action {
     Composite(Vec<Action>),
 }
 
-/// What a block or page delete removes from the boards. Undo needs more than the foreign keys keep:
-/// an owned card is gone with its block, and a portal card stays but loses its block. The edges of an
-/// owned card go too, while the edges of a portal card stay.
+/// What a page delete removes from the boards. The document is copied out before the cascade so undo
+/// can put the page and its canvas back together.
 #[derive(Debug, Clone, Default)]
 struct BoardCapture {
     board: Option<Board>,
-    nodes: Vec<Node>,
-    edges: Vec<Edge>,
-    /// Portal nodes that survive the delete, as `(node_id, block_id)` so the block can be reattached.
-    portals: Vec<(i64, i64)>,
 }
 
-#[derive(Debug, Clone)]
-enum BoardOp {
-    AddNode {
-        record: Node,
-    },
-    RemoveNodes {
-        nodes: Vec<Node>,
-        edges: Vec<Edge>,
-    },
-    /// Set frames and their sources. The inverse is the old frames and sources, so undoing a first
-    /// drag returns an owned card to the derived layout.
-    SetFrames {
-        frames: Vec<(i64, Rect, FrameSource)>,
-    },
-    SetNodeText {
-        id: i64,
-        text: String,
-    },
-    SetNodeStyle {
-        id: i64,
-        style: NodeStyle,
-    },
-    SetCardBlock {
-        id: i64,
-        own: Option<i64>,
-        portal: Option<i64>,
-    },
-    AddEdge {
-        record: Edge,
-    },
-    RemoveEdges {
-        records: Vec<Edge>,
-    },
-    SetEdgeLabel {
-        id: i64,
-        label: String,
-    },
-    SetEdgeStyle {
-        id: i64,
-        style: String,
-        arrow: String,
-    },
-}
 
 #[derive(Debug, Clone)]
 struct PageRecord {
@@ -598,450 +562,42 @@ impl Store {
         Ok(page)
     }
 
-    /// The board as the view receives it: every visible owned card, portal card, and shape, plus the
-    /// edges with their resolved endpoints. Missing owned cards are materialised first, so every card
-    /// has a stable node id for selection and edges.
-    pub fn board_snapshot(
-        &mut self,
-        page_id: i64,
-        colours: &markdown::Ink,
-    ) -> Result<BoardSnapshot> {
-        self.materialize_derived_nodes(page_id)?;
-        let board = self.board_of_page(page_id)?.ok_or(Error::NotABoard)?;
-        let page = self.page(page_id)?;
-        let blocks = self.page_blocks(page_id)?;
-        let visible: HashSet<i64> = blocks.iter().map(|block| block.id).collect();
-
-        let mut authored = HashMap::new();
-        for node in read_nodes(&self.conn, page_id)? {
-            if let Some(block_id) = node.own_block_id
-                && node.frame_source == FrameSource::Authored
-            {
-                authored.insert(block_id, node.rect());
-            }
-        }
-        let laid = board::layout(&blocks, &authored);
-        let mut nodes: Vec<NodeRow> = Vec::new();
-
-        for node in read_nodes(&self.conn, page_id)? {
-            if let Some(block_id) = node.own_block_id
-                && !visible.contains(&block_id)
-            {
-                continue;
-            }
-            let frame = match node.own_block_id {
-                Some(block_id) if node.frame_source == FrameSource::Derived => laid
-                    .frames
-                    .get(&block_id)
-                    .copied()
-                    .unwrap_or_else(|| node.rect()),
-                _ => node.rect(),
-            };
-            let mut node = node;
-            node.x = frame.x;
-            node.y = frame.y;
-            node.w = frame.w;
-            node.h = frame.h;
-
-            let mut card = None;
-            let mut html = String::new();
-            let mut missing = false;
-            if node.kind == NodeKind::Card {
-                match node.block_id() {
-                    Some(block_id) => match card_block(&self.conn, block_id)? {
-                        Some(block) => {
-                            html = markdown::to_html_block(&block.content, colours);
-                            card = Some(block);
-                        }
-                        None => missing = true,
-                    },
-                    None => missing = true,
-                }
-            }
-
-            nodes.push(NodeRow {
-                node,
-                card,
-                html,
-                diagram: String::new(),
-                diagram_error: String::new(),
-                missing,
-            });
-        }
-
-        nodes.sort_by(|a, b| a.node.z_key.cmp(&b.node.z_key));
-        let by_id: HashMap<i64, Rect> = nodes
-            .iter()
-            .map(|row| (row.node.id, row.node.rect()))
-            .collect();
-        let mut edges = Vec::new();
-        for edge in read_edges(&self.conn, page_id)? {
-            let (Some(from), Some(to)) = (by_id.get(&edge.from_node), by_id.get(&edge.to_node))
-            else {
-                continue;
-            };
-            let (a, b) = board::route(*from, *to);
-            edges.push(EdgeRow {
-                edge,
-                ax: a.x,
-                ay: a.y,
-                bx: b.x,
-                by: b.y,
-                label_x: (a.x + b.x) / 2.0,
-                label_y: (a.y + b.y) / 2.0,
-            });
-        }
-
-        let width = nodes
-            .iter()
-            .map(|row| row.node.rect().right())
-            .fold(0.0, f64::max)
-            + 40.0;
-        let height = nodes
-            .iter()
-            .map(|row| row.node.rect().bottom())
-            .fold(0.0, f64::max)
-            + 40.0;
-
-        Ok(BoardSnapshot {
-            page_id,
-            name: page.name,
-            background: board.background,
-            nodes,
-            edges,
-            width: width.max(640.0),
-            height: height.max(480.0),
-        })
+    /// The stored canvas document for a board page.
+    pub fn board_document(&self, page_id: i64) -> Result<String> {
+        Ok(self
+            .board_of_page(page_id)?
+            .ok_or(Error::NotABoard)?
+            .document)
     }
 
-    /// Give every owned block a node row. A derived row is recomputed by the layout; its stored frame is
-    /// only a placeholder. This is an idempotent write outside undo, like recording a visit.
-    pub fn materialize_derived_nodes(&mut self, page_id: i64) -> Result<usize> {
+    /// Store the canvas document. The view owns the canvas undo, so this is a plain debounced write,
+    /// not an app undo step. An unreadable document is refused rather than stored.
+    pub fn save_board_document(&mut self, page_id: i64, document: &str) -> Result<()> {
         if self.board_of_page(page_id)?.is_none() {
             return Err(Error::NotABoard);
         }
-        let blocks = self.page_blocks(page_id)?;
-        let existing: HashSet<i64> = read_nodes(&self.conn, page_id)?
-            .into_iter()
-            .filter_map(|node| node.own_block_id)
-            .collect();
-        let missing: Vec<&BlockRow> = blocks
-            .iter()
-            .filter(|block| !existing.contains(&block.id))
-            .collect();
-        if missing.is_empty() {
-            return Ok(0);
+        let parsed: serde_json::Value =
+            serde_json::from_str(document).map_err(|_| Error::BadBoardDocument)?;
+        if !parsed.is_object() {
+            return Err(Error::BadBoardDocument);
         }
-
-        let tx = self.conn.unchecked_transaction()?;
-        let mut last_key: Option<String> = tx
-            .query_row(
-                "SELECT z_key FROM node WHERE board_id = ?1 ORDER BY z_key DESC LIMIT 1",
-                [page_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let now = now();
-        let mut count = 0;
-        for block in &missing {
-            let id = next_node_id_on(&tx)?;
-            let z_key = key_between(last_key.as_deref(), None)?;
-            let node = Node {
-                id,
-                board_id: page_id,
-                kind: NodeKind::Card,
-                own_block_id: Some(block.id),
-                portal_block_id: None,
-                shape: None,
-                text: String::new(),
-                points: None,
-                x: 0.0,
-                y: 0.0,
-                w: 240.0,
-                h: 44.0,
-                z_key: z_key.clone(),
-                frame_source: FrameSource::Derived,
-                style: NodeStyle::default(),
-                created_at: now.clone(),
-                updated_at: now.clone(),
-            };
-            insert_node(&tx, &node)?;
-            last_key = Some(z_key);
-            count += 1;
-        }
-        tx.commit()?;
-        Ok(count)
-    }
-
-    /// Create a block on the board page and pin its card in one undo step.
-    pub fn add_owned_card(
-        &mut self,
-        board_id: i64,
-        parent: Option<i64>,
-        after: Option<i64>,
-        text: &str,
-        frame: Rect,
-    ) -> Result<i64> {
-        self.add_owned_card_styled(
-            board_id,
-            parent,
-            after,
-            text,
-            frame,
-            NodeStyle::default(),
-        )
-    }
-
-    /// A sticky note is an owned card with the note fill. The text is still a block.
-    pub fn add_owned_note(
-        &mut self,
-        board_id: i64,
-        text: &str,
-        frame: Rect,
-    ) -> Result<i64> {
-        let mut style = NodeStyle::default();
-        style.fill = "warningBg".to_string();
-        self.add_owned_card_styled(board_id, None, None, text, frame, style)
-    }
-
-    fn add_owned_card_styled(
-        &mut self,
-        board_id: i64,
-        parent: Option<i64>,
-        after: Option<i64>,
-        text: &str,
-        frame: Rect,
-        style: NodeStyle,
-    ) -> Result<i64> {
-        let page_id = board_id;
-        let record = new_block_record(&self.conn, page_id, parent, after, text)?;
-        let mut node = new_node(
-            &self.conn,
-            page_id,
-            NodeKind::Card,
-            Some(record.id),
-            None,
-            None,
-            String::new(),
-            frame,
-            FrameSource::Authored,
+        self.conn.execute(
+            "UPDATE board SET document = ?2, updated_at = ?3 WHERE page_id = ?1",
+            params![page_id, document, now()],
         )?;
-        node.style = style;
-        self.exec(Action::Composite(vec![
-            Action::Insert { record: record.clone() },
-            Action::Board(BoardOp::AddNode { record: node }),
-        ]))?;
-        Ok(record.id)
+        Ok(())
     }
 
-    /// The named form of the same command, for callers that do not already have a parent.
-    pub fn add_card_with_block(
-        &mut self,
-        board_id: i64,
-        text: &str,
-        frame: Rect,
-    ) -> Result<i64> {
-        self.add_owned_card(board_id, None, None, text, frame)
-    }
-
-    /// Put a block from another page on the board. The same block appears at most once per board.
-    pub fn add_portal(&mut self, board_id: i64, block_id: i64, frame: Rect) -> Result<i64> {
-        let block = block_record(&self.conn, block_id)?;
-        if block.page_id == board_id {
-            return Err(Error::BadBoardCard);
-        }
-        if let Some(existing) = node_for_block(&self.conn, board_id, block_id)? {
-            return Ok(existing);
-        }
-        let node = new_node(
-            &self.conn,
-            board_id,
-            NodeKind::Card,
-            None,
-            Some(block_id),
-            None,
-            String::new(),
-            frame,
-            FrameSource::Authored,
-        )?;
-        let id = node.id;
-        self.exec(Action::Board(BoardOp::AddNode { record: node }))?;
-        Ok(id)
-    }
-
-    pub fn add_shape(&mut self, board_id: i64, shape: ShapeKind, frame: Rect) -> Result<i64> {
-        let node = new_node(
-            &self.conn,
-            board_id,
-            NodeKind::Shape,
-            None,
-            None,
-            Some(shape),
-            String::new(),
-            frame,
-            FrameSource::Authored,
-        )?;
-        let id = node.id;
-        self.exec(Action::Board(BoardOp::AddNode { record: node }))?;
-        Ok(id)
-    }
-
-    /// Move and resize in one undo step. The store marks each frame authored.
-    pub fn set_frames(&mut self, frames: &[(i64, Rect)]) -> Result<()> {
-        if frames.is_empty() {
-            return Ok(());
-        }
-        let actions = frames
-            .iter()
-            .map(|(id, rect)| {
-                Action::Board(BoardOp::SetFrames {
-                    frames: vec![(*id, *rect, FrameSource::Authored)],
-                })
-            })
-            .collect();
-        self.exec(Action::Composite(actions))
-    }
-
-    pub fn resize_node(&mut self, id: i64, rect: Rect) -> Result<()> {
-        self.set_frames(&[(id, rect)])
-    }
-
-    pub fn set_node_text(&mut self, id: i64, text: &str) -> Result<()> {
-        let node = read_node_by_id(&self.conn, id)?;
-        if node.kind != NodeKind::Shape {
-            return Err(Error::BadBoardCard);
-        }
-        let text = checked_label(text)?;
-        self.exec(Action::Board(BoardOp::SetNodeText { id, text }))
-    }
-
-    pub fn set_node_style(&mut self, id: i64, style: NodeStyle) -> Result<()> {
-        read_node_by_id(&self.conn, id)?;
-        self.exec(Action::Board(BoardOp::SetNodeStyle { id, style }))
-    }
-
-    /// Point a card at another block. The block's page decides whether the card is owned or a portal.
-    pub fn repoint_card(&mut self, id: i64, block_id: i64) -> Result<()> {
-        let node = read_node_by_id(&self.conn, id)?;
-        if node.kind != NodeKind::Card {
-            return Err(Error::BadBoardCard);
-        }
-        let block = block_record(&self.conn, block_id)?;
-        let (own, portal) = if block.page_id == node.board_id {
-            (Some(block_id), None)
-        } else {
-            (None, Some(block_id))
-        };
-        self.exec(Action::Board(BoardOp::SetCardBlock {
-            id,
-            own,
-            portal,
-        }))
-    }
-
-    /// Delete a selection. An owned card takes its block with it; a portal or shape removes only the
-    /// node. One undo restores the block, the card, and the edges.
-    pub fn remove_nodes(&mut self, ids: &[i64]) -> Result<()> {
-        let mut actions = Vec::new();
-        for id in ids {
-            let node = read_node_by_id(&self.conn, *id)?;
-            match node.own_block_id {
-                Some(block_id) => actions.push(Action::Delete { block_id }),
-                None => {
-                    let edges = edges_for_nodes(&self.conn, &[*id])?;
-                    actions.push(Action::Board(BoardOp::RemoveNodes {
-                        nodes: vec![node],
-                        edges,
-                    }));
-                }
-            }
-        }
-        if actions.is_empty() {
-            return Ok(());
-        }
-        self.exec(Action::Composite(actions))
-    }
-
-    pub fn add_edge(&mut self, board_id: i64, from: i64, to: i64) -> Result<i64> {
-        if from == to {
-            return Err(Error::BoardEdgeSelf);
-        }
-        let a = read_node_by_id(&self.conn, from)?;
-        let b = read_node_by_id(&self.conn, to)?;
-        if a.board_id != board_id || b.board_id != board_id {
-            return Err(Error::WrongBoard);
-        }
-        let exists: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM edge WHERE board_id = ?1 AND from_node = ?2 AND to_node = ?3)",
-            params![board_id, from, to],
-            |row| row.get(0),
-        )?;
-        if exists {
-            return Err(Error::BoardEdgeExists);
-        }
-        let now = now();
-        let edge = Edge {
-            id: next_edge_id_on(&self.conn)?,
-            board_id,
-            from_node: from,
-            to_node: to,
-            label: String::new(),
-            style: "solid".to_string(),
-            arrow: "end".to_string(),
-            created_at: now.clone(),
-            updated_at: now,
-        };
-        let id = edge.id;
-        self.exec(Action::Board(BoardOp::AddEdge { record: edge }))?;
-        Ok(id)
-    }
-
-    pub fn set_edge_label(&mut self, id: i64, label: &str) -> Result<()> {
-        read_edge_by_id(&self.conn, id)?;
-        let label = checked_label(label)?;
-        self.exec(Action::Board(BoardOp::SetEdgeLabel { id, label }))
-    }
-
-    pub fn set_edge_style(&mut self, id: i64, style: &str, arrow: &str) -> Result<()> {
-        read_edge_by_id(&self.conn, id)?;
-        if !matches!(style, "solid" | "dashed") || !matches!(arrow, "none" | "end" | "both") {
-            return Err(Error::BadBoardShape);
-        }
-        self.exec(Action::Board(BoardOp::SetEdgeStyle {
-            id,
-            style: style.to_string(),
-            arrow: arrow.to_string(),
-        }))
-    }
-
-    pub fn remove_edges(&mut self, ids: &[i64]) -> Result<()> {
-        let mut records = Vec::new();
-        for id in ids {
-            records.push(read_edge_by_id(&self.conn, *id)?);
-        }
-        if records.is_empty() {
-            return Ok(());
-        }
-        self.exec(Action::Board(BoardOp::RemoveEdges { records }))
-    }
-
-    /// Return every owned card to the derived layout, leaving portals and shapes where they are.
-    pub fn arrange_board(&mut self, board_id: i64) -> Result<usize> {
-        let frames: Vec<(i64, Rect, FrameSource)> = read_nodes(&self.conn, board_id)?
-            .into_iter()
-            .filter(|node| {
-                node.kind == NodeKind::Card
-                    && node.own_block_id.is_some()
-                    && node.frame_source == FrameSource::Authored
-            })
-            .map(|node| (node.id, node.rect(), FrameSource::Derived))
-            .collect();
-        if frames.is_empty() {
-            return Ok(0);
-        }
-        let count = frames.len();
-        self.exec(Action::Board(BoardOp::SetFrames { frames }))?;
-        Ok(count)
+    /// The blocks named by the cards on a board, in the order asked for. A block that is gone comes
+    /// back as `None`; the caller renders its card as missing.
+    pub fn board_blocks(
+        &self,
+        ids: &[i64],
+        ink: &markdown::Ink<'_>,
+    ) -> Result<Vec<Option<CardBlock>>> {
+        ids.iter()
+            .map(|id| card_block(&self.conn, *id, ink))
+            .collect()
     }
 
     // ----- commands ----------------------------------------------------------------------------
@@ -1573,20 +1129,23 @@ impl Store {
                 None => ensure_page_on(&tx, &page.name)?,
             };
 
-            if page.board
-                && page.journal_date.is_none()
-                && read_board(&tx, page_id)?.is_none()
-            {
-                let now = now();
-                insert_board(
-                    &tx,
-                    &Board {
-                        page_id,
-                        background: "grid".to_string(),
-                        created_at: now.clone(),
-                        updated_at: now,
-                    },
-                )?;
+            if page.board && page.journal_date.is_none() {
+                let before = read_board(&tx, page_id)?.map(|board| board.document);
+                let after = Some(
+                    page.document
+                        .clone()
+                        .unwrap_or_else(|| board::EMPTY_DOCUMENT.to_string()),
+                );
+                if before != after {
+                    inverses.push(apply_action(
+                        &tx,
+                        &Action::SetBoard {
+                            page_id,
+                            before,
+                            after,
+                        },
+                    )?);
+                }
             }
 
             if mode == ImportMode::Merge {
@@ -2785,6 +2344,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         (2, SCHEMA_V2),
         (3, SCHEMA_V3),
         (4, SCHEMA_V4),
+        (5, SCHEMA_V5),
     ] {
         if version < target {
             let step = conn.unchecked_transaction()?;
@@ -2825,7 +2385,9 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
         }
         Action::Delete { block_id } => {
             let records = subtree(conn, *block_id)?;
-            let capture = capture_blocks(conn, &records)?;
+            // A card on another board is a reference: nothing is copied out. The document keeps the
+            // block id, and the card reads as missing while the block is gone.
+            let capture = BoardCapture::default();
             conn.execute("DELETE FROM block WHERE id = ?1", [block_id])?;
             Ok(Action::InsertSubtree { records, capture })
         }
@@ -2842,7 +2404,6 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
                 })
                 .ok_or(Error::NotFound(0))
         }
-        Action::Board(op) => apply_board(conn, op),
         Action::SetPosition {
             block_id,
             page_id,
@@ -2949,6 +2510,42 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
                 changes: old_contents,
             })
         }
+        Action::SetBoard {
+            page_id,
+            before,
+            after,
+        } => {
+            match after {
+                Some(document) => {
+                    let now = now();
+                    if read_board(conn, *page_id)?.is_some() {
+                        conn.execute(
+                            "UPDATE board SET document = ?2, updated_at = ?3 WHERE page_id = ?1",
+                            params![page_id, document, now],
+                        )?;
+                    } else {
+                        insert_board(
+                            conn,
+                            &Board {
+                                page_id: *page_id,
+                                document: document.clone(),
+                                background: "grid".to_string(),
+                                created_at: now.clone(),
+                                updated_at: now,
+                            },
+                        )?;
+                    }
+                }
+                None => {
+                    conn.execute("DELETE FROM board WHERE page_id = ?1", [page_id])?;
+                }
+            }
+            Ok(Action::SetBoard {
+                page_id: *page_id,
+                before: after.clone(),
+                after: before.clone(),
+            })
+        }
         Action::DeletePage {
             page,
             blocks,
@@ -3034,135 +2631,29 @@ fn insert_row(conn: &Connection, record: &BlockRecord) -> Result<()> {
 fn read_board(conn: &Connection, page_id: i64) -> Result<Option<Board>> {
     Ok(conn
         .query_row(
-            "SELECT page_id, background, created_at, updated_at FROM board WHERE page_id = ?1",
+            "SELECT page_id, document, background, created_at, updated_at
+             FROM board WHERE page_id = ?1",
             [page_id],
             |row| {
                 Ok(Board {
                     page_id: row.get(0)?,
-                    background: row.get(1)?,
-                    created_at: row.get(2)?,
-                    updated_at: row.get(3)?,
+                    document: row.get(1)?,
+                    background: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
                 })
             },
         )
         .optional()?)
 }
 
-fn read_all_nodes(conn: &Connection) -> Result<Vec<Node>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, board_id, kind, own_block_id, portal_block_id, shape, text, points,
-                x, y, w, h, z_key, frame_source, stroke, fill, stroke_width, dash, opacity,
-                created_at, updated_at
-         FROM node ORDER BY board_id, z_key",
-    )?;
-    let rows = stmt.query_map([], read_node_row)?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-fn read_nodes(conn: &Connection, board_id: i64) -> Result<Vec<Node>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, board_id, kind, own_block_id, portal_block_id, shape, text, points,
-                x, y, w, h, z_key, frame_source, stroke, fill, stroke_width, dash, opacity,
-                created_at, updated_at
-         FROM node WHERE board_id = ?1 ORDER BY z_key",
-    )?;
-    let rows = stmt.query_map([board_id], read_node_row)?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-fn read_node_by_id(conn: &Connection, id: i64) -> Result<Node> {
-    conn.query_row(
-        "SELECT id, board_id, kind, own_block_id, portal_block_id, shape, text, points,
-                x, y, w, h, z_key, frame_source, stroke, fill, stroke_width, dash, opacity,
-                created_at, updated_at
-         FROM node WHERE id = ?1",
-        [id],
-        read_node_row,
-    )
-    .optional()?
-    .ok_or(Error::NodeNotFound(id))
-}
-
-fn read_node_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Node> {
-    Ok(Node {
-        id: row.get(0)?,
-        board_id: row.get(1)?,
-        kind: NodeKind::parse(&row.get::<_, String>(2)?),
-        own_block_id: row.get(3)?,
-        portal_block_id: row.get(4)?,
-        shape: row
-            .get::<_, Option<String>>(5)?
-            .as_deref()
-            .and_then(ShapeKind::parse),
-        text: row.get(6)?,
-        points: row.get(7)?,
-        x: row.get(8)?,
-        y: row.get(9)?,
-        w: row.get(10)?,
-        h: row.get(11)?,
-        z_key: row.get(12)?,
-        frame_source: FrameSource::parse(&row.get::<_, String>(13)?),
-        style: NodeStyle {
-            stroke: row.get(14)?,
-            fill: row.get(15)?,
-            stroke_width: row.get(16)?,
-            dash: row.get(17)?,
-            opacity: row.get(18)?,
-        },
-        created_at: row.get(19)?,
-        updated_at: row.get(20)?,
-    })
-}
-
-fn read_all_edges(conn: &Connection) -> Result<Vec<Edge>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, board_id, from_node, to_node, label, style, arrow, created_at, updated_at
-         FROM edge ORDER BY board_id, id",
-    )?;
-    let rows = stmt.query_map([], read_edge_row)?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-fn read_edges(conn: &Connection, board_id: i64) -> Result<Vec<Edge>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, board_id, from_node, to_node, label, style, arrow, created_at, updated_at
-         FROM edge WHERE board_id = ?1 ORDER BY id",
-    )?;
-    let rows = stmt.query_map([board_id], read_edge_row)?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
-fn read_edge_by_id(conn: &Connection, id: i64) -> Result<Edge> {
-    conn.query_row(
-        "SELECT id, board_id, from_node, to_node, label, style, arrow, created_at, updated_at
-         FROM edge WHERE id = ?1",
-        [id],
-        read_edge_row,
-    )
-    .optional()?
-    .ok_or(Error::EdgeNotFound(id))
-}
-
-fn read_edge_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Edge> {
-    Ok(Edge {
-        id: row.get(0)?,
-        board_id: row.get(1)?,
-        from_node: row.get(2)?,
-        to_node: row.get(3)?,
-        label: row.get(4)?,
-        style: row.get(5)?,
-        arrow: row.get(6)?,
-        created_at: row.get(7)?,
-        updated_at: row.get(8)?,
-    })
-}
-
 fn insert_board(conn: &Connection, board: &Board) -> Result<()> {
     conn.execute(
-        "INSERT INTO board (page_id, background, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO board (page_id, document, background, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             board.page_id,
+            board.document,
             board.background,
             board.created_at,
             board.updated_at
@@ -3171,140 +2662,22 @@ fn insert_board(conn: &Connection, board: &Board) -> Result<()> {
     Ok(())
 }
 
-fn insert_node(conn: &Connection, node: &Node) -> Result<()> {
-    conn.execute(
-        "INSERT INTO node
-           (id, board_id, kind, own_block_id, portal_block_id, shape, text, points,
-            x, y, w, h, z_key, frame_source, stroke, fill, stroke_width, dash, opacity,
-            created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                 ?18, ?19, ?20, ?21)",
-        params![
-            node.id,
-            node.board_id,
-            node.kind.as_str(),
-            node.own_block_id,
-            node.portal_block_id,
-            node.shape.map(ShapeKind::as_str),
-            node.text,
-            node.points,
-            node.x,
-            node.y,
-            node.w,
-            node.h,
-            node.z_key,
-            node.frame_source.as_str(),
-            node.style.stroke,
-            node.style.fill,
-            node.style.stroke_width,
-            node.style.dash,
-            node.style.opacity,
-            node.created_at,
-            node.updated_at,
-        ],
-    )?;
-    Ok(())
-}
-
-fn insert_edge(conn: &Connection, edge: &Edge) -> Result<()> {
-    conn.execute(
-        "INSERT INTO edge
-           (id, board_id, from_node, to_node, label, style, arrow, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            edge.id,
-            edge.board_id,
-            edge.from_node,
-            edge.to_node,
-            edge.label,
-            edge.style,
-            edge.arrow,
-            edge.created_at,
-            edge.updated_at
-        ],
-    )?;
-    Ok(())
-}
-
-fn next_node_id_on(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row("SELECT IFNULL(MAX(id), 0) + 1 FROM node", [], |row| {
-        row.get(0)
-    })?)
-}
-
-fn next_edge_id_on(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row("SELECT IFNULL(MAX(id), 0) + 1 FROM edge", [], |row| {
-        row.get(0)
-    })?)
-}
-
-fn next_z_key(conn: &Connection, board_id: i64) -> Result<String> {
-    let last: Option<String> = conn
-        .query_row(
-            "SELECT z_key FROM node WHERE board_id = ?1 ORDER BY z_key DESC LIMIT 1",
-            [board_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    key_between(last.as_deref(), None)
-}
-
-fn new_node(
+fn card_block(
     conn: &Connection,
-    board_id: i64,
-    kind: NodeKind,
-    own_block_id: Option<i64>,
-    portal_block_id: Option<i64>,
-    shape: Option<ShapeKind>,
-    text: String,
-    frame: Rect,
-    frame_source: FrameSource,
-) -> Result<Node> {
-    if read_board(conn, board_id)?.is_none() {
-        return Err(Error::NotABoard);
-    }
-    let now = now();
-    Ok(Node {
-        id: next_node_id_on(conn)?,
-        board_id,
-        kind,
-        own_block_id,
-        portal_block_id,
-        shape,
-        text,
-        points: None,
-        x: frame.x,
-        y: frame.y,
-        w: frame.w.max(48.0),
-        h: frame.h.max(32.0),
-        z_key: next_z_key(conn, board_id)?,
-        frame_source,
-        style: NodeStyle::default(),
-        created_at: now.clone(),
-        updated_at: now,
-    })
-}
-
-fn node_for_block(conn: &Connection, board_id: i64, block_id: i64) -> Result<Option<i64>> {
-    Ok(conn
-        .query_row(
-            "SELECT id FROM node WHERE board_id = ?1 AND (own_block_id = ?2 OR portal_block_id = ?2)",
-            params![board_id, block_id],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
-fn card_block(conn: &Connection, block_id: i64) -> Result<Option<CardBlock>> {
+    block_id: i64,
+    ink: &markdown::Ink<'_>,
+) -> Result<Option<CardBlock>> {
     Ok(conn
         .query_row(
             "SELECT b.content, b.marker, b.scheduled_date, p.name, p.journal_date
              FROM block b JOIN page p ON p.id = b.page_id WHERE b.id = ?1",
             [block_id],
             |row| {
+                let content: String = row.get(0)?;
                 Ok(CardBlock {
                     block_id,
-                    content: row.get(0)?,
+                    html: board::card_html(&content, ink),
+                    content,
                     marker: row
                         .get::<_, Option<String>>(1)?
                         .as_deref()
@@ -3318,337 +2691,21 @@ fn card_block(conn: &Connection, block_id: i64) -> Result<Option<CardBlock>> {
         .optional()?)
 }
 
-fn checked_label(text: &str) -> Result<String> {
-    let text = text.trim();
-    if text.chars().count() > 120 || text.contains('\n') || text.contains('\r') {
-        return Err(Error::BadBoardLabel);
-    }
-    Ok(text.to_string())
-}
-
-fn next_sibling_key_on(
-    conn: &Connection,
-    page_id: i64,
-    parent_id: Option<i64>,
-    current: &str,
-) -> Result<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT order_key FROM block
-             WHERE page_id = ?1 AND parent_id IS ?2 AND order_key > ?3
-             ORDER BY order_key LIMIT 1",
-            params![page_id, parent_id, current],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
-fn new_block_record(
-    conn: &Connection,
-    page_id: i64,
-    parent: Option<i64>,
-    after: Option<i64>,
-    content: &str,
-) -> Result<BlockRecord> {
-    let (parent_id, prev_key, next_key) = match after {
-        Some(after_id) => {
-            let anchor = block_record(conn, after_id)?;
-            if anchor.page_id != page_id {
-                return Err(Error::NotFound(after_id));
-            }
-            let next = next_sibling_key_on(conn, page_id, anchor.parent_id, &anchor.order_key)?;
-            (anchor.parent_id, Some(anchor.order_key), next)
-        }
-        None => {
-            let prev = match parent {
-                Some(parent_id) => {
-                    let parent_block = block_record(conn, parent_id)?;
-                    if parent_block.page_id != page_id {
-                        return Err(Error::NotFound(parent_id));
-                    }
-                    last_child_key(conn, parent_id)?
-                }
-                None => last_top_key(conn, page_id)?,
-            };
-            (parent, prev, None)
-        }
-    };
-    let now = now();
-    Ok(BlockRecord {
-        id: next_block_id_on(conn)?,
-        page_id,
-        parent_id,
-        order_key: key_between(prev_key.as_deref(), next_key.as_deref())?,
-        content: content.to_string(),
-        marker: None,
-        scheduled_date: None,
-        collapsed: false,
-        created_at: now.clone(),
-        updated_at: now,
-    })
-}
-
-fn edges_for_nodes(conn: &Connection, ids: &[i64]) -> Result<Vec<Edge>> {
-    let set: HashSet<i64> = ids.iter().copied().collect();
-    Ok(read_all_edges(conn)?
-        .into_iter()
-        .filter(|edge| set.contains(&edge.from_node) || set.contains(&edge.to_node))
-        .collect())
-}
-
-fn capture_blocks(conn: &Connection, records: &[BlockRecord]) -> Result<BoardCapture> {
-    let block_ids: HashSet<i64> = records.iter().map(|record| record.id).collect();
-    let mut capture = BoardCapture::default();
-    let mut owned = Vec::new();
-    for node in read_all_nodes(conn)? {
-        if let Some(block_id) = node.own_block_id {
-            if block_ids.contains(&block_id) {
-                owned.push(node.id);
-                capture.nodes.push(node);
-            }
-        } else if let Some(block_id) = node.portal_block_id
-            && block_ids.contains(&block_id)
-        {
-            capture.portals.push((node.id, block_id));
-        }
-    }
-    capture.edges = edges_for_nodes(conn, &owned)?;
-    Ok(capture)
-}
-
 fn capture_page(
     conn: &Connection,
     page_id: i64,
-    blocks: &[BlockRecord],
+    _blocks: &[BlockRecord],
 ) -> Result<BoardCapture> {
-    let mut capture = BoardCapture::default();
-    capture.board = read_board(conn, page_id)?;
-    if capture.board.is_some() {
-        capture.nodes = read_nodes(conn, page_id)?;
-        capture.edges = read_edges(conn, page_id)?;
-    }
-    let block_ids: HashSet<i64> = blocks.iter().map(|record| record.id).collect();
-    for node in read_all_nodes(conn)? {
-        if node.board_id == page_id {
-            continue;
-        }
-        if let Some(block_id) = node.portal_block_id
-            && block_ids.contains(&block_id)
-        {
-            capture.portals.push((node.id, block_id));
-        }
-    }
-    Ok(capture)
-}
-
-fn reattach_portals(conn: &Connection, portals: &[(i64, i64)]) -> Result<()> {
-    for (node_id, block_id) in portals {
-        conn.execute(
-            "UPDATE node SET portal_block_id = ?2, own_block_id = NULL, updated_at = ?3
-             WHERE id = ?1",
-            params![node_id, block_id, now()],
-        )?;
-    }
-    Ok(())
+    Ok(BoardCapture {
+        board: read_board(conn, page_id)?,
+    })
 }
 
 fn restore_capture(conn: &Connection, capture: &BoardCapture) -> Result<()> {
     if let Some(board) = &capture.board {
         insert_board(conn, board)?;
     }
-    for node in &capture.nodes {
-        insert_node(conn, node)?;
-    }
-    for edge in &capture.edges {
-        insert_edge(conn, edge)?;
-    }
-    reattach_portals(conn, &capture.portals)?;
     Ok(())
-}
-
-fn apply_board(conn: &Connection, op: &BoardOp) -> Result<Action> {
-    match op {
-        BoardOp::AddNode { record } => {
-            insert_node(conn, record)?;
-            Ok(Action::Board(BoardOp::RemoveNodes {
-                nodes: vec![record.clone()],
-                edges: Vec::new(),
-            }))
-        }
-        BoardOp::RemoveNodes { nodes, edges } => {
-            for edge in edges {
-                conn.execute("DELETE FROM edge WHERE id = ?1", [edge.id])?;
-            }
-            for node in nodes {
-                conn.execute("DELETE FROM node WHERE id = ?1", [node.id])?;
-            }
-            let mut inverse = Vec::new();
-            for node in nodes {
-                inverse.push(Action::Board(BoardOp::AddNode {
-                    record: node.clone(),
-                }));
-            }
-            for edge in edges {
-                inverse.push(Action::Board(BoardOp::AddEdge {
-                    record: edge.clone(),
-                }));
-            }
-            Ok(Action::Composite(inverse))
-        }
-        BoardOp::SetFrames { frames } => {
-            let mut old = Vec::with_capacity(frames.len());
-            for (id, rect, source) in frames {
-                let (ox, oy, ow, oh, osource): (f64, f64, f64, f64, String) = conn
-                    .query_row(
-                        "SELECT x, y, w, h, frame_source FROM node WHERE id = ?1",
-                        [id],
-                        |row| {
-                            Ok((
-                                row.get(0)?,
-                                row.get(1)?,
-                                row.get(2)?,
-                                row.get(3)?,
-                                row.get(4)?,
-                            ))
-                        },
-                    )
-                    .optional()?
-                    .ok_or(Error::NodeNotFound(*id))?;
-                conn.execute(
-                    "UPDATE node SET x = ?2, y = ?3, w = ?4, h = ?5, frame_source = ?6,
-                            updated_at = ?7
-                     WHERE id = ?1",
-                    params![
-                        id,
-                        rect.x,
-                        rect.y,
-                        rect.w.max(48.0),
-                        rect.h.max(32.0),
-                        source.as_str(),
-                        now()
-                    ],
-                )?;
-                old.push((*id, Rect::new(ox, oy, ow, oh), FrameSource::parse(&osource)));
-            }
-            Ok(Action::Board(BoardOp::SetFrames { frames: old }))
-        }
-        BoardOp::SetNodeText { id, text } => {
-            let old: String = conn
-                .query_row("SELECT text FROM node WHERE id = ?1", [id], |row| row.get(0))
-                .optional()?
-                .ok_or(Error::NodeNotFound(*id))?;
-            conn.execute(
-                "UPDATE node SET text = ?2, updated_at = ?3 WHERE id = ?1",
-                params![id, text, now()],
-            )?;
-            Ok(Action::Board(BoardOp::SetNodeText {
-                id: *id,
-                text: old,
-            }))
-        }
-        BoardOp::SetNodeStyle { id, style } => {
-            let (os, of, ow, od, oo): (String, String, f64, String, f64) = conn
-                .query_row(
-                    "SELECT stroke, fill, stroke_width, dash, opacity FROM node WHERE id = ?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-                )
-                .optional()?
-                .ok_or(Error::NodeNotFound(*id))?;
-            conn.execute(
-                "UPDATE node SET stroke = ?2, fill = ?3, stroke_width = ?4, dash = ?5,
-                        opacity = ?6, updated_at = ?7
-                 WHERE id = ?1",
-                params![
-                    id,
-                    style.stroke,
-                    style.fill,
-                    style.stroke_width,
-                    style.dash,
-                    style.opacity,
-                    now()
-                ],
-            )?;
-            Ok(Action::Board(BoardOp::SetNodeStyle {
-                id: *id,
-                style: NodeStyle {
-                    stroke: os,
-                    fill: of,
-                    stroke_width: ow,
-                    dash: od,
-                    opacity: oo,
-                },
-            }))
-        }
-        BoardOp::SetCardBlock { id, own, portal } => {
-            let (oown, oportal): (Option<i64>, Option<i64>) = conn
-                .query_row(
-                    "SELECT own_block_id, portal_block_id FROM node WHERE id = ?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?
-                .ok_or(Error::NodeNotFound(*id))?;
-            conn.execute(
-                "UPDATE node SET own_block_id = ?2, portal_block_id = ?3, updated_at = ?4
-                 WHERE id = ?1",
-                params![id, own, portal, now()],
-            )?;
-            Ok(Action::Board(BoardOp::SetCardBlock {
-                id: *id,
-                own: oown,
-                portal: oportal,
-            }))
-        }
-        BoardOp::AddEdge { record } => {
-            insert_edge(conn, record)?;
-            Ok(Action::Board(BoardOp::RemoveEdges {
-                records: vec![record.clone()],
-            }))
-        }
-        BoardOp::RemoveEdges { records } => {
-            for edge in records {
-                conn.execute("DELETE FROM edge WHERE id = ?1", [edge.id])?;
-            }
-            Ok(Action::Composite(
-                records
-                    .iter()
-                    .map(|edge| Action::Board(BoardOp::AddEdge { record: edge.clone() }))
-                    .collect(),
-            ))
-        }
-        BoardOp::SetEdgeLabel { id, label } => {
-            let old: String = conn
-                .query_row("SELECT label FROM edge WHERE id = ?1", [id], |row| row.get(0))
-                .optional()?
-                .ok_or(Error::EdgeNotFound(*id))?;
-            conn.execute(
-                "UPDATE edge SET label = ?2, updated_at = ?3 WHERE id = ?1",
-                params![id, label, now()],
-            )?;
-            Ok(Action::Board(BoardOp::SetEdgeLabel {
-                id: *id,
-                label: old,
-            }))
-        }
-        BoardOp::SetEdgeStyle { id, style, arrow } => {
-            let (os, oa): (String, String) = conn
-                .query_row("SELECT style, arrow FROM edge WHERE id = ?1", [id], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })
-                .optional()?
-                .ok_or(Error::EdgeNotFound(*id))?;
-            conn.execute(
-                "UPDATE edge SET style = ?2, arrow = ?3, updated_at = ?4 WHERE id = ?1",
-                params![id, style, arrow, now()],
-            )?;
-            Ok(Action::Board(BoardOp::SetEdgeStyle {
-                id: *id,
-                style: os,
-                arrow: oa,
-            }))
-        }
-    }
 }
 
 fn block_record(conn: &Connection, id: i64) -> Result<BlockRecord> {
@@ -4249,6 +3306,7 @@ mod tests {
                 content: "should not land".to_string(),
             }],
             board: false,
+            document: None,
         };
 
         assert!(matches!(

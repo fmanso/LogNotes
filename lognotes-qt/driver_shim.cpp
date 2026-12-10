@@ -263,24 +263,6 @@ QString lognotes_editor_text(int index) {
     return editor ? editor->property("text").toString() : QString();
 }
 
-QString lognotes_editor_debug(int index) {
-    const auto rows = block_rows();
-    if (index < 0 || index >= rows.size()) {
-        return QStringLiteral("<none>");
-    }
-    auto* item = editor_of(rows.at(index));
-    if (!item) {
-        return QStringLiteral("<no editor>");
-    }
-    const QPointF scene = item->mapToScene(QPointF(0, 0));
-    return QStringLiteral("%1 w=%2 h=%3 at(%4,%5) visible=%6")
-        .arg(item->property("text").toString())
-        .arg(item->width())
-        .arg(item->height())
-        .arg(scene.x())
-        .arg(scene.y())
-        .arg(item->isVisible());
-}
 
 bool lognotes_click_named(const QString& name, int index) {
     auto* w = window();
@@ -305,19 +287,6 @@ bool lognotes_click_named(const QString& name, int index) {
     return true;
 }
 
-bool lognotes_set_named_number(const QString& name, const QString& property, double value) {
-    auto* w = window();
-    if (!w) {
-        return false;
-    }
-    QList<QQuickItem*> matches;
-    collect_named(w->contentItem(), name, matches);
-    if (matches.isEmpty()) {
-        return false;
-    }
-    matches.first()->setProperty(property.toUtf8().constData(), value);
-    return true;
-}
 
 QString lognotes_named_text(const QString& name, int index) {
     auto* w = window();
@@ -399,19 +368,6 @@ bool lognotes_visible(const QString& name) {
     return !matches.isEmpty();
 }
 
-QString lognotes_rendered_html() {
-    auto* w = window();
-    if (!w) {
-        return QString();
-    }
-    QList<QQuickItem*> rendered;
-    collect_named(w->contentItem(), QStringLiteral("blockRendered"), rendered);
-    QString all;
-    for (auto* item : rendered) {
-        all += item->property("text").toString();
-    }
-    return all;
-}
 
 QString lognotes_row_html(int row) {
     const auto rows = block_rows();
@@ -510,6 +466,28 @@ bool lognotes_close_settings() {
         return false;
     }
     return QMetaObject::invokeMethod(g_root, "closeSettings");
+}
+
+bool lognotes_run_web(const QString& script) {
+    if (!g_root) {
+        return false;
+    }
+    auto* view = g_root->findChild<QObject*>("boardView");
+    if (!view) {
+        return false;
+    }
+    return QMetaObject::invokeMethod(view, "runJavaScript", Q_ARG(QString, script));
+}
+
+QString lognotes_named_string(const QString& name, const QString& property) {
+    if (!g_root) {
+        return QString();
+    }
+    auto* view = g_root->findChild<QObject*>(name);
+    if (!view) {
+        return QString();
+    }
+    return view->property(property.toUtf8().constData()).toString();
 }
 
 bool lognotes_open_named(const QString& name) {

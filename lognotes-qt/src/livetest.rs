@@ -1998,103 +1998,120 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
-    // ---- a board: cards, a shape, an edge, undo, export, and the theme ------------------------
-    driver::call_journal(
-        &QString::from("create_board"),
-        &QString::from("Board Test"),
-    );
+    // ---- a board: document, block map, export, import, and the theme -------------------------
+    driver::call_journal(&QString::from("create_board"), &QString::from("Board Test"));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
-    shot("34a-board-empty");
-    check(
-        "a named page opens as a board",
-        driver::visible(&QString::from("boardView"))
-            && driver::journal_property(&QString::from("view")).to_string() == "board",
-        format!(
-            "view={}",
-            driver::journal_property(&QString::from("view")).to_string()
-        ),
-    );
-
-    driver::click_named(&QString::from("boardAddCard"), 0);
-    wait_until(|| board_value()["nodes"].as_array().is_some_and(|nodes| nodes.len() == 1));
-    driver::click_named(&QString::from("boardAddDiamond"), 0);
-    wait_until(|| board_value()["nodes"].as_array().is_some_and(|nodes| nodes.len() == 2));
-    shot("34b-board-nodes");
-    check(
-        "the toolbar adds an owned card and a shape",
-        board_counts(&root, "Board Test") == (2, 0),
-        format!("counts={:?}", board_counts(&root, "Board Test")),
-    );
-
-    let board = board_value();
-    let nodes = board["nodes"].as_array().cloned().unwrap_or_default();
-    let first = nodes.first().and_then(|node| node["nodeId"].as_i64()).unwrap_or(0);
-    let second = nodes.get(1).and_then(|node| node["nodeId"].as_i64()).unwrap_or(0);
-    driver::call_journal(
-        &QString::from("board_set_frames"),
-        &QString::from(format!(
-            "[{{\"id\":{first},\"x\":80,\"y\":80,\"w\":240,\"h\":60}},\
-              {{\"id\":{second},\"x\":500,\"y\":80,\"w\":120,\"h\":80}}]"
-        )),
-    );
-    driver::settle();
-    driver::click_named(&QString::from("boardFit"), 0);
-    driver::settle();
-    driver::click_named(&QString::from("boardConnect"), 0);
-    driver::click_named(&QString::from("boardNode"), 0);
-    driver::click_named(&QString::from("boardNode"), 1);
-    wait_until(|| board_value()["edges"].as_array().is_some_and(|edges| edges.len() == 1));
-    driver::settle();
-    shot("34c-board-edge");
-    check(
-        "two nodes connect with one directed edge",
-        board_counts(&root, "Board Test").1 == 1,
-        format!("counts={:?}", board_counts(&root, "Board Test")),
-    );
-
-    driver::press_key(key::Z, modifier::CTRL);
-    wait_until(|| board_value()["edges"].as_array().is_some_and(|edges| edges.is_empty()));
-    check(
-        "one undo takes the edge back",
-        board_counts(&root, "Board Test").1 == 0,
-        format!("counts={:?}", board_counts(&root, "Board Test")),
-    );
-
-    let shape_id = board_value()["nodes"]
-        .as_array()
-        .and_then(|nodes| {
-            nodes
-                .iter()
-                .find(|node| node["shape"] == "diamond")
-                .and_then(|node| node["nodeId"].as_i64())
-        })
-        .unwrap_or(-1);
-    driver::set_named_number(&QString::from("boardView"), &QString::from("editingNode"), shape_id as f64);
-    driver::settle();
-    driver::type_text(&QString::from("Decision"));
-    driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| {
-        board_value()["nodes"].as_array().is_some_and(|nodes| {
-            nodes
-                .iter()
-                .any(|node| node["shape"] == "diamond" && node["text"] == "Decision")
-        })
+        driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
+            == "LogNotes board"
     });
-    driver::set_named_number(&QString::from("boardView"), &QString::from("editingNode"), shape_id as f64);
-    driver::settle();
-    shot("34e-shape-editor");
+    driver::wait_ms(300);
+    shot("34a-board-empty");
+    let document = board_value();
     check(
-        "editing a shape hides the static label",
-        !driver::visible(&QString::from("boardShapeText"))
-            && driver::visible(&QString::from("boardNodeEditor")),
+        "a named page opens as an empty Excalidraw canvas",
+        driver::visible(&QString::from("boardView"))
+            && document["type"] == "excalidraw"
+            && document["elements"]
+                .as_array()
+                .is_some_and(|elements| elements.is_empty()),
+        format!("document={document}"),
+    );
+
+    // A block from today's journal, asked for as a card. The canvas gets a projection, not a copy.
+    let source = rows(&root).last().map(|block| block.id).unwrap_or(0);
+    driver::call_journal(
+        &QString::from("blocks"),
+        &QString::from(format!("[{source}]")),
+    );
+    wait_until(|| {
+        serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("board_blocks")).to_string(),
+        )
+        .map(|map| map.get(source.to_string()).is_some())
+        .unwrap_or(false)
+    });
+    let map: Value = serde_json::from_str(
+        &driver::journal_property(&QString::from("board_blocks")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    check(
+        "the canvas receives the live block map for its cards",
+        map.get(source.to_string())
+            .and_then(|card| card["html"].as_str())
+            .is_some_and(|html| !html.is_empty())
+            && map
+                .get(source.to_string())
+                .and_then(|card| card["missing"].as_bool())
+                == Some(false),
+        format!("map={map}"),
+    );
+
+    // The page adds a card and saves the document it owns; no app command does this.
+    driver::run_web(&QString::from(format!(
+        "window.lognotesAddBlock({source})"
+    )));
+    wait_until(|| stored_board_document(&root).contains(&format!("lognotes://block/{source}")));
+    shot("34b-board-card");
+    let stored = stored_board_document(&root);
+    check(
+        "the canvas document saves the card it drew",
+        stored.contains(&format!("\"blockId\":{source}"))
+            && stored.contains(&format!("lognotes://block/{source}")),
+        format!("stored={stored}"),
+    );
+
+    // The native picker searches the graph and asks the canvas to add a second, independent card.
+    driver::click_named(&QString::from("boardBlockButton"), 0);
+    driver::wait_ms(300);
+    driver::type_text(&QString::from("restored"));
+    driver::wait_ms(700);
+    driver::click_named(&QString::from("pickerHit"), 0);
+    wait_until(|| stored_board_document(&root).matches("\"type\":\"embeddable\"").count() >= 2);
+    shot("34c-board-picker");
+    check(
+        "the block picker adds a second card",
+        stored_board_document(&root).matches("\"type\":\"embeddable\"").count() >= 2,
+        stored_board_document(&root),
+    );
+
+    // A card is a link to its block: clicking it leaves the canvas for the block's day.
+    driver::run_web(&QString::from(
+        "document.querySelectorAll('.ln-card')[1]?.click()",
+    ));
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    check(
+        "clicking a card opens the block's day with the caret in it",
+        driver::journal_property(&QString::from("view")).to_string() == "journal"
+            && driver::focus_name().to_string() == "blockEditor",
         format!(
-            "static={} editor={}",
-            driver::visible(&QString::from("boardShapeText")),
-            driver::visible(&QString::from("boardNodeEditor"))
+            "view={} focus={}",
+            driver::journal_property(&QString::from("view")).to_string(),
+            driver::focus_name().to_string()
         ),
     );
-    driver::set_named_number(&QString::from("boardView"), &QString::from("editingNode"), -1.0);
+    // Edit the block on its page; the card reads the new text when the canvas is back.
+    driver::type_text(&QString::from(" edited"));
+    driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
+    driver::call_journal(&QString::from("open_board"), &QString::from("Board Test"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+    });
+    wait_until(|| {
+        driver::journal_property(&QString::from("board_blocks"))
+            .to_string()
+            .contains("edited")
+    });
+    driver::wait_ms(300);
+    shot("34c-board-live-edit");
+    check(
+        "editing the block on its page reaches the card map",
+        driver::journal_property(&QString::from("board_blocks"))
+            .to_string()
+            .contains("edited"),
+        driver::journal_property(&QString::from("board_blocks")).to_string(),
+    );
 
     let board_export = root.join("board-export");
     driver::call_journal(
@@ -2106,28 +2123,26 @@ pub fn run() -> ! {
             .map(|text| text.starts_with("whiteboard:: true"))
             .unwrap_or(false)
     });
-    let board_file =
+    let page_file =
         std::fs::read_to_string(board_export.join("pages/Board Test.md")).unwrap_or_default();
+    let canvas_file =
+        std::fs::read_to_string(board_export.join("boards/Board Test.excalidraw")).unwrap_or_default();
     check(
-        "the board export writes the marker and its owned blocks",
-        board_file.starts_with("whiteboard:: true") && board_file.contains("- New card"),
-        format!("file={board_file:?}"),
+        "the board exports the marker and its canvas beside it",
+        page_file.starts_with("whiteboard:: true")
+            && canvas_file.contains(&format!("lognotes://block/{source}")),
+        format!("page={page_file:?} canvas={canvas_file:?}"),
     );
 
     driver::call_journal(
         &QString::from("import_from"),
         &QString::from(board_export.to_string_lossy().as_ref()),
     );
-    wait_until(|| board_counts(&root, "Board Test").0 >= 2);
+    wait_until(|| stored_board_document(&root).contains(&format!("lognotes://block/{source}")));
     check(
-        "re-importing the folder keeps the board and its canvas-only nodes",
-        board_counts(&root, "Board Test").0 >= 2
-            && lognotes_core::Store::open(&root.join("lognotes.db"))
-                .expect("the store")
-                .board_by_name("Board Test")
-                .expect("a lookup")
-                .is_some(),
-        format!("counts={:?}", board_counts(&root, "Board Test")),
+        "re-importing the folder keeps the canvas document",
+        stored_board_document(&root).contains(&format!("lognotes://block/{source}")),
+        "the document did not round-trip".to_string(),
     );
 
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
@@ -2143,6 +2158,7 @@ pub fn run() -> ! {
     );
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
+
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
 
@@ -2188,6 +2204,14 @@ fn blocks(root: &std::path::Path) -> Vec<String> {
     rows(root).into_iter().map(|block| block.content).collect()
 }
 
+fn stored_board_document(root: &std::path::Path) -> String {
+    Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.board_by_name("Board Test").ok().flatten())
+        .map(|board| board.document)
+        .unwrap_or_default()
+}
+
 fn board_value() -> Value {
     serde_json::from_str(
         &driver::journal_property(&QString::from("board")).to_string(),
@@ -2195,24 +2219,6 @@ fn board_value() -> Value {
     .unwrap_or(Value::Null)
 }
 
-fn board_counts(root: &std::path::Path, name: &str) -> (usize, usize) {
-    let mut store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
-    let Some(board) = store.board_by_name(name).expect("look up the board") else {
-        return (0, 0);
-    };
-    let ink = lognotes_core::markdown::Ink {
-        link: "",
-        keyword: "",
-        string: "",
-        comment: "",
-        number: "",
-        highlight: "",
-    };
-    match store.board_snapshot(board.page_id, &ink) {
-        Ok(snapshot) => (snapshot.nodes.len(), snapshot.edges.len()),
-        Err(_) => (0, 0),
-    }
-}
 
 /// The row whose editor holds `needle`, found by content: a row's index moves as rows come and go, and a
 /// rendered row still reports its raw text.

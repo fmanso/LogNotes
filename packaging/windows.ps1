@@ -14,6 +14,7 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item target/release/lognotes-qt.exe "$stage/LogNotes.exe"
 Copy-Item target/release/lognotes-mcp.exe "$stage/lognotes-mcp.exe"
 Copy-Item packaging/lognotes.svg, README.md, LICENSE $stage/
+Copy-Item -Recurse lognotes-qt/web/dist "$stage/web"
 
 # Everything the executable loads at runtime: Qt DLLs, the QML modules, the platform and image plugins.
 windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$stage/LogNotes.exe"

@@ -12,7 +12,7 @@ LIVETEST = QSG_RENDER_LOOP=basic $(JOBS) cargo run -p lognotes-qt --features dri
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH := $(shell uname -m)
 
-.PHONY: build release test lint hooks livetest run dist
+.PHONY: build release test lint hooks livetest run dist web
 
 ## Build the app (debug).
 build:
@@ -38,6 +38,10 @@ hooks:
 livetest:
 	$(SLICE) bash -c 'cd $(CURDIR) && $(LIVETEST)'
 
+## Build the local Excalidraw canvas bundle (Node 20+ and npm once; the packaged app needs neither).
+web:
+	cd lognotes-qt/web && npm install && npm run build
+
 ## Run the app itself (needs a display; not isolated, because it is the thing you are looking at).
 run:
 	$(JOBS) cargo run -p lognotes-qt
@@ -49,5 +53,6 @@ dist: release
 	cp target/release/lognotes-qt dist/stage/lognotes-$(VERSION)/
 	cp target/release/lognotes-mcp dist/stage/lognotes-$(VERSION)/
 	cp packaging/lognotes.desktop packaging/lognotes.svg README.md LICENSE dist/stage/lognotes-$(VERSION)/
+	cp -r lognotes-qt/web/dist dist/stage/lognotes-$(VERSION)/web
 	tar -czf dist/lognotes-$(VERSION)-linux-$(ARCH).tar.gz -C dist/stage lognotes-$(VERSION)
 	@echo dist/lognotes-$(VERSION)-linux-$(ARCH).tar.gz

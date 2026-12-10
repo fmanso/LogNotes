@@ -136,14 +136,20 @@ the same context query and writes through the same worker and store as the UI. D
 bypass link reindexing, undo, and the single-writer lock, so it is deliberately absent. The bridge is
 loopback-only, token-authenticated, and refuses writes while an editor has unsaved focus.
 
-**A board is a named page with a canvas.** A `board` row attaches a canvas to a page; `node` rows carry
-geometry and paint order, and `edge` rows carry directed connections. A card points at a block and never
-stores its text. A page's own blocks are owned cards; a block on another page is a portal card. The
-distinction is in the schema and its triggers, not in a convention: an owned block delete cascades its
-card, a portal source delete detaches the card, and an edge cannot cross boards. A board page is never a
-journal day, so one rule still decides what a date means. A board mutation is one `Action`, so a drag, a
-connect, and a delete each cost one `Ctrl+Z`. Freehand ink, images, and routing are phase 2; the canvas is
-native Qt Quick, not a web view.
+**A board is a named page with an Excalidraw document.** The `board` row keeps the page identity and one
+JSON text column. The canvas is Excalidraw, embedded in a Qt WebEngine view, so shapes, freehand, arrows,
+frames, sticky notes, text, selection, and the canvas's own undo come from the library instead of this
+codebase. A block card is an `embeddable` element named by a block id; the document stores no block text, and
+a block may appear as many cards on as many boards as the user wants. Clicking a card opens the block's page
+or journal day with the caret in the block. The page's own blocks stay in the outline and are not placed on
+the canvas automatically.
+
+The app and the canvas meet at one `QWebChannel` bridge. JavaScript asks for the block map, saves the
+document, opens a block, and asks for the relink picker; QML pushes the document, the block map, the theme,
+and add/relink actions. The document save is a debounced write outside app undo, because the canvas owns its
+own history. Deleting a board page captures the document, so one app undo restores the page and its canvas.
+A board is never a journal day, so one rule still decides what a date means. This is the one web view in the
+app; the rest stays native.
 
 ## Invariants
 
@@ -169,11 +175,12 @@ native Qt Quick, not a web view.
   an empty journal.
 - The database is the only source of note state; the backups and the log are recovery copies and
   diagnostics, not a second truth. Deleting the database loses the notes; the newest backup is the way back.
-- A board card stores no text. An owned card's block belongs to the board page; a portal card's block
-  belongs elsewhere. Deleting a block removes an owned card and detaches a portal card, and undo restores
-  both the block and the link.
-- A board page is a named page, never a journal day. One page has one canvas, and a node or edge belongs
-  to exactly one board.
+- A board card stores no text and points at a block by id. The block map is a projection of the canonical
+  block, rebuilt on request; deleting a block leaves its cards visible as `Missing block`, and undo restores
+  the block and the cards read it again.
+- A board page is a named page, never a journal day. One page has one Excalidraw document.
+- The canvas owns its undo. The app's undo stack does not cross into a stroke, and saving the document is
+  not an app undo step; deleting the page is one step that carries the document.
 
 ## Storage
 
