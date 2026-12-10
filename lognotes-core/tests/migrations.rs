@@ -20,6 +20,8 @@ fn fixture(name: &str) -> &'static str {
     match name {
         "v1" => include_str!("fixtures/v1.sql"),
         "v2" => include_str!("fixtures/v2.sql"),
+        "v3" => include_str!("fixtures/v3.sql"),
+        "v4" => include_str!("fixtures/v4.sql"),
         other => panic!("unknown fixture {other}"),
     }
 }
@@ -53,7 +55,7 @@ fn page_has_column(path: &Path, column: &str) -> bool {
 
 #[test]
 fn fixtures_open_at_the_version_they_declare() {
-    for (name, expected) in [("v1", 1), ("v2", 2)] {
+    for (name, expected) in [("v1", 1), ("v2", 2), ("v3", 3), ("v4", 4)] {
         let dir = temp(&format!("fixture-{name}"));
         let path = fixture_database(&dir, name);
         assert_eq!(version(&path), expected, "{name} declares its version");
@@ -62,14 +64,15 @@ fn fixtures_open_at_the_version_they_declare() {
 }
 
 // Scenario: note-storage / Schema upgrades are atomic / An older file upgrades
+// Scenario: note-storage / Schema v5 stores board documents / Version 3 goes through both steps
 #[test]
 fn older_graphs_reach_the_current_schema_with_their_data() {
-    for name in ["v1", "v2"] {
+    for name in ["v1", "v2", "v3", "v4"] {
         let dir = temp(&format!("upgrade-{name}"));
         let path = fixture_database(&dir, name);
 
         let store = Store::open(&path).expect("an upgrade");
-        assert_eq!(version(&path), 3, "{name} reaches the current version");
+        assert_eq!(version(&path), 5, "{name} reaches the current version");
 
         let project = store
             .page_by_name("My Project")
@@ -122,7 +125,7 @@ fn a_newer_schema_is_refused_and_left_alone() {
     match Store::open(&path) {
         Err(Error::SchemaTooNew {
             found: 99,
-            supported: 3,
+            supported: 5,
         }) => {}
         Err(other) => panic!("wrong error: {other}"),
         Ok(_) => panic!("a newer schema was opened"),
@@ -158,7 +161,50 @@ fn a_failed_step_rolls_back_and_the_next_open_retries() {
     }
 
     let store = Store::open(&path).expect("the retry");
-    assert_eq!(version(&path), 3);
+    assert_eq!(version(&path), 5);
+    let project = store
+        .page_by_name("My Project")
+        .expect("a lookup")
+        .expect("the page");
+    assert!(!store.is_favourite(project.id).expect("the column"));
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_v4_step_rolls_back_and_the_next_open_retries() {
+    let dir = temp("rollback-v4");
+    let path = fixture_database(&dir, "v3");
+    {
+        // The v4 step creates a `board` table. A legacy one makes that statement fail after the
+        // `node` table has been created; the transaction must take the node table back with it.
+        let conn = Connection::open(&path).expect("a connection");
+        conn.execute_batch("CREATE TABLE board (legacy TEXT);")
+            .expect("the conflict");
+    }
+
+    assert!(Store::open(&path).is_err(), "the v4 step must fail");
+    assert_eq!(version(&path), 3, "the version did not advance");
+    {
+        let conn = Connection::open(&path).expect("a connection");
+        let node_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'node'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("table count");
+        assert_eq!(node_tables, 0, "the failed STEP took its tables back");
+    }
+
+    {
+        let conn = Connection::open(&path).expect("a connection");
+        conn.execute_batch("DROP TABLE board;").expect("drop");
+    }
+
+    let store = Store::open(&path).expect("the retry");
+    assert_eq!(version(&path), 5);
     let project = store
         .page_by_name("My Project")
         .expect("a lookup")
@@ -192,7 +238,7 @@ fn an_upgrade_writes_the_old_graph_before_it_changes_it() {
     let backups = dir.join("backups");
 
     let store = Store::open_with_migration_backup(&path, &backups).expect("an upgrade");
-    assert_eq!(version(&path), 3);
+    assert_eq!(version(&path), 5);
 
     let copies = pre_migration_copies(&backups);
     assert_eq!(copies.len(), 1, "one copy: {copies:?}");
@@ -232,6 +278,7 @@ fn an_unusable_backup_directory_blocks_the_upgrade() {
 }
 
 // Scenario: note-storage / An existing database is copied before upgrade / Fresh database
+// Scenario: note-storage / Schema v5 stores board documents / Fresh database
 #[test]
 fn a_fresh_database_needs_no_pre_migration_copy() {
     let dir = temp("pre-migration-fresh");
@@ -239,10 +286,110 @@ fn a_fresh_database_needs_no_pre_migration_copy() {
     let backups = dir.join("backups");
 
     let store = Store::open_with_migration_backup(&path, &backups).expect("a fresh store");
-    assert_eq!(version(&path), 3);
+    assert_eq!(version(&path), 5);
     assert!(
         pre_migration_copies(&backups).is_empty(),
         "a new graph has nothing to copy"
+    );
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: note-storage / Schema v5 stores board documents / Version 4 upgrades
+#[test]
+fn a_v4_board_keeps_its_page_and_opens_with_the_empty_document() {
+    let dir = temp("v4-board");
+    let path = fixture_database(&dir, "v4");
+
+    let mut store = Store::open(&path).expect("an upgrade");
+    assert_eq!(version(&path), 5);
+    let page = store
+        .page_by_name("Auth flow")
+        .expect("a lookup")
+        .expect("the board page");
+    let board = store
+        .board_of_page(page.id)
+        .expect("a board")
+        .expect("a row");
+    assert_eq!(board.document, lognotes_core::EMPTY_DOCUMENT);
+
+    let conn = Connection::open(&path).expect("a connection");
+    let old_tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'table' AND name IN ('node', 'edge')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("table count");
+    assert_eq!(old_tables, 0, "the native board tables are gone");
+    drop(conn);
+
+    let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"x"}],"appState":{}}"#;
+    store
+        .save_board_document(page.id, document)
+        .expect("a document");
+    assert_eq!(
+        store.board_document(page.id).expect("the document"),
+        document
+    );
+    assert!(
+        store.save_board_document(page.id, "not json").is_err(),
+        "an unreadable document is refused"
+    );
+    assert_eq!(
+        store.board_document(page.id).expect("the document"),
+        document,
+        "the refused write did not replace the stored document"
+    );
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: note-storage / Schema v5 stores board documents / A failed step
+#[test]
+fn a_failed_v5_step_rolls_back_and_the_next_open_retries() {
+    let dir = temp("rollback-v5");
+    let path = fixture_database(&dir, "v4");
+    {
+        // A legacy `document` column makes the v5 ALTER fail after the transaction has started.
+        let conn = Connection::open(&path).expect("a connection");
+        conn.execute_batch("ALTER TABLE board ADD COLUMN document TEXT;")
+            .expect("the conflict");
+    }
+
+    assert!(Store::open(&path).is_err(), "the v5 step must fail");
+    assert_eq!(version(&path), 4, "the version did not advance");
+    {
+        let conn = Connection::open(&path).expect("a connection");
+        let old_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table' AND name IN ('node', 'edge')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("table count");
+        assert_eq!(old_tables, 2, "the failed step kept the v4 tables");
+    }
+
+    {
+        let conn = Connection::open(&path).expect("a connection");
+        conn.execute_batch("ALTER TABLE board DROP COLUMN document;")
+            .expect("drop the conflict");
+    }
+
+    let store = Store::open(&path).expect("the retry");
+    assert_eq!(version(&path), 5);
+    let page = store
+        .page_by_name("Auth flow")
+        .expect("a lookup")
+        .expect("the board page");
+    assert_eq!(
+        store.board_document(page.id).expect("the document"),
+        lognotes_core::EMPTY_DOCUMENT
     );
 
     drop(store);

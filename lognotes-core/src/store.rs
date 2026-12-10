@@ -10,6 +10,7 @@ use chrono::{Days, Local, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::ai::{MAX_DEPTH, MAX_NODES};
+use crate::board::{self, Board, CardBlock};
 use crate::error::{Error, Result};
 use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
@@ -25,7 +26,7 @@ use crate::project::{
 };
 use crate::text::{extract_links, mentions_whole_words};
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = r#"
 CREATE TABLE page (
@@ -97,6 +98,125 @@ CREATE TABLE setting (
 );
 "#;
 
+/// Schema v4: a named page can own a board. A board owns nodes and edges; a card points at a block and
+/// never stores its text. The CHECKs and triggers are the contract, so a caller cannot write a shape
+/// with a block, a card with text, a block twice on one board, or a board on a journal day.
+const SCHEMA_V4: &str = r#"
+CREATE TABLE board (
+  page_id    INTEGER PRIMARY KEY REFERENCES page (id) ON DELETE CASCADE,
+  background TEXT NOT NULL DEFAULT 'grid' CHECK (background IN ('grid','dots','plain')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE node (
+  id              INTEGER PRIMARY KEY,
+  board_id        INTEGER NOT NULL REFERENCES board (page_id) ON DELETE CASCADE,
+  kind            TEXT NOT NULL CHECK (kind IN ('card','shape')),
+  own_block_id    INTEGER REFERENCES block (id) ON DELETE CASCADE,
+  portal_block_id INTEGER REFERENCES block (id) ON DELETE SET NULL,
+  shape           TEXT CHECK (shape IN ('rect','ellipse','diamond','path')),
+  text            TEXT NOT NULL DEFAULT '',
+  points          TEXT,
+  x               REAL NOT NULL,
+  y               REAL NOT NULL,
+  w               REAL NOT NULL CHECK (w >= 48),
+  h               REAL NOT NULL CHECK (h >= 32),
+  z_key           TEXT NOT NULL,
+  frame_source    TEXT NOT NULL DEFAULT 'derived'
+                    CHECK (frame_source IN ('derived','authored')),
+  stroke          TEXT NOT NULL DEFAULT 'border'
+                    CHECK (stroke IN ('border','text','textMuted','accent','danger','success','warning','none')),
+  fill            TEXT NOT NULL DEFAULT 'none'
+                    CHECK (fill IN ('none','page','panel','rule','hover','accentBg','dangerBg','successBg','warningBg')),
+  stroke_width    REAL NOT NULL DEFAULT 2 CHECK (stroke_width >= 0),
+  dash            TEXT NOT NULL DEFAULT 'solid' CHECK (dash IN ('solid','dashed','dotted')),
+  opacity         REAL NOT NULL DEFAULT 1 CHECK (opacity > 0 AND opacity <= 1),
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  CHECK ((kind = 'shape') = (shape IS NOT NULL)),
+  CHECK (kind <> 'shape' OR (own_block_id IS NULL AND portal_block_id IS NULL)),
+  CHECK (own_block_id IS NULL OR portal_block_id IS NULL),
+  CHECK (kind <> 'card' OR text = ''),
+  CHECK (length(text) <= 120),
+  CHECK (instr(text, char(10)) = 0),
+  CHECK (shape IS NOT 'path' OR points IS NOT NULL),
+  CHECK (points IS NULL OR shape IS 'path'),
+  CHECK (frame_source = 'authored' OR (kind = 'card' AND own_block_id IS NOT NULL)),
+  UNIQUE (id, board_id)
+);
+CREATE UNIQUE INDEX node_z ON node (board_id, z_key);
+CREATE UNIQUE INDEX node_own ON node (board_id, own_block_id) WHERE own_block_id IS NOT NULL;
+CREATE UNIQUE INDEX node_portal ON node (board_id, portal_block_id) WHERE portal_block_id IS NOT NULL;
+CREATE INDEX node_own_block ON node (own_block_id);
+CREATE INDEX node_portal_block ON node (portal_block_id);
+
+CREATE TRIGGER node_block_once_insert BEFORE INSERT ON node
+WHEN (NEW.own_block_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM node WHERE board_id = NEW.board_id AND portal_block_id = NEW.own_block_id))
+  OR (NEW.portal_block_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM node WHERE board_id = NEW.board_id AND own_block_id = NEW.portal_block_id))
+BEGIN SELECT RAISE(ABORT, 'a block appears once per board'); END;
+
+CREATE TRIGGER node_block_once_update BEFORE UPDATE OF own_block_id, portal_block_id ON node
+WHEN (NEW.own_block_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM node WHERE board_id = NEW.board_id AND id <> NEW.id
+          AND portal_block_id = NEW.own_block_id))
+  OR (NEW.portal_block_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM node WHERE board_id = NEW.board_id AND id <> NEW.id
+          AND own_block_id = NEW.portal_block_id))
+BEGIN SELECT RAISE(ABORT, 'a block appears once per board'); END;
+
+CREATE TRIGGER node_card_owner_insert BEFORE INSERT ON node
+WHEN (NEW.own_block_id IS NOT NULL
+      AND (SELECT page_id FROM block WHERE id = NEW.own_block_id)
+          IS NOT (SELECT page_id FROM board WHERE page_id = NEW.board_id))
+  OR (NEW.portal_block_id IS NOT NULL
+      AND (SELECT page_id FROM block WHERE id = NEW.portal_block_id)
+          IS (SELECT page_id FROM board WHERE page_id = NEW.board_id))
+BEGIN SELECT RAISE(ABORT, 'owned and portal cards point at different pages'); END;
+
+CREATE TRIGGER node_card_owner_update BEFORE UPDATE OF own_block_id, portal_block_id ON node
+WHEN (NEW.own_block_id IS NOT NULL
+      AND (SELECT page_id FROM block WHERE id = NEW.own_block_id)
+          IS NOT (SELECT page_id FROM board WHERE page_id = NEW.board_id))
+  OR (NEW.portal_block_id IS NOT NULL
+      AND (SELECT page_id FROM block WHERE id = NEW.portal_block_id)
+          IS (SELECT page_id FROM board WHERE page_id = NEW.board_id))
+BEGIN SELECT RAISE(ABORT, 'owned and portal cards point at different pages'); END;
+
+CREATE TABLE edge (
+  id         INTEGER PRIMARY KEY,
+  board_id   INTEGER NOT NULL,
+  from_node  INTEGER NOT NULL,
+  to_node    INTEGER NOT NULL,
+  label      TEXT NOT NULL DEFAULT '',
+  style      TEXT NOT NULL DEFAULT 'solid' CHECK (style IN ('solid','dashed')),
+  arrow      TEXT NOT NULL DEFAULT 'end' CHECK (arrow IN ('none','end','both')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (from_node, board_id) REFERENCES node (id, board_id) ON DELETE CASCADE,
+  FOREIGN KEY (to_node, board_id) REFERENCES node (id, board_id) ON DELETE CASCADE,
+  CHECK (from_node <> to_node),
+  CHECK (length(label) <= 120),
+  CHECK (instr(label, char(10)) = 0),
+  UNIQUE (board_id, from_node, to_node)
+);
+
+CREATE TRIGGER board_named_page BEFORE INSERT ON board
+WHEN (SELECT kind FROM page WHERE id = NEW.page_id) <> 'page'
+BEGIN SELECT RAISE(ABORT, 'a board must be a named page'); END;
+"#;
+
+/// Schema v5: the canvas is one Excalidraw document, not a node and edge graph. The old tables are
+/// dropped; an existing board keeps its page identity and opens with the empty document the column
+/// default writes. Block cards are references inside the document and store no block text.
+const SCHEMA_V5: &str = r#"
+ALTER TABLE board ADD COLUMN document TEXT NOT NULL DEFAULT '{"type":"excalidraw","version":2,"elements":[],"appState":{}}';
+DROP TABLE edge;
+DROP TABLE node;
+"#;
+
 /// One reversible mutation. `apply` performs an action and returns the action that undoes it, which is
 /// how undo and redo stay symmetric without a second, hand-written undo path per command.
 #[derive(Debug, Clone)]
@@ -110,9 +230,6 @@ enum Action {
     },
     Delete {
         block_id: i64,
-    },
-    InsertSubtree {
-        records: Vec<BlockRecord>,
     },
     SetPosition {
         block_id: i64,
@@ -138,15 +255,36 @@ enum Action {
         to_key: String,
         changes: Vec<(i64, String)>,
     },
+    /// Move a board from one document to another, or create/remove the board row. `None` means the
+    /// page was not a board; an import uses this to carry the canvas inside its single undo step.
+    SetBoard {
+        page_id: i64,
+        before: Option<String>,
+        after: Option<String>,
+    },
+    /// Deleting a page captures its board document so one undo restores the canvas with the page.
     DeletePage {
         page: PageRecord,
         blocks: Vec<BlockRecord>,
+        capture: BoardCapture,
     },
     RestorePage {
         page: PageRecord,
         blocks: Vec<BlockRecord>,
+        capture: BoardCapture,
+    },
+    InsertSubtree {
+        records: Vec<BlockRecord>,
+        capture: BoardCapture,
     },
     Composite(Vec<Action>),
+}
+
+/// What a page delete removes from the boards. The document is copied out before the cascade so undo
+/// can put the page and its canvas back together.
+#[derive(Debug, Clone, Default)]
+struct BoardCapture {
+    board: Option<Board>,
 }
 
 #[derive(Debug, Clone)]
@@ -364,9 +502,11 @@ impl Store {
 
         let record = page_record(&self.conn, page_id)?;
         let blocks = page_block_records(&self.conn, page_id)?;
+        let capture = capture_page(&self.conn, page_id, &blocks)?;
         self.exec(Action::DeletePage {
             page: record,
             blocks,
+            capture,
         })
     }
 
@@ -386,6 +526,77 @@ impl Store {
     /// Find or create the journal page for `date`.
     pub fn ensure_journal_page(&mut self, date: &str) -> Result<i64> {
         ensure_journal_page_on(&self.conn, date)
+    }
+
+    // ----- boards ------------------------------------------------------------------------------
+
+    /// A named page's board, or `None` when the page is not a board.
+    pub fn board_of_page(&self, page_id: i64) -> Result<Option<Board>> {
+        read_board(&self.conn, page_id)
+    }
+
+    pub fn board_by_name(&self, name: &str) -> Result<Option<Board>> {
+        let Some(page) = self.page_by_name(name)? else {
+            return Ok(None);
+        };
+        self.board_of_page(page.id)
+    }
+
+    /// Turn a named page into a board, or return it when it already is one. Creation is outside undo,
+    /// like page creation: a page is an address. A journal day is refused.
+    pub fn create_board(&mut self, name: &str) -> Result<Page> {
+        let page_id = ensure_page_on(&self.conn, name)?;
+        let page = self.page(page_id)?;
+        if page.kind == PageKind::Journal {
+            return Err(Error::BoardOnJournal);
+        }
+        if read_board(&self.conn, page_id)?.is_none() {
+            let now = now();
+            self.conn.execute(
+                "INSERT INTO board (page_id, background, created_at, updated_at)
+                 VALUES (?1, 'grid', ?2, ?2)",
+                params![page_id, now],
+            )?;
+        }
+        Ok(page)
+    }
+
+    /// The stored canvas document for a board page.
+    pub fn board_document(&self, page_id: i64) -> Result<String> {
+        Ok(self
+            .board_of_page(page_id)?
+            .ok_or(Error::NotABoard)?
+            .document)
+    }
+
+    /// Store the canvas document. The view owns the canvas undo, so this is a plain debounced write,
+    /// not an app undo step. An unreadable document is refused rather than stored.
+    pub fn save_board_document(&mut self, page_id: i64, document: &str) -> Result<()> {
+        if self.board_of_page(page_id)?.is_none() {
+            return Err(Error::NotABoard);
+        }
+        let parsed: serde_json::Value =
+            serde_json::from_str(document).map_err(|_| Error::BadBoardDocument)?;
+        if !parsed.is_object() {
+            return Err(Error::BadBoardDocument);
+        }
+        self.conn.execute(
+            "UPDATE board SET document = ?2, updated_at = ?3 WHERE page_id = ?1",
+            params![page_id, document, now()],
+        )?;
+        Ok(())
+    }
+
+    /// The blocks named by the cards on a board, in the order asked for. A block that is gone comes
+    /// back as `None`; the caller renders its card as missing.
+    pub fn board_blocks(
+        &self,
+        ids: &[i64],
+        ink: &markdown::Ink<'_>,
+    ) -> Result<Vec<Option<CardBlock>>> {
+        ids.iter()
+            .map(|id| card_block(&self.conn, *id, ink))
+            .collect()
     }
 
     // ----- commands ----------------------------------------------------------------------------
@@ -925,6 +1136,25 @@ impl Store {
                 Some(date) => ensure_journal_page_on(&tx, date)?,
                 None => ensure_page_on(&tx, &page.name)?,
             };
+
+            if page.board && page.journal_date.is_none() {
+                let before = read_board(&tx, page_id)?.map(|board| board.document);
+                let after = Some(
+                    page.document
+                        .clone()
+                        .unwrap_or_else(|| board::EMPTY_DOCUMENT.to_string()),
+                );
+                if before != after {
+                    inverses.push(apply_action(
+                        &tx,
+                        &Action::SetBoard {
+                            page_id,
+                            before,
+                            after,
+                        },
+                    )?);
+                }
+            }
 
             if mode == ImportMode::Merge {
                 for block_id in top_level_blocks(&tx, Some(page_id))? {
@@ -2135,7 +2365,13 @@ fn migrate(conn: &Connection) -> Result<()> {
     // Each step and the version it claims commit together. A failure leaves the file at the last
     // version that fully applied, so a retry never meets a half-created schema and an ALTER it has
     // already run.
-    for (target, sql) in [(1, SCHEMA), (2, SCHEMA_V2), (3, SCHEMA_V3)] {
+    for (target, sql) in [
+        (1, SCHEMA),
+        (2, SCHEMA_V2),
+        (3, SCHEMA_V3),
+        (4, SCHEMA_V4),
+        (5, SCHEMA_V5),
+    ] {
         if version < target {
             let step = conn.unchecked_transaction()?;
             step.execute_batch(sql)?;
@@ -2177,14 +2413,18 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
         }
         Action::Delete { block_id } => {
             let records = subtree(conn, *block_id)?;
+            // A card on another board is a reference: nothing is copied out. The document keeps the
+            // block id, and the card reads as missing while the block is gone.
+            let capture = BoardCapture::default();
             conn.execute("DELETE FROM block WHERE id = ?1", [block_id])?;
-            Ok(Action::InsertSubtree { records })
+            Ok(Action::InsertSubtree { records, capture })
         }
-        Action::InsertSubtree { records } => {
+        Action::InsertSubtree { records, capture } => {
             for record in records {
                 insert_row(conn, record)?;
                 reindex(conn, record.id)?;
             }
+            restore_capture(conn, capture)?;
             records
                 .first()
                 .map(|first| Action::Delete { block_id: first.id })
@@ -2300,14 +2540,59 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
                 changes: old_contents,
             })
         }
-        Action::DeletePage { page, blocks } => {
+        Action::SetBoard {
+            page_id,
+            before,
+            after,
+        } => {
+            match after {
+                Some(document) => {
+                    let now = now();
+                    if read_board(conn, *page_id)?.is_some() {
+                        conn.execute(
+                            "UPDATE board SET document = ?2, updated_at = ?3 WHERE page_id = ?1",
+                            params![page_id, document, now],
+                        )?;
+                    } else {
+                        insert_board(
+                            conn,
+                            &Board {
+                                page_id: *page_id,
+                                document: document.clone(),
+                                background: "grid".to_string(),
+                                created_at: now.clone(),
+                                updated_at: now,
+                            },
+                        )?;
+                    }
+                }
+                None => {
+                    conn.execute("DELETE FROM board WHERE page_id = ?1", [page_id])?;
+                }
+            }
+            Ok(Action::SetBoard {
+                page_id: *page_id,
+                before: after.clone(),
+                after: before.clone(),
+            })
+        }
+        Action::DeletePage {
+            page,
+            blocks,
+            capture,
+        } => {
             conn.execute("DELETE FROM page WHERE id = ?1", [page.id])?;
             Ok(Action::RestorePage {
                 page: page.clone(),
                 blocks: blocks.clone(),
+                capture: capture.clone(),
             })
         }
-        Action::RestorePage { page, blocks } => {
+        Action::RestorePage {
+            page,
+            blocks,
+            capture,
+        } => {
             conn.execute(
                 "INSERT INTO page
                    (id, name, name_key, kind, journal_date, favourite, visit_order, created_at, updated_at)
@@ -2333,9 +2618,11 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
                 insert_row(conn, record)?;
                 reindex(conn, record.id)?;
             }
+            restore_capture(conn, capture)?;
             Ok(Action::DeletePage {
                 page: page.clone(),
                 blocks: blocks.clone(),
+                capture: capture.clone(),
             })
         }
         Action::Composite(actions) => {
@@ -2368,6 +2655,82 @@ fn insert_row(conn: &Connection, record: &BlockRecord) -> Result<()> {
             record.updated_at,
         ],
     )?;
+    Ok(())
+}
+
+fn read_board(conn: &Connection, page_id: i64) -> Result<Option<Board>> {
+    Ok(conn
+        .query_row(
+            "SELECT page_id, document, background, created_at, updated_at
+             FROM board WHERE page_id = ?1",
+            [page_id],
+            |row| {
+                Ok(Board {
+                    page_id: row.get(0)?,
+                    document: row.get(1)?,
+                    background: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn insert_board(conn: &Connection, board: &Board) -> Result<()> {
+    conn.execute(
+        "INSERT INTO board (page_id, document, background, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            board.page_id,
+            board.document,
+            board.background,
+            board.created_at,
+            board.updated_at
+        ],
+    )?;
+    Ok(())
+}
+
+fn card_block(
+    conn: &Connection,
+    block_id: i64,
+    ink: &markdown::Ink<'_>,
+) -> Result<Option<CardBlock>> {
+    Ok(conn
+        .query_row(
+            "SELECT b.content, b.marker, b.scheduled_date, p.name, p.journal_date
+             FROM block b JOIN page p ON p.id = b.page_id WHERE b.id = ?1",
+            [block_id],
+            |row| {
+                let content: String = row.get(0)?;
+                Ok(CardBlock {
+                    block_id,
+                    html: board::card_html(&content, ink),
+                    content,
+                    marker: row
+                        .get::<_, Option<String>>(1)?
+                        .as_deref()
+                        .and_then(Marker::parse),
+                    scheduled_date: row.get(2)?,
+                    page_name: row.get(3)?,
+                    journal_date: row.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn capture_page(conn: &Connection, page_id: i64, _blocks: &[BlockRecord]) -> Result<BoardCapture> {
+    Ok(BoardCapture {
+        board: read_board(conn, page_id)?,
+    })
+}
+
+fn restore_capture(conn: &Connection, capture: &BoardCapture) -> Result<()> {
+    if let Some(board) = &capture.board {
+        insert_board(conn, board)?;
+    }
     Ok(())
 }
 
@@ -2974,6 +3337,8 @@ mod tests {
                 scheduled: None,
                 content: "should not land".to_string(),
             }],
+            board: false,
+            document: None,
         };
 
         assert!(matches!(

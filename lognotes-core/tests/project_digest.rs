@@ -710,7 +710,7 @@ fn consolidation_does_not_change_the_schema_version() {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("pragma_query_value");
-    assert_eq!(version, 3);
+    assert_eq!(version, 5);
     drop(conn);
     let _ = std::fs::remove_file(&path);
 }

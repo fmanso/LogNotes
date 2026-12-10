@@ -225,6 +225,7 @@ fn deleting_an_unlinked_page_removes_it_and_one_undo_restores_it() {
 
 // Scenario: page-lifecycle / Deleting a page removes it and its blocks / Delete a linked page
 // Scenario: page-lifecycle / Deleting a page removes it and its blocks / Plain mentions do not block
+// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Delete a linked board
 #[test]
 fn deleting_is_refused_while_a_link_remains_and_mentions_do_not_block() {
     let mut store = store();

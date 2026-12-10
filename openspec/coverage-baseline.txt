@@ -67,3 +67,27 @@ markdown-portability / Import and export report what moved / Success note
 project-digest / The digest separates a living brief from a timeline / A new day
 project-digest / The digest separates a living brief from a timeline / Existing history
 project-digest / Consolidation is validated and reports its result / Failure
+
+# whiteboard-canvas
+whiteboard-canvas / A board opens on its canvas / Offline canvas
+whiteboard-canvas / The board is one Excalidraw document / App undo does not cross the canvas
+whiteboard-canvas / The canvas is embedded offline / No network
+whiteboard-canvas / The canvas supports pan, zoom, selection, and marquee / Pan and zoom
+whiteboard-canvas / The canvas supports pan, zoom, selection, and marquee / Multi-select
+whiteboard-canvas / The canvas supports pan, zoom, selection, and marquee / Marquee
+whiteboard-canvas / The canvas supports pan, zoom, selection, and marquee / Draw and connect
+whiteboard-canvas / The board follows the window theme and keyboard / Keyboard reach
+whiteboard-canvas / The board follows the window theme and keyboard / No pointer path
+
+# whiteboard-cards
+whiteboard-cards / A card's text comes from a block / Edit on the canvas
+whiteboard-cards / A block card is a read-only canvas reference / Arrow target
+whiteboard-cards / A block card opens its block / Named page
+whiteboard-cards / A block card opens its block / Inner link
+whiteboard-cards / A block card updates without a document save / Relink
+whiteboard-cards / A block card updates without a document save / Remove
+whiteboard-cards / Canvas content that is not a block stays on the canvas / Sticky note
+whiteboard-cards / Canvas content that is not a block stays on the canvas / Shape label
+
+# whiteboard-portability
+whiteboard-portability / Export warns that the canvas is not in the folder / Canvas loss warning

@@ -11,6 +11,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 // Scenario: note-storage / A backup write never destroys the previous copy / Successful backup
+// Scenario: whiteboard-portability / Backup and restore include boards / Backup and restore
 #[test]
 fn a_backup_holds_what_the_database_held() {
     let live = temp("lognotes-backup-live.db");

@@ -136,6 +136,21 @@ the same context query and writes through the same worker and store as the UI. D
 bypass link reindexing, undo, and the single-writer lock, so it is deliberately absent. The bridge is
 loopback-only, token-authenticated, and refuses writes while an editor has unsaved focus.
 
+**A board is a named page with an Excalidraw document.** The `board` row keeps the page identity and one
+JSON text column. The canvas is Excalidraw, embedded in a Qt WebEngine view, so shapes, freehand, arrows,
+frames, sticky notes, text, selection, and the canvas's own undo come from the library instead of this
+codebase. A block card is an `embeddable` element named by a block id; the document stores no block text, and
+a block may appear as many cards on as many boards as the user wants. Clicking a card opens the block's page
+or journal day with the caret in the block. The page's own blocks stay in the outline and are not placed on
+the canvas automatically.
+
+The app and the canvas meet at one `QWebChannel` bridge. JavaScript asks for the block map, saves the
+document, opens a block, and asks for the relink picker; QML pushes the document, the block map, the theme,
+and add/relink actions. The document save is a debounced write outside app undo, because the canvas owns its
+own history. Deleting a board page captures the document, so one app undo restores the page and its canvas.
+A board is never a journal day, so one rule still decides what a date means. This is the one web view in the
+app; the rest stays native.
+
 ## Invariants
 
 - A block has exactly one owning page; nesting is a tree within that page and never crosses pages.
@@ -160,6 +175,12 @@ loopback-only, token-authenticated, and refuses writes while an editor has unsav
   an empty journal.
 - The database is the only source of note state; the backups and the log are recovery copies and
   diagnostics, not a second truth. Deleting the database loses the notes; the newest backup is the way back.
+- A board card stores no text and points at a block by id. The block map is a projection of the canonical
+  block, rebuilt on request; deleting a block leaves its cards visible as `Missing block`, and undo restores
+  the block and the cards read it again.
+- A board page is a named page, never a journal day. One page has one Excalidraw document.
+- The canvas owns its undo. The app's undo stack does not cross into a stroke, and saving the document is
+  not an app undo step; deleting the page is one step that carries the document.
 
 ## Storage
 
@@ -186,7 +207,8 @@ requirement: Qt's SVG image plugin, without which a drawn diagram silently rende
 ## Out of scope
 
 The following are absent by decision, not yet to be built: sync between devices, plugin hosting, and the
-2.x features the maker does not use (queries, properties, graph view, whiteboards, flashcards). The
+2.x features the maker does not use (queries, properties, graph view, flashcards). Boards are a named-page
+canvas with cards, shapes, and edges; freehand ink and images are phase 2. The
 Markdown bridge (`export_markdown` / `import_markdown`) exists so the canonical database is not a trap:
 the graph can leave as Logseq 0.x folders and come back. The local MCP adapter is not a plugin host either:
 it is a separate local client, it exists only while the app runs, and it writes through the app.

@@ -66,6 +66,11 @@ Two more belong to the quick switcher: `hits` is the last search answer as
 `{"error": "…", "hits": […]}` (its own change signal is what rebuilds the list, so no counter is needed),
 and `focus_row` is the row a search hit asked the caret to go to, -1 when none.
 
+`board` is the board's Excalidraw document as text, empty outside a board. `board_blocks` is the map the
+canvas needs to draw its cards, keyed by block id: each entry has `blockId`, `html`, `marker`, `scheduled`,
+`source`, `date`, `missing`, `diagram`, and `diagramError`. `board_pick` is a pending block-picker request
+as `{"mode":"add"|"relink","elementId":"…"}`, else empty.
+
 Two of those roles carry rendering rather than data: `html` is a read-only row's text already rendered
 from the same scan the editor styles with (marks dropped, links carrying `page:` or a URL), and `diagram`
 is the `file://` URL of the SVG drawn for that block's fence, with `diagramError` holding one line when
@@ -74,22 +79,49 @@ the fence did not parse.
 Placeholder rows are why scrolling a year into the past cannot bloat the database: only a keystroke
 materialises a day (`ensure_journal_page` + insert). This is a view-layer rule, not a schema one.
 
-## Two views
+## Three views
 
-The model shows either the journal column or one page — a named page, or a journal day reached by its date.
-`open_page(name)` / `show_journal()` set the mode, which is carried to the worker with every job so each
-snapshot is built for the view that asked for it: a page snapshot is its blocks plus `references(page)`, and
-for a date that page is the journal day itself; a journal snapshot is days plus the agenda. So a day has two
-views — where it sits in the column, and its own page — and only the column carries the agenda.
+The model shows the journal column, one page, or one page's board — a named page, or a journal day reached by
+its date. `open_page(name)` / `show_journal()` set the mode, which is carried to the worker with every job so
+each snapshot is built for the view that asked for it: a page snapshot is its blocks plus `references(page)`,
+and for a date that page is the journal day itself; a journal snapshot is days plus the agenda. A board is a
+`Mode::Board(name)` snapshot, and `Mode::Outline(name)` forces a board page to its blocks. Opening a page that
+has a board lands on the canvas; `show_outline` is the control back. So a day has two views — where it sits
+in the column, and its own page — and only the column carries the agenda.
 
 The page list for the switcher rides along with each snapshot as a JSON array (`page_names`), so opening the
 switcher costs no round trip. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
 caret in the new view's first block once its snapshot lands — without that, the caret is nowhere and typing
-after a switch goes into the void.
+after a switch goes into the void. A board snapshot replaces the row list with zero rows and a new `board`
+value; `main.qml` loads it into the embedded Excalidraw view.
 
-The collapsed state of the unlinked-mentions group is view-only state (`unlinkedExpanded`); the rows are
-always in the model, at height 0 while collapsed. Keeping the model unaware of it means the toggle costs no
-query.
+## The board canvas
+
+The board is Excalidraw in a `WebEngineView`, not a native canvas. The bundle is local and offline: Vite
+builds one classic script into `web/dist`, with Excalidraw, React, the block card, `qwebchannel.js`, fonts,
+and the asset path. The view loads it from a `file://` URL resolved by `board_web_url()`: a packaged `web/`
+folder beside the executable, or `web/dist` in the source tree; `LOGNOTES_WEB` overrides both. Remote
+content is refused by the page settings.
+
+`WebChannel` registers the `Journal` object as `bridge`, which is the only data path. JavaScript calls
+`saveDocument(json)` (a debounced `Job::SaveDocument`, outside app undo), `blocks(idsJson)` (a `Job::Blocks`
+answer pushed back as `board_blocks`), `openBlock(blockId, page, date)` (the same path as a search hit), and
+`pickBlock(elementId)` (asks QML to relink a missing card). QML pushes `lognotesInit(document, theme)` once
+the page loads, then `lognotesLoad(document)` on a document change, `lognotesBlocks(json)` when the worker
+answers, `lognotesTheme(theme)` when the theme changes, and `lognotesAddBlock(id)` / `lognotesRelink(id,
+elementId)` from the block picker.
+
+A block card is an `embeddable` element with `link = lognotes://block/<id>` and `customData.blockId`. Its
+body is the app's already-escaped HTML with `pointer-events: none`; the card's own click opens the block. The
+canvas owns its undo: Excalidraw's `Ctrl+Z` never crosses into the app's history. The board document is a
+plain debounced write, not an app undo step; deleting the page captures the document, so one app undo
+restores the page and its canvas.
+
+`Board +` creates a board; `Block +` opens the native block picker, which searches with the same `search`
+query the switcher uses, then asks the canvas to add a card at the viewport center. The same picker is
+opened in relink mode by a missing card. The live test opens a board, adds a card, edits the block on its
+page, clicks the card, draws an arrow, deletes the block, sees `Missing block`, undoes, exports, imports, and
+screenshots light and dark.
 
 ## Threading and delivery
 
@@ -97,11 +129,11 @@ The worker loop owns `Store` for its lifetime and receives `Job`s over a channel
 re-open after an error), `Run` (an optional command, then a fresh snapshot of the loaded dates), and
 `Flush` (a command plus a completion signal, for writes that must land before the process exits). It
 delivers results by queueing a closure back onto the object's thread, so model resets and property
-changes only ever happen on the GUI thread. Commands are `Update`, `Materialize`, `Submit`, `Indent`,
-`Outdent`, `Delete`, `Undo`, `Redo` — each a thin translation to exactly one core call, except `Submit`,
-which is a single command so that pressing Enter is a single undo step, and `SetMarkerWithContent` /
-`SetScheduledWithContent`, which exist for the same reason: a slash command's rewritten text and the state
-it set are one command, so one `Ctrl+Z` takes the whole command back.
+changes only ever happen on the GUI thread. Commands are `Update`, `Materialize`, `Submit`, `Indent`, `Outdent`, `Delete`, `Undo`, `Redo`, and the
+board's `BoardCreate` — each a thin translation to exactly one core call. The canvas document does not use
+the command path: `Job::SaveDocument` writes it without a snapshot, because the canvas already shows it, and
+`Job::Blocks` answers the card map without rebuilding the column. `Submit`, `SetMarkerWithContent`, and
+`SetScheduledWithContent` are single commands so one `Ctrl+Z` takes a whole user action back.
 
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
 list by `CHUNK_DAYS` (14) and asks for a snapshot of the larger window.

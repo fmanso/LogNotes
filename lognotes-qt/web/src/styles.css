@@ -1,0 +1,252 @@
+:root {
+  font-family:
+    "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: #f5f6f8;
+}
+
+html[data-theme="dark"] body {
+  background: #121317;
+}
+
+.ln-app {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.ln-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #555;
+  font-size: 14px;
+}
+
+html[data-theme="dark"] .ln-status {
+  color: #98a2b3;
+}
+
+.ln-status--error {
+  color: #b42318;
+  white-space: pre-wrap;
+  padding: 24px;
+  text-align: center;
+}
+
+html[data-theme="dark"] .ln-status--error {
+  color: #f97066;
+}
+
+/* The embeddable container is pointer-events: none. Re-enable on the card. */
+.ln-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid #d9dde3;
+  background: #ffffff;
+  color: #1f2430;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 6%);
+}
+
+.ln-card:hover {
+  border-color: #9aa4b2;
+  box-shadow: 0 4px 12px rgb(16 24 40 / 10%);
+}
+
+.ln-card--dark {
+  border-color: #3c4049;
+  background: #23262d;
+  color: #f2f4f8;
+}
+
+.ln-card--dark:hover {
+  border-color: #5d6472;
+}
+
+/* Let the canvas own pointer events while the element is selected, so the
+   card can be dragged and bound without the card swallowing the gesture. */
+.ln-card--selected {
+  pointer-events: none;
+  outline: 2px dashed #6965db;
+  outline-offset: 2px;
+}
+
+.ln-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ln-card__marker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef0c7;
+  color: #93370d;
+}
+
+.ln-card--dark .ln-card__marker {
+  background: #4e3b12;
+  color: #fec84b;
+}
+
+.ln-card__scheduled {
+  font-size: 11px;
+  color: #667085;
+}
+
+.ln-card--dark .ln-card__scheduled {
+  color: #98a2b3;
+}
+
+.ln-card__body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.ln-card__body * {
+  pointer-events: none !important;
+}
+
+.ln-card__body p {
+  margin: 0;
+}
+
+.ln-card__diagram {
+  display: block;
+  align-self: center;
+  max-width: 100%;
+  max-height: 34%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.ln-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #667085;
+  border-top: 1px solid #eceff3;
+  padding-top: 6px;
+}
+
+.ln-card--dark .ln-card__foot {
+  color: #98a2b3;
+  border-top-color: #343841;
+}
+
+.ln-card__source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ln-card--missing {
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-style: dashed;
+  border-color: #d0d5dd;
+  background: #f9fafb;
+  color: #667085;
+  cursor: default;
+}
+
+.ln-card--missing.ln-card--dark {
+  border-color: #3c4049;
+  background: #1c1f25;
+  color: #98a2b3;
+}
+
+.ln-card__missing-tag {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ln-card__missing-id {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.ln-card__actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ln-card__action {
+  appearance: none;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #344054;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ln-card__action:hover {
+  border-color: #98a2b3;
+}
+
+.ln-card--dark .ln-card__action {
+  border-color: #4a505c;
+  background: #2b2f37;
+  color: #e4e7ec;
+}
+
+.ln-card--dark .ln-card__action:hover {
+  border-color: #667085;
+}
+
+.ln-card__remove:hover {
+  border-color: #d92d20;
+  color: #b42318;
+}
+
+.ln-card--dark .ln-card__remove:hover {
+  border-color: #f97066;
+  color: #f97066;
+}

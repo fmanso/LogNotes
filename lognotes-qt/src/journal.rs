@@ -18,9 +18,11 @@ use cxx_qt_lib::{QByteArray, QModelIndex, QString, QUrl, QVariant};
 use fs2::FileExt;
 use lognotes_core::markdown::{self, LinkKind};
 use lognotes_core::{
-    AgendaRow, BlockRow, ImportMode, Marker, ReferenceKind, ReferenceRow, ReplaceBlock,
+    AgendaRow, BlockRow, Board, ImportMode, Marker, ReferenceKind, ReferenceRow, ReplaceBlock,
     SearchResults, Store,
 };
+
+use serde_json::json;
 
 use crate::ai;
 use crate::diagram::{Diagrams, Drawn};
@@ -166,6 +168,12 @@ pub mod qobject {
         /// The note font's family, from the store's settings; empty means the app default.
         #[qproperty(QString, font_family)]
         #[qproperty(QString, view)]
+        /// The board's Excalidraw document; empty outside a board.
+        #[qproperty(QString, board)]
+        /// The block cards on the board as JSON, keyed by block id; empty outside a board.
+        #[qproperty(QString, board_blocks)]
+        /// A pending block-picker request as `{"mode":"add"|"relink","elementId":"…"}`, else empty.
+        #[qproperty(QString, board_pick)]
         #[qproperty(i32, loaded_days)]
         #[qproperty(QString, sidebar)]
         #[qproperty(bool, page_favourite)]
@@ -314,6 +322,55 @@ pub mod qobject {
         /// Open a named page: its blocks and its references. Creates the page if it does not exist.
         #[qinvokable]
         fn open_page(self: Pin<&mut Self>, name: &QString);
+
+        /// Open a page's canvas. A missing board is created on a named page.
+        #[qinvokable]
+        fn open_board(self: Pin<&mut Self>, name: &QString);
+
+        /// Show a page's outline even when the page is a board.
+        #[qinvokable]
+        fn show_outline(self: Pin<&mut Self>, name: &QString);
+
+        /// Create a board on a named page and open it.
+        #[qinvokable]
+        fn create_board(self: Pin<&mut Self>, name: &QString);
+
+        /// Store the canvas document the web view handed back. A debounced write, outside app undo.
+        #[qinvokable]
+        #[cxx_name = "saveDocument"]
+        fn board_save_document(self: Pin<&mut Self>, document: &QString);
+
+        /// Ask the worker for the blocks named by the cards on the canvas.
+        #[qinvokable]
+        #[cxx_name = "blocks"]
+        fn board_request_blocks(self: Pin<&mut Self>, ids: &QString);
+
+        /// Open the block a card points at, with the caret in it.
+        #[qinvokable]
+        #[cxx_name = "openBlock"]
+        fn board_open_block(
+            self: Pin<&mut Self>,
+            block_id: i32,
+            page_name: &QString,
+            journal_date: &QString,
+        );
+
+        /// The `file://` URL of the local canvas bundle.
+        #[qinvokable]
+        fn board_web_url(&self) -> QString;
+
+        /// Open the block picker for adding a card (called by the board header).
+        #[qinvokable]
+        fn board_begin_pick(self: Pin<&mut Self>);
+
+        /// Open the block picker to relink a missing card.
+        #[qinvokable]
+        #[cxx_name = "pickBlock"]
+        fn board_pick_block(self: Pin<&mut Self>, element_id: &QString);
+
+        /// Close the block picker without choosing.
+        #[qinvokable]
+        fn board_clear_pick(self: Pin<&mut Self>);
 
         /// Rename the page in view. The worker answers with a note and, on success, the new page.
         #[qinvokable]
@@ -469,6 +526,10 @@ enum Mode {
     #[default]
     Journal,
     Page(String),
+    /// A page forced to its outline, even when the page is a board.
+    Outline(String),
+    /// A page's canvas.
+    Board(String),
     /// The full results of a query: every match, in the column area.
     Search(String),
 }
@@ -496,8 +557,16 @@ pub struct JournalRust {
     theme: QString,
     /// The note font's family, from the store's settings; empty means the app default.
     font_family: QString,
-    /// Which view the rows describe: "journal", "page" or "search".
+    /// Which view the rows describe: "journal", "page", "board" or "search".
     view: QString,
+    /// The board's Excalidraw document. Empty outside a board.
+    board: QString,
+    /// The board the canvas is showing, so a debounced save still lands after the view moves on.
+    board_name: String,
+    /// The block cards on the board as JSON, keyed by block id.
+    board_blocks: QString,
+    /// A pending block-picker request, else empty.
+    board_pick: QString,
     /// How many journal days are materialised in the column, empty ones included.
     loaded_days: i32,
     /// The sidebar as `{"favourites": […], "recent": […]}`, refreshed with every snapshot.
@@ -542,7 +611,9 @@ enum Destination {
 fn destination(mode: &Mode, row: &Row) -> Destination {
     match mode {
         Mode::Journal | Mode::Search(_) => Destination::Day(row.date.clone()),
-        Mode::Page(name) => Destination::Page(name.clone()),
+        Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => {
+            Destination::Page(name.clone())
+        }
     }
 }
 
@@ -610,6 +681,9 @@ enum Command {
     SetCollapsed {
         block_id: i32,
         collapsed: bool,
+    },
+    BoardCreate {
+        name: String,
     },
     Undo,
     Redo,
@@ -687,6 +761,13 @@ pub(crate) enum Job {
         queue: CxxQtThread<Journal>,
         reply: Sender<Result<String, String>>,
     },
+    /// Store the canvas document without producing a snapshot: the canvas already shows it.
+    SaveDocument { name: String, document: String },
+    /// Build the block map for the cards on the canvas.
+    Blocks {
+        ids: Vec<i64>,
+        queue: CxxQtThread<Journal>,
+    },
     /// Append an older chunk of journal days without resetting the existing rows.
     LoadMore {
         dates: Vec<String>,
@@ -727,8 +808,10 @@ struct Outcome {
     theme: String,
     /// The note font's family, from the store's settings; empty means the app default.
     font_family: String,
-    /// Which view these rows describe: "journal", "page" or "search".
+    /// Which view these rows describe: "journal", "page", "board" or "search".
     view: &'static str,
+    /// The board document, when this snapshot is a board.
+    board: Option<Board>,
     /// The rows of the results view, which are built where the query is answered.
     search_rows: Vec<Row>,
     /// Whether the page in view is starred.
@@ -1305,6 +1388,87 @@ impl qobject::Journal {
         }
     }
 
+    fn open_board(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if name.trim().is_empty() {
+            return;
+        }
+        self.as_mut().rust_mut().mode = Mode::Board(name.clone());
+        self.as_mut().dispatch(Some(Command::BoardCreate { name }));
+    }
+
+    fn show_outline(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if name.trim().is_empty() {
+            return;
+        }
+        self.as_mut().rust_mut().mode = Mode::Outline(name.clone());
+        self.as_mut().dispatch(None);
+    }
+
+    fn create_board(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        self.as_mut().rust_mut().mode = Mode::Board(name.clone());
+        self.as_mut().dispatch(Some(Command::BoardCreate { name }));
+    }
+
+    fn board_save_document(self: Pin<&mut Self>, document: &QString) {
+        let name = self.board_name.clone();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(Job::SaveDocument {
+                name,
+                document: document.to_string(),
+            });
+        }
+    }
+
+    fn board_request_blocks(mut self: Pin<&mut Self>, ids: &QString) {
+        let ids: Vec<i64> = serde_json::from_str(&ids.to_string()).unwrap_or_default();
+        if ids.is_empty() {
+            self.as_mut().set_board_blocks(QString::from("{}"));
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::Blocks { ids, queue });
+    }
+
+    fn board_open_block(
+        mut self: Pin<&mut Self>,
+        block_id: i32,
+        page_name: &QString,
+        journal_date: &QString,
+    ) {
+        self.as_mut().open_block(block_id, page_name, journal_date);
+    }
+
+    fn board_web_url(&self) -> QString {
+        QString::from(&board_web_url())
+    }
+
+    fn board_begin_pick(mut self: Pin<&mut Self>) {
+        self.as_mut()
+            .set_board_pick(QString::from(r#"{"mode":"add","elementId":""}"#));
+    }
+
+    fn board_pick_block(mut self: Pin<&mut Self>, element_id: &QString) {
+        let json = json!({
+            "mode": "relink",
+            "elementId": element_id.to_string(),
+        })
+        .to_string();
+        self.as_mut().set_board_pick(QString::from(json.as_str()));
+    }
+
+    fn board_clear_pick(mut self: Pin<&mut Self>) {
+        self.as_mut().set_board_pick(QString::from(""));
+    }
+
     fn open_search(mut self: Pin<&mut Self>, query: &QString) {
         let query = query.to_string().trim().to_string();
         if query.is_empty() {
@@ -1526,6 +1690,10 @@ impl qobject::Journal {
     }
 
     /// Called on the GUI thread once the worker has finished: swap in the new rows.
+    fn apply_blocks(mut self: Pin<&mut Self>, json: String) {
+        self.as_mut().set_board_blocks(QString::from(json.as_str()));
+    }
+
     fn apply(mut self: Pin<&mut Self>, outcome: Outcome) {
         self.as_mut().rust_mut().mode = outcome.mode.clone();
         if let Some(note) = &outcome.note {
@@ -1545,6 +1713,43 @@ impl qobject::Journal {
         if outcome.ready {
             self.as_mut().start_bridge();
         }
+
+        if let Some(board) = &outcome.board {
+            let document = board.document.clone();
+            if let Mode::Board(name) = &outcome.mode {
+                self.as_mut().rust_mut().board_name = name.clone();
+            }
+            self.as_mut().begin_reset_model();
+            {
+                let mut rust = self.as_mut().rust_mut();
+                rust.rows.clear();
+                rust.pending_focus = -1;
+                rust.can_undo = outcome.can_undo;
+                rust.can_redo = outcome.can_redo;
+            }
+            self.as_mut().end_reset_model();
+            self.as_mut().set_error(QString::from(""));
+            self.as_mut().set_ready(outcome.ready);
+            self.as_mut().set_can_undo(outcome.can_undo);
+            self.as_mut().set_can_redo(outcome.can_redo);
+            self.as_mut()
+                .set_sidebar(QString::from(outcome.sidebar.as_str()));
+            self.as_mut().set_loaded_days(outcome.days.len() as i32);
+            self.as_mut()
+                .set_theme(QString::from(outcome.theme.as_str()));
+            self.as_mut()
+                .set_font_family(QString::from(outcome.font_family.as_str()));
+            self.as_mut().set_view(QString::from("board"));
+            self.as_mut().set_board(QString::from(document.as_str()));
+            self.as_mut().set_page_favourite(outcome.page_favourite);
+            self.as_mut()
+                .set_page_names(QString::from(outcome.page_names.as_str()));
+            self.as_mut().set_focus_row(-1);
+            self.as_mut().bump_revision();
+            return;
+        }
+        self.as_mut().set_board(QString::from(""));
+        self.as_mut().set_board_blocks(QString::from(""));
 
         let pending = self.pending_focus;
         let focus;
@@ -1655,8 +1860,11 @@ fn apply_page_action(
     mode: &Mode,
     action: PageActionKind,
 ) -> (String, Option<Mode>) {
-    let Mode::Page(page_name) = mode else {
-        return ("no page is in view".to_string(), None);
+    let page_name = match mode {
+        Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => name,
+        Mode::Journal | Mode::Search(_) => {
+            return ("no page is in view".to_string(), None);
+        }
     };
     let page = store.page_by_name(page_name).ok().flatten();
 
@@ -1668,7 +1876,11 @@ fn apply_page_action(
                         "Renamed to {new_name}; {} blocks rewritten, {} plain mentions left",
                         changed.blocks, changed.mentions
                     );
-                    (note, Some(Mode::Page(new_name)))
+                    let next = match mode {
+                        Mode::Board(_) => Mode::Board(new_name),
+                        _ => Mode::Page(new_name),
+                    };
+                    (note, Some(next))
                 }
                 Err(error) => (error.to_string(), None),
             },
@@ -1716,7 +1928,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     None => Err("no database path was configured".to_string()),
                 };
                 match opened {
-                    Ok(opened) => {
+                    Ok(mut opened) => {
                         // A copy before any typing, at most once a day. Failing to write one must not stop
                         // the notes from opening.
                         if let Some(path) = DATABASE_PATH.get() {
@@ -1739,7 +1951,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             }
                         }
                         let theme = theme_name(&opened);
-                        let outcome = snapshot(&opened, &dates, &mode, &mut diagrams, &theme);
+                        let outcome = snapshot(&mut opened, &dates, &mode, &mut diagrams, &theme);
                         store = Some(opened);
                         deliver(queue, outcome);
                     }
@@ -1757,6 +1969,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 theme: "light".to_string(),
                                 font_family: String::new(),
                                 view: "journal",
+                                board: None,
                                 search_rows: Vec::new(),
                                 page_favourite: false,
                                 note: None,
@@ -1878,7 +2091,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                         });
                                     let theme = theme_name(store.as_ref().expect("just opened"));
                                     let outcome = snapshot(
-                                        store.as_ref().expect("just opened"),
+                                        store.as_mut().expect("just opened"),
                                         &dates,
                                         &mode,
                                         &mut diagrams,
@@ -2046,6 +2259,25 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 }
                 let _ = done.send(());
             }
+            Job::SaveDocument { name, document } => {
+                if let Some(store) = store.as_mut()
+                    && let Ok(Some(board)) = store.board_by_name(&name)
+                {
+                    if let Err(error) = store.save_board_document(board.page_id, &document) {
+                        crate::diagnostics::warn(&format!(
+                            "could not save the board document: {error}"
+                        ));
+                    }
+                }
+            }
+            Job::Blocks { ids, queue } => {
+                let Some(store) = store.as_mut() else {
+                    continue;
+                };
+                let theme = theme_name(store);
+                let json = block_map_json(store, &ids, &mut diagrams, &theme);
+                let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_blocks(json));
+            }
             Job::LoadMore { dates, mode, queue } => {
                 current_dates = dates.clone();
                 current_mode = mode.clone();
@@ -2067,6 +2299,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 let Some(store) = store.as_mut() else {
                     continue;
                 };
+                let board_command = matches!(command.as_ref(), Some(Command::BoardCreate { .. }));
                 let run = match command {
                     Some(command) => run_command(store, command),
                     None => Ok(()),
@@ -2074,7 +2307,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 // A named page can disappear under the view (undoing its rename). Fall back to the
                 // journal rather than leaving an empty page you could type into and recreate.
                 let mut mode = mode;
-                if let Mode::Page(name) = &mode {
+                if let Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) = &mode {
                     if !lognotes_core::is_date_name(name)
                         && store.page_by_name(name).ok().flatten().is_none()
                     {
@@ -2086,6 +2319,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         let theme = theme_name(store);
                         snapshot(store, &dates, &mode, &mut diagrams, &theme)
                     }
+                    Err(error) if board_command => {
+                        // A refused gesture must not replace the canvas with the fatal error pane.
+                        let theme = theme_name(store);
+                        let mut outcome = snapshot(store, &dates, &mode, &mut diagrams, &theme);
+                        outcome.note = Some(error);
+                        outcome
+                    }
                     Err(error) => Outcome {
                         error: Some(error),
                         days: Vec::new(),
@@ -2096,6 +2336,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         theme: theme_name(store),
                         font_family: font_family_name(store),
                         view: "journal",
+                        board: None,
                         search_rows: Vec::new(),
                         page_favourite: false,
                         note: None,
@@ -2180,6 +2421,7 @@ fn failed_outcome(error: String) -> Outcome {
         theme: "light".to_string(),
         font_family: String::new(),
         view: "journal",
+        board: None,
         search_rows: Vec::new(),
         page_favourite: false,
         note: None,
@@ -2201,6 +2443,7 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
     let fail = |error: lognotes_core::Error| error.to_string();
 
     match command {
+        Command::BoardCreate { name } => store.create_board(&name).map(|_| ()).map_err(fail),
         Command::Update { block_id, text } => {
             store.update_content(block_id as i64, &text).map_err(fail)
         }
@@ -2343,6 +2586,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         theme: theme_name(store),
         font_family: font_family_name(store),
         view: "search",
+        board: None,
         search_rows: rows,
         page_favourite: false,
         note: None,
@@ -2374,7 +2618,7 @@ fn page_for(store: &mut Store, destination: &Destination) -> Result<i64, String>
 }
 
 fn snapshot(
-    store: &Store,
+    store: &mut Store,
     dates: &[String],
     mode: &Mode,
     diagrams: &mut Diagrams,
@@ -2383,8 +2627,18 @@ fn snapshot(
     if let Mode::Search(query) = mode {
         return search_outcome(store, query);
     }
-    if let Mode::Page(name) = mode {
+    if let Mode::Board(name) = mode {
+        return board_outcome(store, name, theme);
+    }
+    if let Mode::Page(name) | Mode::Outline(name) = mode {
         let page = store.page_by_name(name).ok().flatten();
+        if matches!(mode, Mode::Page(_))
+            && page
+                .as_ref()
+                .is_some_and(|page| store.board_of_page(page.id).ok().flatten().is_some())
+        {
+            return board_outcome(store, name, theme);
+        }
         let (blocks, references) = match &page {
             Some(page) => (
                 store.page_blocks(page.id).unwrap_or_default(),
@@ -2422,6 +2676,7 @@ fn snapshot(
             agenda: Vec::new(),
             diagrams: drawn,
             view: "page",
+            board: None,
             search_rows: Vec::new(),
             // A day is never starred: the sidebar lists named pages, so a star on one would lead
             // nowhere. Everything else follows the store.
@@ -2474,6 +2729,7 @@ fn snapshot(
         theme: theme.to_string(),
         font_family: font_family_name(store),
         view: "journal",
+        board: None,
         search_rows: Vec::new(),
         page_favourite: false,
         note: None,
@@ -2481,6 +2737,122 @@ fn snapshot(
         dump_state: None,
         focus_row: None,
         mode: mode.clone(),
+        ready: true,
+        can_undo: store.can_undo(),
+        can_redo: store.can_redo(),
+    }
+}
+
+fn block_map_json(store: &Store, ids: &[i64], diagrams: &mut Diagrams, theme: &str) -> String {
+    let mut map = serde_json::Map::new();
+    let cards = store.board_blocks(ids, ink(theme)).unwrap_or_default();
+    for (index, card) in cards.into_iter().enumerate() {
+        let Some(id) = ids.get(index).copied() else {
+            continue;
+        };
+        let mut entry = serde_json::Map::new();
+        entry.insert("blockId".to_string(), json!(id));
+        match card {
+            Some(card) => {
+                let drawn = diagrams.for_text(&card.content, theme);
+                entry.insert("html".to_string(), json!(card.html));
+                entry.insert(
+                    "marker".to_string(),
+                    json!(card.marker.map(Marker::label).unwrap_or("")),
+                );
+                entry.insert(
+                    "scheduled".to_string(),
+                    json!(card.scheduled_date.clone().unwrap_or_default()),
+                );
+                entry.insert("source".to_string(), json!(card.source_label()));
+                entry.insert(
+                    "date".to_string(),
+                    json!(card.journal_date.clone().unwrap_or_default()),
+                );
+                entry.insert("missing".to_string(), json!(false));
+                entry.insert(
+                    "diagram".to_string(),
+                    json!(
+                        drawn
+                            .as_ref()
+                            .map(|drawn| drawn.source.clone())
+                            .unwrap_or_default()
+                    ),
+                );
+                entry.insert(
+                    "diagramError".to_string(),
+                    json!(
+                        drawn
+                            .as_ref()
+                            .map(|drawn| drawn.error.clone())
+                            .unwrap_or_default()
+                    ),
+                );
+            }
+            None => {
+                for key in [
+                    "html",
+                    "marker",
+                    "scheduled",
+                    "source",
+                    "date",
+                    "diagram",
+                    "diagramError",
+                ] {
+                    entry.insert(key.to_string(), json!(""));
+                }
+                entry.insert("missing".to_string(), json!(true));
+            }
+        }
+        map.insert(id.to_string(), serde_json::Value::Object(entry));
+    }
+    serde_json::Value::Object(map).to_string()
+}
+
+/// The canvas bundle's `file://` URL: a packaged copy beside the binary, or the build output in a
+/// development tree. `LOGNOTES_WEB` overrides both for a smoke test.
+fn board_web_url() -> String {
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("LOGNOTES_WEB") {
+        candidates.push(PathBuf::from(path));
+    }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(folder) = executable.parent()
+    {
+        candidates.push(folder.join("web/index.html"));
+    }
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/dist/index.html"));
+    let path = candidates
+        .into_iter()
+        .find(|path| path.exists())
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("web/dist/index.html"));
+    QUrl::from_local_file(&QString::from(path.to_string_lossy().as_ref())).to_string()
+}
+
+fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
+    let Some(board) = store.board_by_name(name).ok().flatten() else {
+        return failed_outcome(format!("no board named {name}"));
+    };
+    let page_favourite = store.is_favourite(board.page_id).unwrap_or(false);
+
+    Outcome {
+        error: None,
+        days: Vec::new(),
+        agenda: Vec::new(),
+        diagrams: HashMap::new(),
+        page: None,
+        sidebar: sidebar_json(store),
+        theme: theme.to_string(),
+        font_family: font_family_name(store),
+        view: "board",
+        board: Some(board),
+        search_rows: Vec::new(),
+        page_favourite,
+        note: None,
+        page_names: page_names_json(store),
+        dump_state: None,
+        focus_row: None,
+        mode: Mode::Board(name.to_string()),
         ready: true,
         can_undo: store.can_undo(),
         can_redo: store.can_redo(),
@@ -2869,6 +3241,10 @@ mod tests {
     use super::*;
     use lognotes_core::Store;
 
+    fn run_test(store: &mut Store, command: Command) -> Result<(), String> {
+        run_command(store, command)
+    }
+
     fn block(id: i64, depth: u32, content: &str) -> BlockRow {
         BlockRow {
             id,
@@ -2994,10 +3370,10 @@ mod tests {
     // Scenario: journal-navigation / An unwritten day opens without creating a row / An empty past day
     #[test]
     fn an_unwritten_date_is_a_page_without_a_row() {
-        let store = session();
+        let mut store = session();
         let mut diagrams = Diagrams::default();
         let outcome = snapshot(
-            &store,
+            &mut store,
             &[],
             &Mode::Page("2027-01-01".to_string()),
             &mut diagrams,
@@ -3109,7 +3485,7 @@ mod tests {
             .insert_block(day, None, "order filament /todo")
             .expect("store.insert_block") as i32;
 
-        run_command(
+        run_test(
             &mut store,
             Command::SetMarkerWithContent {
                 block_id: block,
@@ -3124,14 +3500,14 @@ mod tests {
             Some(Marker::Todo)
         );
 
-        run_command(&mut store, Command::Undo).expect("run_command");
+        run_test(&mut store, Command::Undo).expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["order filament /todo"]);
         assert_eq!(
             store.page_blocks(day).expect("store.page_blocks")[0].marker,
             None
         );
 
-        run_command(
+        run_test(
             &mut store,
             Command::SetScheduledWithContent {
                 block_id: block,
@@ -3160,7 +3536,7 @@ mod tests {
 
         let mut diagrams = Diagrams::default();
         let outcome = snapshot(
-            &store,
+            &mut store,
             &[],
             &Mode::Page("2026-04-13".into()),
             &mut diagrams,
@@ -3185,7 +3561,7 @@ mod tests {
 
         let mut diagrams = Diagrams::default();
         let outcome = snapshot(
-            &store,
+            &mut store,
             &[],
             &Mode::Page("My Project".into()),
             &mut diagrams,
@@ -3202,7 +3578,7 @@ mod tests {
     #[test]
     fn the_first_keystroke_materialises_the_placeholder() {
         let mut store = session();
-        run_command(
+        run_test(
             &mut store,
             Command::Materialize {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3217,7 +3593,7 @@ mod tests {
     #[test]
     fn opening_a_page_that_does_not_exist_creates_it() {
         let mut store = session();
-        run_command(
+        run_test(
             &mut store,
             Command::OpenPage {
                 name: "Fresh Page".into(),
@@ -3239,14 +3615,14 @@ mod tests {
     #[test]
     fn a_page_that_was_just_created_takes_a_keystroke() {
         let mut store = session();
-        run_command(
+        run_test(
             &mut store,
             Command::OpenPage {
                 name: "Fresh Page".into(),
             },
         )
         .expect("run_command");
-        run_command(
+        run_test(
             &mut store,
             Command::Materialize {
                 destination: Destination::Page("Fresh Page".into()),
@@ -3267,7 +3643,7 @@ mod tests {
     #[test]
     fn enter_mid_block_splits_and_keeps_both_halves() {
         let mut store = session();
-        run_command(
+        run_test(
             &mut store,
             Command::Materialize {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3281,7 +3657,7 @@ mod tests {
             .map(|page| store.page_blocks(page.id).expect("store.page_blocks")[0].id as i32)
             .expect("a block exists");
 
-        run_command(
+        run_test(
             &mut store,
             Command::Submit {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3299,7 +3675,7 @@ mod tests {
     #[test]
     fn enter_at_the_end_appends_an_empty_block() {
         let mut store = session();
-        run_command(
+        run_test(
             &mut store,
             Command::Materialize {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3313,7 +3689,7 @@ mod tests {
             .map(|page| store.page_blocks(page.id).expect("store.page_blocks")[0].id as i32)
             .expect("a block exists");
 
-        run_command(
+        run_test(
             &mut store,
             Command::Submit {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3331,7 +3707,7 @@ mod tests {
     fn enter_on_a_placeholder_splits_it_too() {
         let mut store = session();
 
-        run_command(
+        run_test(
             &mut store,
             Command::Submit {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3348,7 +3724,7 @@ mod tests {
     #[test]
     fn undo_steps_back_through_bridge_commands() {
         let mut store = session();
-        run_command(
+        run_test(
             &mut store,
             Command::Materialize {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3361,7 +3737,7 @@ mod tests {
             .expect("journal_page")
             .map(|page| store.page_blocks(page.id).expect("store.page_blocks")[0].id as i32)
             .expect("a block exists");
-        run_command(
+        run_test(
             &mut store,
             Command::Submit {
                 destination: Destination::Day("2026-04-13".into()),
@@ -3372,10 +3748,10 @@ mod tests {
         )
         .expect("run_command");
 
-        run_command(&mut store, Command::Undo).expect("run_command");
+        run_test(&mut store, Command::Undo).expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["helloworld"]);
 
-        run_command(&mut store, Command::Redo).expect("run_command");
+        run_test(&mut store, Command::Redo).expect("run_command");
         assert_eq!(blocks(&store, "2026-04-13"), ["hello", "world"]);
     }
 

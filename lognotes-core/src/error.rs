@@ -34,6 +34,15 @@ pub enum Error {
     #[error("the page still has {0} linked references")]
     PageHasLinks(usize),
 
+    #[error("a journal day cannot become a board")]
+    BoardOnJournal,
+
+    #[error("that page is not a board")]
+    NotABoard,
+
+    #[error("the board document is not valid Excalidraw JSON")]
+    BadBoardDocument,
+
     #[error("offset {0} is not on a character boundary")]
     BadOffset(usize),
 

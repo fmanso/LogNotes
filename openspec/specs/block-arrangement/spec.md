@@ -35,3 +35,4 @@ A block with children SHALL carry whether it is folded and how many direct child
 #### Scenario: A folded block with children
 - **WHEN** a block has children and is folded
 - **THEN** the control shows the folded state and the children remain out of the row list
+

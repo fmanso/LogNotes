@@ -35,8 +35,6 @@ mod ffi {
         fn lognotes_click_block_at(index: i32, fraction: f64) -> bool;
         #[rust_name = "editor_text"]
         fn lognotes_editor_text(index: i32) -> QString;
-        #[rust_name = "editor_debug"]
-        fn lognotes_editor_debug(index: i32) -> QString;
         #[rust_name = "click_named"]
         fn lognotes_click_named(name: &QString, index: i32) -> bool;
         #[rust_name = "named_text"]
@@ -47,8 +45,6 @@ mod ffi {
         fn lognotes_click_link(index: i32) -> bool;
         #[rust_name = "visible"]
         fn lognotes_visible(name: &QString) -> bool;
-        #[rust_name = "rendered_html"]
-        fn lognotes_rendered_html() -> QString;
         #[rust_name = "row_html"]
         fn lognotes_row_html(index: i32) -> QString;
         #[rust_name = "search_count"]
@@ -75,6 +71,12 @@ mod ffi {
         fn lognotes_set_agent_busy(busy: bool) -> bool;
         #[rust_name = "close_settings"]
         fn lognotes_close_settings() -> bool;
+        #[rust_name = "run_web"]
+        fn lognotes_run_web(script: &QString) -> bool;
+        #[rust_name = "named_string"]
+        fn lognotes_named_string(name: &QString, property: &QString) -> QString;
+        #[rust_name = "named_bool"]
+        fn lognotes_named_bool(name: &QString, property: &QString) -> bool;
     }
 }
 
@@ -85,10 +87,8 @@ pub mod key {
     pub const RETURN: i32 = 0x0100_0004;
     pub const TAB: i32 = 0x0100_0001;
     pub const BACKTAB: i32 = 0x0100_0002;
-    pub const BACKSPACE: i32 = 0x0100_0003;
     pub const UP: i32 = 0x0100_0013;
     pub const DOWN: i32 = 0x0100_0015;
-    pub const LEFT: i32 = 0x0100_0012;
     pub const RIGHT: i32 = 0x0100_0014;
     pub const Z: i32 = 0x5A;
     pub const A: i32 = 0x41;

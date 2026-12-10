@@ -881,6 +881,7 @@ pub fn run() -> ! {
         ),
     );
     // Scenario: dialog-presentation / Dialogs follow the active theme / Dark theme
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("29a-rename-dialog-dark");
@@ -1266,6 +1267,7 @@ pub fn run() -> ! {
         format!("first={picked:?}"),
     );
 
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("30b-font-dialog-dark");
@@ -1474,6 +1476,7 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme")).to_string()
         ),
     );
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("31d-import-dialog-dark");
@@ -1504,6 +1507,7 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme")).to_string()
         ),
     );
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("31f-export-dialog-dark");
@@ -2069,8 +2073,223 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
+    // ---- a board: document, block map, export, import, and the theme -------------------------
+    // Scenario: whiteboard-canvas / A named page can become a board / Create a board
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    // Scenario: whiteboard-canvas / The canvas is embedded offline / Bridge
+    driver::call_journal(&QString::from("create_board"), &QString::from("Board Test"));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
+    wait_until(|| {
+        driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
+            == "LogNotes board"
+    });
+    driver::wait_ms(300);
+    shot("34a-board-empty");
+    let document = board_value();
+    check(
+        "a named page opens as an empty Excalidraw canvas",
+        driver::visible(&QString::from("boardView"))
+            && document["type"] == "excalidraw"
+            && document["elements"]
+                .as_array()
+                .is_some_and(|elements| elements.is_empty()),
+        format!("document={document}"),
+    );
+
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Back to the outline
+    driver::call_journal(&QString::from("show_outline"), &QString::from("Board Test"));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    check(
+        "the outline control returns to the page's blocks",
+        driver::journal_property(&QString::from("view")).to_string() == "page",
+        format!(
+            "view={}",
+            driver::journal_property(&QString::from("view")).to_string()
+        ),
+    );
+    driver::call_journal(&QString::from("open_board"), &QString::from("Board Test"));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
+    wait_until(|| {
+        driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
+            == "LogNotes board"
+    });
+    driver::wait_ms(300);
+
+    // A block from today's journal, asked for as a card. The canvas gets a projection, not a copy.
+    let source = rows(&root).last().map(|block| block.id).unwrap_or(0);
+    driver::call_journal(
+        &QString::from("blocks"),
+        &QString::from(format!("[{source}]")),
+    );
+    wait_until(|| {
+        serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("board_blocks")).to_string(),
+        )
+        .map(|map| map.get(source.to_string()).is_some())
+        .unwrap_or(false)
+    });
+    let map: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("board_blocks")).to_string())
+            .unwrap_or(Value::Null);
+    check(
+        "the canvas receives the live block map for its cards",
+        map.get(source.to_string())
+            .and_then(|card| card["html"].as_str())
+            .is_some_and(|html| !html.is_empty())
+            && map
+                .get(source.to_string())
+                .and_then(|card| card["missing"].as_bool())
+                == Some(false),
+        format!("map={map}"),
+    );
+
+    // The page adds a card and saves the document it owns; no app command does this.
+    driver::run_web(&QString::from(format!("window.lognotesAddBlock({source})")));
+    wait_until(|| stored_board_document(&root).contains(&format!("lognotes://block/{source}")));
+    shot("34b-board-card");
+    let stored = stored_board_document(&root);
+    check(
+        "the canvas document saves the card it drew",
+        stored.contains(&format!("\"blockId\":{source}"))
+            && stored.contains(&format!("lognotes://block/{source}")),
+        format!("stored={stored}"),
+    );
+
+    // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
+    // The native picker searches the graph and asks the canvas to add a second, independent card.
+    driver::click_named(&QString::from("boardBlockButton"), 0);
+    wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
+    driver::click_named(&QString::from("pickerField"), 0);
+    driver::type_text(&QString::from("restored"));
+    wait_until(|| driver::visible(&QString::from("pickerHit")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        stored_board_document(&root)
+            .matches("\"type\":\"embeddable\"")
+            .count()
+            >= 2
+    });
+    shot("34c-board-picker");
+    check(
+        "the block picker adds a second card",
+        stored_board_document(&root)
+            .matches("\"type\":\"embeddable\"")
+            .count()
+            >= 2,
+        stored_board_document(&root),
+    );
+
+    // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Duplicate cards
+    driver::run_web(&QString::from(format!("window.lognotesAddBlock({source})")));
+    wait_until(|| {
+        stored_board_document(&root)
+            .matches(&format!("lognotes://block/{source}"))
+            .count()
+            >= 2
+    });
+    check(
+        "the same block can appear as two independent cards",
+        stored_board_document(&root)
+            .matches(&format!("lognotes://block/{source}"))
+            .count()
+            >= 2,
+        stored_board_document(&root),
+    );
+
+    // Scenario: whiteboard-cards / A block card opens its block / Journal day
+    // A card is a link to its block: clicking it leaves the canvas for the block's day.
+    driver::run_web(&QString::from(
+        "document.querySelectorAll('.ln-card')[1]?.click()",
+    ));
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    check(
+        "clicking a card opens the block's day with the caret in it",
+        driver::journal_property(&QString::from("view")).to_string() == "journal"
+            && driver::focus_name().to_string() == "blockEditor",
+        format!(
+            "view={} focus={}",
+            driver::journal_property(&QString::from("view")).to_string(),
+            driver::focus_name().to_string()
+        ),
+    );
+    // Scenario: whiteboard-cards / A card's text comes from a block / Edit on the page
+    // Scenario: whiteboard-cards / A block card updates without a document save / Text and marker
+    // Edit the block on its page; the card reads the new text when the canvas is back.
+    driver::type_text(&QString::from(" edited"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::call_journal(&QString::from("open_board"), &QString::from("Board Test"));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
+    wait_until(|| {
+        driver::journal_property(&QString::from("board_blocks"))
+            .to_string()
+            .contains("edited")
+    });
+    driver::wait_ms(300);
+    shot("34c-board-live-edit");
+    check(
+        "editing the block on its page reaches the card map",
+        driver::journal_property(&QString::from("board_blocks"))
+            .to_string()
+            .contains("edited"),
+        driver::journal_property(&QString::from("board_blocks")).to_string(),
+    );
+
+    // Scenario: whiteboard-canvas / The board is one Excalidraw document / Save and reopen
+    // Scenario: whiteboard-portability / A board document round-trips within LogNotes / Same graph round trip
+    let board_export = root.join("board-export");
+    driver::call_journal(
+        &QString::from("export_to"),
+        &QString::from(board_export.to_string_lossy().as_ref()),
+    );
+    wait_until(|| {
+        std::fs::read_to_string(board_export.join("pages/Board Test.md"))
+            .map(|text| text.starts_with("whiteboard:: true"))
+            .unwrap_or(false)
+    });
+    let page_file =
+        std::fs::read_to_string(board_export.join("pages/Board Test.md")).unwrap_or_default();
+    let canvas_file = std::fs::read_to_string(board_export.join("boards/Board Test.excalidraw"))
+        .unwrap_or_default();
+    check(
+        "the board exports the marker and its canvas beside it",
+        page_file.starts_with("whiteboard:: true")
+            && canvas_file.contains(&format!("lognotes://block/{source}")),
+        format!("page={page_file:?} canvas={canvas_file:?}"),
+    );
+
+    driver::call_journal(
+        &QString::from("import_from"),
+        &QString::from(board_export.to_string_lossy().as_ref()),
+    );
+    wait_until(|| stored_board_document(&root).contains(&format!("lognotes://block/{source}")));
+    check(
+        "re-importing the folder keeps the canvas document",
+        stored_board_document(&root).contains(&format!("lognotes://block/{source}")),
+        "the document did not round-trip".to_string(),
+    );
+
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
+    driver::settle();
+    shot("34d-board-dark");
+    check(
+        "the canvas follows the dark theme",
+        driver::journal_property(&QString::from("theme")).to_string() == "dark",
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
+    );
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+
     // The close test below types into row 0, so leave the caret there.
     driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
 
     // Quit straight after a keystroke: the debounce has not fired, so only the close handler can
@@ -2112,6 +2331,19 @@ fn rows(root: &std::path::Path) -> Vec<BlockRow> {
 
 fn blocks(root: &std::path::Path) -> Vec<String> {
     rows(root).into_iter().map(|block| block.content).collect()
+}
+
+fn stored_board_document(root: &std::path::Path) -> String {
+    Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.board_by_name("Board Test").ok().flatten())
+        .map(|board| board.document)
+        .unwrap_or_default()
+}
+
+fn board_value() -> Value {
+    serde_json::from_str(&driver::journal_property(&QString::from("board")).to_string())
+        .unwrap_or(Value::Null)
 }
 
 /// The row whose editor holds `needle`, found by content: a row's index moves as rows come and go, and a

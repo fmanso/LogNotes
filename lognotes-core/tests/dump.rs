@@ -475,7 +475,12 @@ fn accept(listener: &TcpListener, limit: Duration) -> (TcpStream, SocketAddr) {
     let deadline = Instant::now() + limit;
     loop {
         match listener.accept() {
-            Ok(pair) => return pair,
+            Ok((stream, address)) => {
+                // Windows inherits the listener's non-blocking mode; the reader expects a blocking
+                // stream, as Linux gives it.
+                stream.set_nonblocking(false).expect("a blocking stream");
+                return (stream, address);
+            }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 assert!(Instant::now() < deadline, "the client never connected");
                 std::thread::sleep(Duration::from_millis(5));
