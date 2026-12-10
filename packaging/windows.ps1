@@ -17,7 +17,13 @@ Copy-Item packaging/lognotes.svg, README.md, LICENSE $stage/
 Copy-Item -Recurse lognotes-qt/web/dist "$stage/web"
 
 # Everything the executable loads at runtime: Qt DLLs, the QML modules, the platform and image plugins.
-windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$stage/LogNotes.exe"
+# windeployqt only learns the QML imports from the sources: the app's QML lives in the executable's qrc.
+windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw `
+  --qmldir lognotes-qt/qml "$stage/LogNotes.exe"
+
+if (-not (Test-Path "$stage/qml/QtWebEngine/qtwebenginequickplugin.dll")) {
+  throw "QtWebEngine QML plugin missing from the package"
+}
 
 $zip = "dist/LogNotes-$version-windows-x86_64.zip"
 Compress-Archive -Path "$stage/*" -DestinationPath $zip
