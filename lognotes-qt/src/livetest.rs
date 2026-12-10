@@ -128,6 +128,13 @@ pub fn run() -> ! {
         driver::row_count() >= 2,
         format!("rows={}", driver::row_count()),
     );
+    // Only the Windows branch sets the expanded-client-area flag, so its absence proves this run kept the
+    // compositor frame.
+    check(
+        "linux keeps its own window frame",
+        !driver::window_expands_client_area(),
+        "flags expand client area".to_string(),
+    );
 
     driver::type_text(&QString::from("hello world"));
     driver::settle();
@@ -1001,6 +1008,19 @@ pub fn run() -> ! {
     );
     shot("29b-page-deleted");
 
+    driver::click_named(&QString::from("overflowButton"), 0);
+    driver::settle();
+    shot("29c-bar-menu");
+    check(
+        "the top bar menu offers a board and a date",
+        driver::visible(&QString::from("newBoardButton"))
+            && driver::visible(&QString::from("dateButton")),
+        format!(
+            "board={} date={}",
+            driver::visible(&QString::from("newBoardButton")),
+            driver::visible(&QString::from("dateButton"))
+        ),
+    );
     // Date navigation: the control opens, and an unwritten day is a page without a database row
     // until the first keystroke.
     driver::click_named(&QString::from("dateButton"), 0);
@@ -2157,6 +2177,14 @@ pub fn run() -> ! {
 
     // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
     // The native picker searches the graph and asks the canvas to add a second, independent card.
+    check(
+        "the board keeps its add-card command in the bar",
+        driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "visible={}",
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
     driver::click_named(&QString::from("boardBlockButton"), 0);
     wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
     driver::click_named(&QString::from("pickerField"), 0);

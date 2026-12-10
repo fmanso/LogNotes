@@ -14,6 +14,7 @@ mod bridge;
 mod diagnostics;
 mod diagram;
 mod journal;
+mod window;
 
 #[cfg(feature = "driver")]
 mod driver;
@@ -89,6 +90,12 @@ fn main() {
 
     if let Some(engine) = engine.as_mut() {
         engine.load(&QUrl::from(MAIN_QML));
+    }
+
+    if cfg!(windows)
+        && let Some(engine) = engine.as_ref()
+    {
+        window::prepare(engine);
     }
 
     if let Some(app) = app.as_mut() {
