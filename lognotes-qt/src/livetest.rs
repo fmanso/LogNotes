@@ -128,6 +128,7 @@ pub fn run() -> ! {
         driver::row_count() >= 2,
         format!("rows={}", driver::row_count()),
     );
+    // Scenario: window-chrome / The window draws its own frame on Windows / Linux keeps its frame
     // Only the Windows branch sets the expanded-client-area flag, so its absence proves this run kept the
     // compositor frame.
     check(
@@ -1011,6 +1012,7 @@ pub fn run() -> ! {
     driver::click_named(&QString::from("overflowButton"), 0);
     driver::settle();
     shot("29c-bar-menu");
+    // Scenario: window-chrome / The top bar keeps the search and the primary commands / Secondary commands in the menu
     check(
         "the top bar menu offers a board and a date",
         driver::visible(&QString::from("newBoardButton"))
@@ -2177,6 +2179,7 @@ pub fn run() -> ! {
 
     // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
     // The native picker searches the graph and asks the canvas to add a second, independent card.
+    // Scenario: window-chrome / The top bar keeps the search and the primary commands / Add a card stays in the bar
     check(
         "the board keeps its add-card command in the bar",
         driver::visible(&QString::from("boardBlockButton")),
