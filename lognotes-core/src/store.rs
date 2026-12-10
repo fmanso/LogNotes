@@ -3,10 +3,10 @@
 //! Every mutation goes through `Store::exec`, which is the single point that records an inverse action.
 //! Nothing else may write, so no command can forget to be undoable.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{Days, Local, NaiveDate, Utc};
+use chrono::{Datelike, Days, Local, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::ai::{MAX_DEPTH, MAX_NODES};
@@ -17,7 +17,7 @@ use crate::markdown;
 use crate::markdown::LinkKind;
 use crate::model::{
     AgendaRow, BlockHit, BlockRecord, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind,
-    ReferenceKind, ReferenceRow, Renamed, SearchResults,
+    ReferenceKind, ReferenceRow, RemoteQuarter, Renamed, SearchResults,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -26,7 +26,7 @@ use crate::project::{
 };
 use crate::text::{extract_links, mentions_whole_words};
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const SCHEMA: &str = r#"
 CREATE TABLE page (
@@ -217,6 +217,15 @@ DROP TABLE edge;
 DROP TABLE node;
 "#;
 
+/// Schema v6: a journal day can be marked remote. The flag is keyed by the date, not carried on a page,
+/// so a day can be marked before it has notes and reading a day still writes no page row.
+const SCHEMA_V6: &str = r#"
+CREATE TABLE journal_day (
+  date   TEXT PRIMARY KEY,
+  remote INTEGER NOT NULL DEFAULT 0 CHECK (remote IN (0,1))
+);
+"#;
+
 /// One reversible mutation. `apply` performs an action and returns the action that undoes it, which is
 /// how undo and redo stay symmetric without a second, hand-written undo path per command.
 #[derive(Debug, Clone)]
@@ -244,6 +253,12 @@ enum Action {
     SetScheduled {
         block_id: i64,
         date: Option<String>,
+    },
+    /// A journal day's remote flag. Only an import uses this action, so the flags it writes undo with
+    /// the blocks it wrote; a manual mark goes through `Store::set_remote` and stays outside the history.
+    SetRemote {
+        date: String,
+        remote: bool,
     },
     /// Rename a page and rewrite the block texts that name it, in that order. The inverse carries the
     /// old texts so the same action can undo and redo without a second path.
@@ -526,6 +541,84 @@ impl Store {
     /// Find or create the journal page for `date`.
     pub fn ensure_journal_page(&mut self, date: &str) -> Result<i64> {
         ensure_journal_page_on(&self.conn, date)
+    }
+
+    /// Whether a journal day is marked remote. A day with no row is not remote.
+    pub fn remote_on(&self, date: &str) -> Result<bool> {
+        ensure_date(date)?;
+        let remote: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT remote FROM journal_day WHERE date = ?1",
+                [date],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(remote.unwrap_or(0) != 0)
+    }
+
+    /// Mark a journal day remote or not. Outside the undo history, like the star: a flag is metadata,
+    /// and marking a day must not create the page row a note would.
+    pub fn set_remote(&mut self, date: &str, remote: bool) -> Result<()> {
+        ensure_date(date)?;
+        self.conn.execute(
+            "INSERT INTO journal_day (date, remote) VALUES (?1, ?2)
+             ON CONFLICT (date) DO UPDATE SET remote = excluded.remote",
+            params![date, i64::from(remote)],
+        )?;
+        Ok(())
+    }
+
+    /// The remote share of every quarter that has written days, newest first.
+    ///
+    /// A written day is a journal page with at least one block whose content is not whitespace: a page
+    /// left empty after deleting its blocks is not a day someone wrote.
+    pub fn remote_quarters(&self) -> Result<Vec<RemoteQuarter>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.journal_date,
+                    EXISTS (
+                      SELECT 1 FROM block b
+                      WHERE b.page_id = p.id
+                        AND trim(b.content, ' ' || char(9) || char(10) || char(13)) <> ''
+                    ),
+                    COALESCE((SELECT jd.remote FROM journal_day jd
+                              WHERE jd.date = p.journal_date), 0)
+             FROM page p
+             WHERE p.kind = 'journal' AND p.journal_date IS NOT NULL",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let mut quarters: BTreeMap<(i32, u8), RemoteQuarter> = BTreeMap::new();
+        for (date, written, remote) in rows {
+            if !written {
+                continue;
+            }
+            let Ok((year, quarter)) = quarter_of(&date) else {
+                continue;
+            };
+            let entry = quarters.entry((year, quarter)).or_insert(RemoteQuarter {
+                year,
+                quarter,
+                remote: 0,
+                written: 0,
+            });
+            entry.written += 1;
+            if remote {
+                entry.remote += 1;
+            }
+        }
+
+        let mut out: Vec<RemoteQuarter> = quarters.into_values().collect();
+        out.reverse();
+        Ok(out)
     }
 
     // ----- boards ------------------------------------------------------------------------------
@@ -1154,6 +1247,16 @@ impl Store {
                         },
                     )?);
                 }
+            }
+
+            if let Some(date) = page.journal_date.as_deref() {
+                inverses.push(apply_action(
+                    &tx,
+                    &Action::SetRemote {
+                        date: date.to_string(),
+                        remote: page.remote,
+                    },
+                )?);
             }
 
             if mode == ImportMode::Merge {
@@ -2024,16 +2127,19 @@ impl Store {
 
     /// One journal day, created or not.
     pub fn day(&self, date: &str) -> Result<JournalDay> {
+        let remote = self.remote_on(date)?;
         match self.journal_page(date)? {
             Some(page) => Ok(JournalDay {
                 journal_date: date.to_string(),
                 page_id: Some(page.id),
                 blocks: self.page_blocks(page.id)?,
+                remote,
             }),
             None => Ok(JournalDay {
                 journal_date: date.to_string(),
                 page_id: None,
                 blocks: Vec::new(),
+                remote,
             }),
         }
     }
@@ -2371,6 +2477,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         (3, SCHEMA_V3),
         (4, SCHEMA_V4),
         (5, SCHEMA_V5),
+        (6, SCHEMA_V6),
     ] {
         if version < target {
             let step = conn.unchecked_transaction()?;
@@ -2491,6 +2598,24 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
             Ok(Action::SetScheduled {
                 block_id: *block_id,
                 date: old,
+            })
+        }
+        Action::SetRemote { date, remote } => {
+            let old: Option<i64> = conn
+                .query_row(
+                    "SELECT remote FROM journal_day WHERE date = ?1",
+                    [date],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            conn.execute(
+                "INSERT INTO journal_day (date, remote) VALUES (?1, ?2)
+                 ON CONFLICT (date) DO UPDATE SET remote = excluded.remote",
+                params![date, i64::from(*remote)],
+            )?;
+            Ok(Action::SetRemote {
+                date: date.clone(),
+                remote: old.unwrap_or(0) != 0,
             })
         }
         Action::RenamePage {
@@ -3311,6 +3436,13 @@ fn ensure_date(date: &str) -> Result<NaiveDate> {
     Ok(parsed)
 }
 
+/// The calendar quarter a date falls in: `Q1` is January–March, `Q4` October–December.
+pub fn quarter_of(date: &str) -> Result<(i32, u8)> {
+    let parsed = ensure_date(date)?;
+    let quarter = ((parsed.month() - 1) / 3 + 1) as u8;
+    Ok((parsed.year(), quarter))
+}
+
 #[expect(clippy::disallowed_methods, reason = "stored timestamps are UTC")]
 fn now() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -3339,6 +3471,7 @@ mod tests {
             }],
             board: false,
             document: None,
+            remote: false,
         };
 
         assert!(matches!(

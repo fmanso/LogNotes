@@ -460,3 +460,78 @@ fn a_card_to_another_page_exports_the_source_once() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_remote_day_exports_the_marker_and_comes_back_remote() {
+    let dir = temp("lognotes-remote-round-trip");
+    let mut store = Store::open_in_memory().expect("a store");
+    let day = store.ensure_journal_page("2026-11-02").expect("a day");
+    store
+        .insert_block(day, None, "remote day")
+        .expect("a block");
+    store.set_remote("2026-11-02", true).expect("a mark");
+
+    export_markdown(&store, &dir).expect("an export");
+    let text = std::fs::read_to_string(dir.join("journals/2026_11_02.md")).expect("the file");
+    assert!(
+        text.starts_with("remote-work:: true\n"),
+        "the marker is the first line: {text:?}"
+    );
+    assert!(text.contains("- remote day"), "the bullets stay: {text:?}");
+
+    let mut fresh = Store::open_in_memory().expect("a fresh store");
+    import_markdown(&mut fresh, &dir, ImportMode::Merge).expect("an import");
+    assert!(fresh.remote_on("2026-11-02").expect("the flag"));
+    assert_eq!(
+        fresh.day("2026-11-02").expect("the day").blocks[0].content,
+        "remote day"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_journal_file_without_the_marker_imports_as_not_remote() {
+    let dir = temp("lognotes-remote-absent");
+    std::fs::create_dir_all(dir.join("journals")).expect("journals");
+    std::fs::write(dir.join("journals/2026_11_02.md"), "- a plain day\n").expect("a day");
+
+    let mut store = Store::open_in_memory().expect("a store");
+    store.set_remote("2026-11-02", true).expect("a prior mark");
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
+
+    assert!(
+        !store.remote_on("2026-11-02").expect("the flag"),
+        "a file without the marker wins and clears the flag"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn one_undo_restores_the_flags_and_blocks_together() {
+    let dir = temp("lognotes-remote-undo");
+    std::fs::create_dir_all(dir.join("journals")).expect("journals");
+    std::fs::write(
+        dir.join("journals/2026_11_02.md"),
+        "remote-work:: true\n\n- imported\n",
+    )
+    .expect("a day");
+
+    let mut store = Store::open_in_memory().expect("a store");
+    let day = store.ensure_journal_page("2026-11-02").expect("a day");
+    store.insert_block(day, None, "original").expect("a block");
+    assert!(!store.remote_on("2026-11-02").expect("the flag"));
+
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
+    assert!(store.remote_on("2026-11-02").expect("the flag"));
+    assert_eq!(contents(&store, "2026-11-02"), ["imported"]);
+
+    store.undo().expect("one undo");
+    assert!(
+        !store.remote_on("2026-11-02").expect("the flag"),
+        "the flag came back with the blocks"
+    );
+    assert_eq!(contents(&store, "2026-11-02"), ["original"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

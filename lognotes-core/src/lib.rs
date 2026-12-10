@@ -26,11 +26,11 @@ pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};
 pub use model::{
     AgendaRow, BlockHit, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind, ReferenceKind,
-    ReferenceRow, Renamed, SearchResults,
+    ReferenceRow, RemoteQuarter, Renamed, SearchResults,
 };
 pub use order::key_between;
 pub use project::{
     BlockRef, Brief, BriefItem, ConsolidationRequest, ConsolidationResult, DigestInfo,
     ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate, TimelineEntry,
 };
-pub use store::{ReplaceBlock, Replaced, Store, is_date_name};
+pub use store::{ReplaceBlock, Replaced, Store, is_date_name, quarter_of};
