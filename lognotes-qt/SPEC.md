@@ -277,6 +277,15 @@ the caret on the empty body line, because a fence is the only way the block can 
   button, a sidebar toggle and the theme toggle; typing in the field opens the results just under it, and
   `Ctrl+K` only puts the caret there. The sidebar lists Favourites then Recent (eight), and the Pages
   popup is gone — one way to reach a page, not two. A page is starred from the star in its own header.
+- **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
+  | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
+  covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
+  double-click and system-menu hit tests. `CustomizeWindowHint` is load-bearing: without it Qt 6.12 adds the
+  default title hints back and paints its own caption over ours. The bar is then the title bar, and minimize,
+  maximize and close are QML rectangles in the theme palette, because Qt's title-bar overlay would draw
+  system-coloured buttons in the top 31 DIP of a bar coloured from the app's own theme. The one affordance
+  given up is the Snap Layouts flyout on hover; Win+Z still opens it. Linux keeps its own frame and no flag
+  changes there, and the Windows shim restores the system-menu entries Qt greys out and the DWM dark border.
 - **The preview is a preview, and the field can hand over to a full view.** The results panel is an item
   anchored under the search field — not a `Popup`, whose position in the overlay is computed by hand and
   which put itself outside the window when the numbers disagreed — clipped and sized to the space below the

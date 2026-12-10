@@ -438,6 +438,11 @@ bool lognotes_window_visible() {
     return w && w->isVisible();
 }
 
+bool lognotes_window_expands_client_area() {
+    auto* w = window();
+    return w && w->flags().testFlag(Qt::ExpandedClientAreaHint);
+}
+
 bool lognotes_journal_ready() {
     auto* model = journal_model();
     return model && model->property("ready").toBool();

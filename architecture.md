@@ -202,14 +202,17 @@ The file lives in the OS application-data directory — `$XDG_DATA_HOME/lognotes
 `%LOCALAPPDATA%\LogNotes` on Windows — so it survives reinstalls and is easy to back up by copying one file.
 A v0.1.0 Windows install's `%APPDATA%\LogNotes` graph is moved there once, with its WAL sidecars and
 backups, before the store opens; if that move fails, the app reports it and does not start an empty graph.
-This is the only OS-specific surface in the codebase.
+That data path is the only OS-specific surface for storage; the window chrome is the other one — the
+platform flags in `main.qml`, plus a Windows-only shim for the system menu and the dark frame whose bodies
+are no-ops elsewhere.
 
 ## Packaging
 
-One source tree builds both targets: cargo drives the build, cxx-qt generates the C++/Qt glue, and Qt 6
-plus a C++ toolchain are build-time requirements on both platforms. Qt is linked dynamically, both for
-the LGPL terms and because the system Qt on Linux is a shared library. Diagrams add one deployment
-requirement: Qt's SVG image plugin, without which a drawn diagram silently renders as nothing.
+One source tree builds both targets: cargo drives the build, cxx-qt generates the C++/Qt glue, and Qt 6.12
+(the window's expanded client area arrived in 6.9) plus a C++ toolchain are build-time requirements on both
+platforms. Qt is linked dynamically, both for the LGPL terms and because the system Qt on Linux is a shared
+library. Diagrams add one deployment requirement: Qt's SVG image plugin, without which a drawn diagram
+silently renders as nothing.
 
 ## Out of scope
 

@@ -91,6 +91,9 @@ QString lognotes_journal_error();
 // Whether the window is actually shown — grabWindow() happily captures a hidden one, so this is checked.
 bool lognotes_window_visible();
 
+// Whether the window asked for an expanded client area — lets a test prove which frame the platform asked for.
+bool lognotes_window_expands_client_area();
+
 // The vertical scroll offset of a named Flickable, for asserting that a load did not move it.
 double lognotes_scroll_y(const QString& name);
 

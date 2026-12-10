@@ -434,6 +434,10 @@ pub mod qobject {
         #[qinvokable]
         fn apply_theme(self: Pin<&mut Self>, name: &QString);
 
+        /// Recolour the Windows frame to the theme QML now shows; DWM cannot read a QML palette.
+        #[qinvokable]
+        fn apply_window_theme(self: Pin<&mut Self>, dark: bool);
+
         /// Choose the family the notes are set in, and remember it; empty restores the app default.
         #[qinvokable]
         fn apply_font_family(self: Pin<&mut Self>, name: &QString);
@@ -1603,6 +1607,10 @@ impl qobject::Journal {
             mode,
             queue,
         });
+    }
+
+    fn apply_window_theme(self: Pin<&mut Self>, dark: bool) {
+        crate::window::set_dark_frame(dark);
     }
 
     fn apply_font_family(mut self: Pin<&mut Self>, name: &QString) {

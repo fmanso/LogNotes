@@ -20,6 +20,12 @@ ApplicationWindow {
     title: qsTr("LogNotes")
     color: theme.page
 
+    readonly property bool customChrome: Qt.platform.os === "windows"
+    flags: root.customChrome
+           ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+              | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint)
+           : Qt.Window
+
     // Where the caret should land once the model has been rebuilt. Every save returns a fresh
     // snapshot and resets the model, so the delegate that had focus is gone by the time the rows
     // come back; these carry the caret across that rebuild.
@@ -66,6 +72,10 @@ ApplicationWindow {
     }
     // The theme the store remembered, or light until it says otherwise.
     property bool darkTheme: journal.theme === "dark"
+    // A property change cannot deliver the first value, so the reveal covers a store that answers
+    // light: without it DWM keeps the frame it picked from the system palette at creation.
+    onDarkThemeChanged: journal.apply_window_theme(root.darkTheme)
+    onRevealedChanged: if (root.revealed) journal.apply_window_theme(root.darkTheme)
 
     // The note font: the family the store remembered, or the app font. Chrome keeps the app font.
     property string noteFont: root.fontInstalled(journal.font_family)
@@ -335,6 +345,102 @@ ApplicationWindow {
             font.bold: control.variant === "primary" || control.variant === "danger" || control.variant === "active"
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
+        }
+    }
+
+    // Every glyph is a rectangle: a font glyph can resolve through the colour emoji font and arrive in
+    // someone else's colour.
+    component WindowControl: Item {
+        id: control
+        property string kind: "minimize"
+        property bool hovered: false
+        signal clicked()
+
+        width: 44
+        height: 48
+
+        Rectangle {
+            anchors.fill: parent
+            color: control.kind === "close" && control.hovered
+                   ? theme.danger
+                   : (control.hovered ? theme.hover : "transparent")
+        }
+
+        Item {
+            id: glyph
+            anchors.centerIn: parent
+            width: 12
+            height: 12
+
+            readonly property color stroke: control.kind === "close" && control.hovered
+                                            ? theme.page : theme.text
+
+            Rectangle {
+                anchors.centerIn: parent
+                visible: control.kind === "minimize"
+                width: 10
+                height: 1
+                color: glyph.stroke
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                visible: control.kind === "maximize"
+                width: 10
+                height: 10
+                color: "transparent"
+                border.color: glyph.stroke
+                border.width: 1
+            }
+
+            Rectangle {
+                x: 3
+                y: 0
+                visible: control.kind === "restore"
+                width: 9
+                height: 9
+                color: "transparent"
+                border.color: glyph.stroke
+                border.width: 1
+            }
+
+            // Filled, not transparent: the back square's corner would show through.
+            Rectangle {
+                x: 0
+                y: 3
+                visible: control.kind === "restore"
+                width: 9
+                height: 9
+                color: control.hovered ? theme.hover : theme.panel
+                border.color: glyph.stroke
+                border.width: 1
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                visible: control.kind === "close"
+                width: 11
+                height: 1
+                color: glyph.stroke
+                rotation: 45
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                visible: control.kind === "close"
+                width: 11
+                height: 1
+                color: glyph.stroke
+                rotation: -45
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            onEntered: control.hovered = true
+            onExited: control.hovered = false
+            onClicked: control.clicked()
         }
     }
 
@@ -1980,8 +2086,8 @@ ApplicationWindow {
 
         Row {
             id: barButtons
-            anchors.right: parent.right
-            anchors.rightMargin: 14
+            anchors.right: overflowButton.left
+            anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
 
@@ -2014,23 +2120,6 @@ ApplicationWindow {
             }
 
             QuietButton {
-                objectName: "newBoardButton"
-                text: qsTr("Board +")
-                height: 28
-                onClicked: {
-                    boardNameField.text = ""
-                    newBoardDialog.open()
-                }
-            }
-
-            QuietButton {
-                objectName: "dateButton"
-                text: qsTr("Date")
-                height: 28
-                onClicked: datePopup.openFor(-1, "open")
-            }
-
-            QuietButton {
                 objectName: "sidebarButton"
                 text: root.sidebarOpen ? qsTr("\u2039") : qsTr("\u203a")
                 width: 28
@@ -2058,6 +2147,86 @@ ApplicationWindow {
                 leftPadding: 0
                 rightPadding: 0
                 onClicked: journal.apply_theme(root.darkTheme ? "light" : "dark")
+            }
+        }
+
+        Row {
+            id: windowControls
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.customChrome
+            spacing: 0
+
+            WindowControl {
+                objectName: "minimizeButton"
+                kind: "minimize"
+                onClicked: root.showMinimized()
+            }
+
+            WindowControl {
+                objectName: "maximizeButton"
+                kind: root.visibility === Window.Maximized ? "restore" : "maximize"
+                onClicked: root.visibility === Window.Maximized ? root.showNormal() : root.showMaximized()
+            }
+
+            WindowControl {
+                objectName: "closeButton"
+                kind: "close"
+                onClicked: root.close()
+            }
+        }
+
+        QuietButton {
+            id: overflowButton
+            objectName: "overflowButton"
+            anchors.right: parent.right
+            anchors.rightMargin: root.customChrome ? windowControls.width + 4 : 14
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("…")
+            onClicked: barMenu.open()
+        }
+
+        Popup {
+            id: barMenu
+            parent: overflowButton
+            x: -width + overflowButton.width
+            y: overflowButton.height + 4
+            width: 180
+            modal: true
+            focus: true
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+            padding: 6
+
+            background: Rectangle {
+                color: theme.page
+                border.color: theme.border
+                radius: 6
+            }
+
+            contentItem: Column {
+                width: 168
+                spacing: 2
+
+                QuietButton {
+                    objectName: "newBoardButton"
+                    width: parent.width
+                    text: qsTr("New board")
+                    onClicked: {
+                        barMenu.close()
+                        boardNameField.text = ""
+                        newBoardDialog.open()
+                    }
+                }
+
+                QuietButton {
+                    objectName: "dateButton"
+                    width: parent.width
+                    text: qsTr("Go to date")
+                    onClicked: {
+                        barMenu.close()
+                        datePopup.openFor(-1, "open")
+                    }
+                }
             }
         }
 
