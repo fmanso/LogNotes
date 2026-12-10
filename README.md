@@ -88,7 +88,7 @@ because an unsigned one adds no trust over the zip.
 
 ## Running it
 
-Requires the Rust version pinned in `rust-toolchain.toml`, Qt 6.8 or newer with development headers —
+Requires the Rust version pinned in `rust-toolchain.toml`, Qt 6.12 or newer with development headers —
 including Qt WebEngine and Qt WebChannel for the board — and a C++ toolchain (cxx-qt builds the bridge). The
 Linux tarball produced by `make dist` is linked against whatever Qt it was built with, so it needs that
 version or newer on the machine that runs it; the Windows zip carries its Qt libraries, including
