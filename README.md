@@ -84,10 +84,11 @@ because an unsigned one adds no trust over the zip.
 
 ## Running it
 
-Requires Rust (stable), Qt 6.8 or newer with development headers — including Qt WebEngine and Qt WebChannel
-for the board — and a C++ toolchain (cxx-qt builds the bridge). The Linux tarball produced by `make dist` is
-linked against whatever Qt it was built with, so it needs that version or newer on the machine that runs it;
-the Windows zip carries its Qt libraries, including `QtWebEngineProcess`.
+Requires the Rust version pinned in `rust-toolchain.toml`, Qt 6.8 or newer with development headers —
+including Qt WebEngine and Qt WebChannel for the board — and a C++ toolchain (cxx-qt builds the bridge). The
+Linux tarball produced by `make dist` is linked against whatever Qt it was built with, so it needs that
+version or newer on the machine that runs it; the Windows zip carries its Qt libraries, including
+`QtWebEngineProcess`.
 
 The board's Excalidraw bundle is prebuilt in `lognotes-qt/web/dist`, so running the app needs no Node. To
 rebuild it after changing the page, `make web` (Node 20+ and npm, build time only).

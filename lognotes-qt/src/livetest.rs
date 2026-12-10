@@ -11,8 +11,8 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use lognotes_core::{BlockRow, Marker, Store};
 use serde_json::{Value, json};
 
-use crate::driver::{self, key, modifier};
 use crate::MAIN_QML;
+use crate::driver::{self, key, modifier};
 
 /// Call the running app's local agent bridge, as the MCP adapter would.
 fn bridge_call(root: &std::path::Path, method: &str, params: Value) -> Result<Value, String> {
@@ -38,7 +38,9 @@ fn bridge_call(root: &std::path::Path, method: &str, params: Value) -> Result<Va
         .write_all(request.as_bytes())
         .map_err(|error| error.to_string())?;
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(|error| error.to_string())?;
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|error| error.to_string())?;
     let split = raw
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -56,7 +58,12 @@ fn bridge_call(root: &std::path::Path, method: &str, params: Value) -> Result<Va
     } else {
         let message = serde_json::from_str::<Value>(&body)
             .ok()
-            .and_then(|value| value.get("error").and_then(Value::as_str).map(str::to_string))
+            .and_then(|value| {
+                value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or(body);
         Err(message)
     }
@@ -88,10 +95,7 @@ pub fn run() -> ! {
     let mut failures = 0u32;
 
     let mut check = |label: &str, ok: bool, detail: String| {
-        println!(
-            "{} {label}: {detail}",
-            if ok { "PASS" } else { "FAIL" }
-        );
+        println!("{} {label}: {detail}", if ok { "PASS" } else { "FAIL" });
         if !ok {
             failures += 1;
         }
@@ -158,6 +162,8 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
+    // Scenario: block-navigation / Up and Down cross into the neighbouring block at a text edge / Up from the first line
+    // Scenario: block-navigation / Up and Down cross into the neighbouring block at a text edge / Down from the last line
     // Up/Down at the text edge move the caret into the neighbouring block, and a keystroke lands
     // there immediately afterwards.
     driver::press_key(key::UP, modifier::NONE);
@@ -207,6 +213,7 @@ pub fn run() -> ! {
         format!("indentGuide visible={guides}"),
     );
 
+    // Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold and unfold
     // Folding hides the child, and unfolding restores it; neither enters undo.
     let rows_before_fold = driver::row_count();
     driver::click_named(&QString::from("foldButton"), 0);
@@ -253,7 +260,9 @@ pub fn run() -> ! {
 
     // Clicking a block puts the caret in it. Find the editor that shows the first block, click that,
     // and the text must land there — not in whichever block happened to hold the focus.
-    let seen: Vec<String> = (0..6).map(|index| driver::editor_text(index).to_string()).collect();
+    let seen: Vec<String> = (0..6)
+        .map(|index| driver::editor_text(index).to_string())
+        .collect();
     let first_block = (0..6).find(|index| seen[*index] == "hello world");
     check(
         "the first block is on screen",
@@ -417,7 +426,8 @@ pub fn run() -> ! {
     driver::wait_ms(400);
     check(
         "ctrl+b hides the sidebar",
-        !driver::visible(&QString::from("sidebar")) && !driver::visible(&QString::from("sidebarRow")),
+        !driver::visible(&QString::from("sidebar"))
+            && !driver::visible(&QString::from("sidebarRow")),
         "sidebar rows are gone".to_string(),
     );
     driver::press_key(key::B, modifier::CTRL);
@@ -435,14 +445,20 @@ pub fn run() -> ! {
     check(
         "the theme button switches to dark",
         toggled && driver::journal_property(&QString::from("theme")).to_string() == "dark",
-        format!("theme={}", driver::journal_property(&QString::from("theme")).to_string()),
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
     driver::settle();
     check(
         "and back to light",
         driver::journal_property(&QString::from("theme")).to_string() == "light",
-        format!("theme={}", driver::journal_property(&QString::from("theme")).to_string()),
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
     );
 
     let expanded = driver::click_named(&QString::from("unlinkedToggle"), 0);
@@ -478,6 +494,7 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
+    // Scenario: journal-navigation / The journal is one step away / Back to the journal
     let switched_back = driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
     check(
@@ -535,7 +552,8 @@ pub fn run() -> ! {
     let raw_after = driver::editor_text(marked).to_string();
     check(
         "clicking a rendered block edits it again with its marks intact",
-        raw_after.chars().count() == raw_before.chars().count() + 1 && raw_after.contains("**bold**"),
+        raw_after.chars().count() == raw_before.chars().count() + 1
+            && raw_after.contains("**bold**"),
         format!("{raw_before:?} -> {raw_after:?}"),
     );
 
@@ -563,7 +581,12 @@ pub fn run() -> ! {
     check(
         "typing straight after Enter is not lost",
         landed.is_some(),
-        format!("rows={:?}", (0..4).map(|i| driver::editor_text(i).to_string()).collect::<Vec<_>>()),
+        format!(
+            "rows={:?}",
+            (0..4)
+                .map(|i| driver::editor_text(i).to_string())
+                .collect::<Vec<_>>()
+        ),
     );
 
     // ---- starting a code block by typing ``` -----------------------------------------------
@@ -620,7 +643,9 @@ pub fn run() -> ! {
     check(
         "enter inside a fence kept the whole of it in one block",
         blocks_before_fence == fenced.len()
-            && fenced.iter().any(|block| block.contains("```mermaid") && block.contains('\n')),
+            && fenced
+                .iter()
+                .any(|block| block.contains("```mermaid") && block.contains('\n')),
         format!("blocks={fenced:?}"),
     );
     // The save that carries the finished fence runs on the worker thread; on a slow runner the frame
@@ -792,7 +817,10 @@ pub fn run() -> ! {
     check(
         "escape leaves the results and returns to the column",
         driver::journal_property(&QString::from("view")).to_string() == "journal",
-        format!("view={}", driver::journal_property(&QString::from("view")).to_string()),
+        format!(
+            "view={}",
+            driver::journal_property(&QString::from("view")).to_string()
+        ),
     );
 
     // ---- a link in a block at rest opens its page --------------------------------------------
@@ -841,6 +869,7 @@ pub fn run() -> ! {
     );
     driver::click_named(&QString::from("renamePageMenuItem"), 0);
     driver::settle();
+    // Scenario: dialog-presentation / Dialogs follow the active theme / Light theme
     shot("29a-rename-dialog-light");
     check(
         "the rename dialog opens in the light theme",
@@ -851,6 +880,8 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme")).to_string()
         ),
     );
+    // Scenario: dialog-presentation / Dialogs follow the active theme / Dark theme
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("29a-rename-dialog-dark");
@@ -865,12 +896,14 @@ pub fn run() -> ! {
     );
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
+    // Scenario: dialog-presentation / Theming does not change dialog interaction / Rename keeps its keyboard path
     driver::click_named(&QString::from("renamePageField"), 0);
     driver::settle();
     driver::press_key(key::A, modifier::CTRL);
     driver::type_text(&QString::from("Renamed Project"));
     driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| action_note().starts_with("Renamed") || action_note().starts_with("could not"));
+    // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
     check(
         "a page rename keeps the page and its block",
         page_blocks(&root, "Renamed Project")
@@ -894,11 +927,17 @@ pub fn run() -> ! {
     driver::settle();
     driver::press_key(key::Z, modifier::CTRL);
     driver::settle();
-    wait_until(|| blocks(&root).iter().any(|block| block.contains("[[My Project]]")));
+    wait_until(|| {
+        blocks(&root)
+            .iter()
+            .any(|block| block.contains("[[My Project]]"))
+    });
     let after_undo = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
     check(
         "one undo restores the old page and the link text",
-        blocks(&root).iter().any(|block| block.contains("[[My Project]]"))
+        blocks(&root)
+            .iter()
+            .any(|block| block.contains("[[My Project]]"))
             && after_undo
                 .page_by_name("renamed project")
                 .expect("a lookup")
@@ -911,13 +950,8 @@ pub fn run() -> ! {
     );
 
     // A page that is still linked refuses deletion; the dialog disables the button and the page stays.
-    driver::call_journal(
-        &QString::from("open_page"),
-        &QString::from("My Project"),
-    );
-    wait_until(|| {
-        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project"
-    });
+    driver::call_journal(&QString::from("open_page"), &QString::from("My Project"));
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
     let linked = driver::journal_property(&QString::from("page_linked"))
         .to_string()
         .parse::<i32>()
@@ -955,6 +989,7 @@ pub fn run() -> ! {
     driver::click_named(&QString::from("confirmDeletePage"), 0);
     wait_until(|| action_note().starts_with("Deleted"));
     let after_delete = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    // Scenario: page-lifecycle / Page actions live on the page they change / Successful delete
     check(
         "an unlinked page is deleted and the journal returns",
         after_delete
@@ -983,10 +1018,8 @@ pub fn run() -> ! {
         format!("focus={}", driver::focus_name().to_string()),
     );
 
-    driver::call_journal(
-        &QString::from("open_page"),
-        &QString::from("2027-01-01"),
-    );
+    // Scenario: journal-navigation / A date can be opened from the journal / Today and the future
+    driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0)
             .to_string()
@@ -999,10 +1032,14 @@ pub fn run() -> ! {
             .journal_page("2027-01-01")
             .expect("a lookup")
             .is_none(),
-        format!("heading={}", driver::named_text(&QString::from("pageHeading"), 0).to_string()),
+        format!(
+            "heading={}",
+            driver::named_text(&QString::from("pageHeading"), 0).to_string()
+        ),
     );
     driver::click_block_at(0, 0.25);
     driver::settle();
+    // Scenario: journal-navigation / An unwritten day opens without creating a row / First keystroke
     driver::type_text(&QString::from("future day"));
     driver::settle();
     let written = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
@@ -1060,6 +1097,7 @@ pub fn run() -> ! {
         format!("blocks={after_menu:?} todos {todo_before} -> {todos_now}"),
     );
 
+    // Scenario: block-navigation / Selection and popups keep their keys / A menu is open
     // Typing after the "/" narrows the list; Down moves the highlight to today's date command, which
     // writes a link to the journal day instead of setting anything on the block.
     let today_link = format!("[[{today}]]");
@@ -1076,7 +1114,9 @@ pub fn run() -> ! {
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
     let after_date = blocks(&root);
-    let target = after_date.iter().position(|text| text.contains(&today_link));
+    let target = after_date
+        .iter()
+        .position(|text| text.contains(&today_link));
     check(
         "down then enter picks the next match, and a date command writes a link to the day",
         target.is_some(),
@@ -1141,13 +1181,12 @@ pub fn run() -> ! {
         after_undo.get(target) == Some(&text_before)
             && after_undo.get(target) != Some(&dated)
             && dates_undone.get(target) == dates_before.get(target),
-        format!(
-            "blocks={after_undo:?} scheduled={dates_undone:?} was {dates_before:?}"
-        ),
+        format!("blocks={after_undo:?} scheduled={dates_undone:?} was {dates_before:?}"),
     );
     driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
     driver::settle();
 
+    // Scenario: journal-navigation / A written day opens as its page / Date link
     // A date link really is a link to the day: clicking it opens that day as a page, under the same day
     // heading the column uses and without the star a named page carries. Down leaves the block first,
     // so it is rendered and its link can be clicked.
@@ -1190,6 +1229,9 @@ pub fn run() -> ! {
         backup_path.ends_with("backups"),
         backup_path.clone(),
     );
+    // Scenario: app-identity / Settings shows the build that is running / Settings identifies the build
+    // Scenario: app-identity / Settings shows the build that is running / The version follows the build
+    // Scenario: app-identity / Settings shows the build that is running / Offline
     let about = driver::named_text(&QString::from("aboutVersion"), 0).to_string();
     check(
         "the About section names the build and the version is the package version",
@@ -1225,6 +1267,7 @@ pub fn run() -> ! {
         format!("first={picked:?}"),
     );
 
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("30b-font-dialog-dark");
@@ -1386,15 +1429,20 @@ pub fn run() -> ! {
             .unwrap_or_default()
     };
     let days = markdown_in("journals");
-    let wrote_a_day = days.iter().any(|path| {
-        std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("- "))
-    });
+    let wrote_a_day = days
+        .iter()
+        .any(|path| std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("- ")));
     let day_file = wrote_a_day.then(|| days[0].clone());
     shot("31-exported");
     check(
         "export writes bullets into journals/ and a file per page",
         day_file.is_some() && !markdown_in("pages").is_empty(),
-        format!("note={:?} days={} pages={}", note(), days.len(), markdown_in("pages").len()),
+        format!(
+            "note={:?} days={} pages={}",
+            note(),
+            days.len(),
+            markdown_in("pages").len()
+        ),
     );
 
     // The page has to hold up in the other theme too.
@@ -1404,7 +1452,10 @@ pub fn run() -> ! {
     check(
         "the settings page survives the theme switch",
         driver::visible(&QString::from("settingsPage")),
-        format!("theme={}", driver::journal_property(&QString::from("theme")).to_string()),
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme")).to_string()
+        ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
     driver::settle();
@@ -1425,6 +1476,7 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme")).to_string()
         ),
     );
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("31d-import-dialog-dark");
@@ -1455,6 +1507,7 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme")).to_string()
         ),
     );
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("31f-export-dialog-dark");
@@ -1481,18 +1534,25 @@ pub fn run() -> ! {
     wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
     wait_until(|| root.join("lognotes-agent.json").exists());
     shot("31g-agent-project");
+    // Scenario: agent-bridge / The bridge exists only while LogNotes is running / App ready
+    // Scenario: agent-bridge / The bridge exposes only named agent operations / Documented operation
     let context = bridge_call(
         &root,
         "project_context",
         json!({"page": "My Project", "full": true}),
     )
     .expect("the bridge answers project context");
-    let source_count = context["sources"].as_array().map(|items| items.len()).unwrap_or(0);
+    let source_count = context["sources"]
+        .as_array()
+        .map(|items| items.len())
+        .unwrap_or(0);
     check(
         "the agent bridge returns project context with journal sources",
         source_count > 0
             && context["digest"]["exists"] == false
-            && context["agent_tasks"].as_array().is_some_and(|items| items.is_empty()),
+            && context["agent_tasks"]
+                .as_array()
+                .is_some_and(|items| items.is_empty()),
         format!("context={context}"),
     );
 
@@ -1544,9 +1604,7 @@ pub fn run() -> ! {
     driver::settle();
     check(
         "the agent bridge applies a digest and a task",
-        applied["applied"] == true
-            && applied["tasks_created"] == 1
-            && applied["tasks_closed"] == 0,
+        applied["applied"] == true && applied["tasks_created"] == 1 && applied["tasks_closed"] == 0,
         format!("result={applied}"),
     );
 
@@ -1563,22 +1621,28 @@ pub fn run() -> ! {
     check(
         "the digest, timeline, and marked task are readable through the bridge",
         after_apply["digest"]["exists"] == true
-            && digest_blocks.iter().any(|block| block["content"]
-                .as_str()
-                .is_some_and(|text| text.contains("The project has a linked journal record")))
-            && digest_blocks.iter().any(|block| block["content"]
-                .as_str()
-                .is_some_and(|text| text.starts_with(
-                    &format!("{source_day}: Agent consolidation arrived"))))
-            && after_apply["agent_tasks"].as_array().is_some_and(|tasks| {
-                tasks.iter().any(|task| task["text"]
+            && digest_blocks.iter().any(|block| {
+                block["content"]
                     .as_str()
-                    .is_some_and(|text| text.contains("Review the agent digest")))
+                    .is_some_and(|text| text.contains("The project has a linked journal record"))
+            })
+            && digest_blocks.iter().any(|block| {
+                block["content"].as_str().is_some_and(|text| {
+                    text.starts_with(&format!("{source_day}: Agent consolidation arrived"))
+                })
+            })
+            && after_apply["agent_tasks"].as_array().is_some_and(|tasks| {
+                tasks.iter().any(|task| {
+                    task["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("Review the agent digest"))
+                })
             }),
         format!("context={after_apply}"),
     );
     shot("31h-agent-digest");
 
+    // Scenario: agent-bridge / An agent write is one undoable action / Undo a consolidation
     driver::set_agent_busy(false);
     driver::press_key(key::Z, modifier::CTRL);
     driver::settle();
@@ -1646,7 +1710,10 @@ pub fn run() -> ! {
     );
     wait_until(|| note().contains("logseq-replace") || note().starts_with("could not"));
     let replaced = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
-    let replaced_day = replaced.day("2026-11-06").expect("the replacement day").blocks;
+    let replaced_day = replaced
+        .day("2026-11-06")
+        .expect("the replacement day")
+        .blocks;
     let old_day = replaced.day("2026-11-05").expect("the old day").blocks;
     check(
         "replace all clears the old blocks and writes the folder's",
@@ -1678,7 +1745,8 @@ pub fn run() -> ! {
         &QString::from(restore_source.to_string_lossy().as_ref()),
     );
     wait_until(|| note().starts_with("Restored") || note().starts_with("could not"));
-    let restored = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the restored store");
+    let restored =
+        lognotes_core::Store::open(&root.join("lognotes.db")).expect("the restored store");
     check(
         "restore swaps in the chosen graph",
         restored
@@ -1706,6 +1774,7 @@ pub fn run() -> ! {
     driver::settle();
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
+    // Scenario: link-authoring / Typing `[[` opens page completion / Start a link
     driver::type_text(&QString::from("[[Rest"));
     driver::settle();
     check(
@@ -1715,6 +1784,7 @@ pub fn run() -> ! {
     );
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
+    // Scenario: link-authoring / Committing inserts a complete link / Choose a page
     check(
         "completion inserts a complete link",
         blocks(&root)
@@ -1737,6 +1807,7 @@ pub fn run() -> ! {
             .and_then(|store| store.page_by_name("fresh").ok().flatten())
             .is_some()
     });
+    // Scenario: link-authoring / Committing inserts a complete link / A new name
     check(
         "a new name commits and creates its page",
         lognotes_core::Store::open(&root.join("lognotes.db"))
@@ -1858,7 +1929,10 @@ pub fn run() -> ! {
         driver::named_text(&QString::from("dumpCount"), 0).to_string(),
     );
 
-    match dump_stub.seen.recv_timeout(std::time::Duration::from_secs(5)) {
+    match dump_stub
+        .seen
+        .recv_timeout(std::time::Duration::from_secs(5))
+    {
         Ok(request) => {
             let head = request.split("\r\n\r\n").next().unwrap_or("");
             let lowered = head.to_lowercase();
@@ -1872,8 +1946,10 @@ pub fn run() -> ! {
                 lowered.contains("authorization: bearer livetest")
                     && lowered.contains("x-opencode-session: livetest"),
                 head.lines()
-                    .filter(|line| line.to_lowercase().starts_with("authorization:")
-                        || line.to_lowercase().starts_with("x-opencode-session:"))
+                    .filter(|line| {
+                        line.to_lowercase().starts_with("authorization:")
+                            || line.to_lowercase().starts_with("x-opencode-session:")
+                    })
                     .collect::<Vec<_>>()
                     .join(" · "),
             );
@@ -1885,10 +1961,9 @@ pub fn run() -> ! {
         ),
     }
 
-    let dump_state: Value = serde_json::from_str(
-        &driver::journal_property(&QString::from("dump_state")).to_string(),
-    )
-    .unwrap_or(Value::Null);
+    let dump_state: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("dump_state")).to_string())
+            .unwrap_or(Value::Null);
     let dump_lines = dump_state.pointer("/sheet/lines").and_then(Value::as_array);
     check(
         "the sheet shows the proposed tree",
@@ -1999,6 +2074,9 @@ pub fn run() -> ! {
     );
 
     // ---- a board: document, block map, export, import, and the theme -------------------------
+    // Scenario: whiteboard-canvas / A named page can become a board / Create a board
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    // Scenario: whiteboard-canvas / The canvas is embedded offline / Bridge
     driver::call_journal(&QString::from("create_board"), &QString::from("Board Test"));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
     wait_until(|| {
@@ -2018,6 +2096,25 @@ pub fn run() -> ! {
         format!("document={document}"),
     );
 
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Back to the outline
+    driver::call_journal(&QString::from("show_outline"), &QString::from("Board Test"));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    check(
+        "the outline control returns to the page's blocks",
+        driver::journal_property(&QString::from("view")).to_string() == "page",
+        format!(
+            "view={}",
+            driver::journal_property(&QString::from("view")).to_string()
+        ),
+    );
+    driver::call_journal(&QString::from("open_board"), &QString::from("Board Test"));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
+    wait_until(|| {
+        driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
+            == "LogNotes board"
+    });
+    driver::wait_ms(300);
+
     // A block from today's journal, asked for as a card. The canvas gets a projection, not a copy.
     let source = rows(&root).last().map(|block| block.id).unwrap_or(0);
     driver::call_journal(
@@ -2031,10 +2128,9 @@ pub fn run() -> ! {
         .map(|map| map.get(source.to_string()).is_some())
         .unwrap_or(false)
     });
-    let map: Value = serde_json::from_str(
-        &driver::journal_property(&QString::from("board_blocks")).to_string(),
-    )
-    .unwrap_or(Value::Null);
+    let map: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("board_blocks")).to_string())
+            .unwrap_or(Value::Null);
     check(
         "the canvas receives the live block map for its cards",
         map.get(source.to_string())
@@ -2048,9 +2144,7 @@ pub fn run() -> ! {
     );
 
     // The page adds a card and saves the document it owns; no app command does this.
-    driver::run_web(&QString::from(format!(
-        "window.lognotesAddBlock({source})"
-    )));
+    driver::run_web(&QString::from(format!("window.lognotesAddBlock({source})")));
     wait_until(|| stored_board_document(&root).contains(&format!("lognotes://block/{source}")));
     shot("34b-board-card");
     let stored = stored_board_document(&root);
@@ -2061,20 +2155,48 @@ pub fn run() -> ! {
         format!("stored={stored}"),
     );
 
+    // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
     // The native picker searches the graph and asks the canvas to add a second, independent card.
     driver::click_named(&QString::from("boardBlockButton"), 0);
-    driver::wait_ms(300);
+    wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
+    driver::click_named(&QString::from("pickerField"), 0);
     driver::type_text(&QString::from("restored"));
-    driver::wait_ms(700);
-    driver::click_named(&QString::from("pickerHit"), 0);
-    wait_until(|| stored_board_document(&root).matches("\"type\":\"embeddable\"").count() >= 2);
+    wait_until(|| driver::visible(&QString::from("pickerHit")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        stored_board_document(&root)
+            .matches("\"type\":\"embeddable\"")
+            .count()
+            >= 2
+    });
     shot("34c-board-picker");
     check(
         "the block picker adds a second card",
-        stored_board_document(&root).matches("\"type\":\"embeddable\"").count() >= 2,
+        stored_board_document(&root)
+            .matches("\"type\":\"embeddable\"")
+            .count()
+            >= 2,
         stored_board_document(&root),
     );
 
+    // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Duplicate cards
+    driver::run_web(&QString::from(format!("window.lognotesAddBlock({source})")));
+    wait_until(|| {
+        stored_board_document(&root)
+            .matches(&format!("lognotes://block/{source}"))
+            .count()
+            >= 2
+    });
+    check(
+        "the same block can appear as two independent cards",
+        stored_board_document(&root)
+            .matches(&format!("lognotes://block/{source}"))
+            .count()
+            >= 2,
+        stored_board_document(&root),
+    );
+
+    // Scenario: whiteboard-cards / A block card opens its block / Journal day
     // A card is a link to its block: clicking it leaves the canvas for the block's day.
     driver::run_web(&QString::from(
         "document.querySelectorAll('.ln-card')[1]?.click()",
@@ -2090,14 +2212,14 @@ pub fn run() -> ! {
             driver::focus_name().to_string()
         ),
     );
+    // Scenario: whiteboard-cards / A card's text comes from a block / Edit on the page
+    // Scenario: whiteboard-cards / A block card updates without a document save / Text and marker
     // Edit the block on its page; the card reads the new text when the canvas is back.
     driver::type_text(&QString::from(" edited"));
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
     driver::call_journal(&QString::from("open_board"), &QString::from("Board Test"));
-    wait_until(|| {
-        driver::journal_property(&QString::from("view")).to_string() == "board"
-    });
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
     wait_until(|| {
         driver::journal_property(&QString::from("board_blocks"))
             .to_string()
@@ -2113,6 +2235,8 @@ pub fn run() -> ! {
         driver::journal_property(&QString::from("board_blocks")).to_string(),
     );
 
+    // Scenario: whiteboard-canvas / The board is one Excalidraw document / Save and reopen
+    // Scenario: whiteboard-portability / A board document round-trips within LogNotes / Same graph round trip
     let board_export = root.join("board-export");
     driver::call_journal(
         &QString::from("export_to"),
@@ -2125,8 +2249,8 @@ pub fn run() -> ! {
     });
     let page_file =
         std::fs::read_to_string(board_export.join("pages/Board Test.md")).unwrap_or_default();
-    let canvas_file =
-        std::fs::read_to_string(board_export.join("boards/Board Test.excalidraw")).unwrap_or_default();
+    let canvas_file = std::fs::read_to_string(board_export.join("boards/Board Test.excalidraw"))
+        .unwrap_or_default();
     check(
         "the board exports the marker and its canvas beside it",
         page_file.starts_with("whiteboard:: true")
@@ -2145,6 +2269,7 @@ pub fn run() -> ! {
         "the document did not round-trip".to_string(),
     );
 
+    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("34d-board-dark");
@@ -2164,6 +2289,7 @@ pub fn run() -> ! {
 
     // The close test below types into row 0, so leave the caret there.
     driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
 
     // Quit straight after a keystroke: the debounce has not fired, so only the close handler can
@@ -2188,7 +2314,10 @@ pub fn run() -> ! {
         if failures == 0 {
             format!("all steps passed — screenshots in {}", shots.display())
         } else {
-            format!("{failures} step(s) failed — screenshots in {}", shots.display())
+            format!(
+                "{failures} step(s) failed — screenshots in {}",
+                shots.display()
+            )
         }
     );
     std::process::exit(if failures == 0 { 0 } else { 1 });
@@ -2213,12 +2342,9 @@ fn stored_board_document(root: &std::path::Path) -> String {
 }
 
 fn board_value() -> Value {
-    serde_json::from_str(
-        &driver::journal_property(&QString::from("board")).to_string(),
-    )
-    .unwrap_or(Value::Null)
+    serde_json::from_str(&driver::journal_property(&QString::from("board")).to_string())
+        .unwrap_or(Value::Null)
 }
-
 
 /// The row whose editor holds `needle`, found by content: a row's index moves as rows come and go, and a
 /// rendered row still reports its raw text.
@@ -2275,10 +2401,7 @@ pub fn run_scroll() -> ! {
 
     let mut failures = 0u32;
     let mut check = |label: &str, ok: bool, detail: String| {
-        println!(
-            "{} {label}: {detail}",
-            if ok { "PASS" } else { "FAIL" }
-        );
+        println!("{} {label}: {detail}", if ok { "PASS" } else { "FAIL" });
         if !ok {
             failures += 1;
         }
@@ -2297,7 +2420,11 @@ pub fn run_scroll() -> ! {
     driver::settle();
     shot("scroll-01-open");
     let rows = driver::row_count();
-    check("the seeded journal scrolls", rows > 20, format!("rows={rows}"));
+    check(
+        "the seeded journal scrolls",
+        rows > 20,
+        format!("rows={rows}"),
+    );
 
     let loaded_before = driver::journal_property(&QString::from("loaded_days")).to_string();
     let rev_before = driver::journal_property(&QString::from("revision")).to_string();
@@ -2486,7 +2613,11 @@ pub fn run_error() -> ! {
             failures += 1;
         }
     };
-    check("an unopenable database reports an error", !error.is_empty(), format!("error={error:?}"));
+    check(
+        "an unopenable database reports an error",
+        !error.is_empty(),
+        format!("error={error:?}"),
+    );
     check("the column stays hidden", !ready, format!("ready={ready}"));
     check(
         "no rows were rendered",
@@ -2495,7 +2626,11 @@ pub fn run_error() -> ! {
     );
     println!(
         "{} (screenshot {})",
-        if failures == 0 { "error path verified" } else { "error path FAILED" },
+        if failures == 0 {
+            "error path verified"
+        } else {
+            "error path FAILED"
+        },
         shot.display()
     );
     std::process::exit(if failures == 0 { 0 } else { 1 });

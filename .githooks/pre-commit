@@ -1,7 +1,12 @@
 #!/bin/sh
-# Lints the crates of the staged Rust files with the workspace rules before a commit.
-# CI lints the whole workspace; this only keeps the failure in the commit that caused it.
+# Checks formatting and lints the crates of the staged Rust files with the workspace rules before a
+# commit. CI runs the same checks over the whole workspace; this only keeps the failure in the commit
+# that caused it.
 set -e
+
+# The spec contract is checked on every commit, not only one that touches Rust: adding a scenario is
+# exactly the change that leaves it unreachable.
+make --no-print-directory spec-coverage
 
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 
@@ -12,6 +17,8 @@ else
 fi
 
 [ -n "$crates" ] || exit 0
+
+cargo fmt --all --check
 
 for crate in $crates; do
 	cargo clippy -p "$crate" --all-targets

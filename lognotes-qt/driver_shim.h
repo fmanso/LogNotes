@@ -113,3 +113,4 @@ bool lognotes_set_agent_busy(bool busy);
 bool lognotes_close_settings();
 bool lognotes_run_web(const QString& script);
 QString lognotes_named_string(const QString& name, const QString& property);
+bool lognotes_named_bool(const QString& name, const QString& property);

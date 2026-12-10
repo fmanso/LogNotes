@@ -2,6 +2,8 @@
 
 use lognotes_core::{Error, Store};
 
+// Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold and unfold
+// Scenario: block-arrangement / A folded block shows that it hides something / A folded block with children
 #[test]
 fn folding_hides_children_and_reports_the_child_count() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -40,6 +42,7 @@ fn folding_hides_children_and_reports_the_child_count() {
     assert_eq!(store.page_blocks(day).expect("blocks").len(), 3);
 }
 
+// Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold survives
 #[test]
 fn folding_survives_a_reopened_store() {
     let path = std::env::temp_dir().join(format!("lognotes-fold-{}.db", std::process::id()));
@@ -65,6 +68,7 @@ fn folding_survives_a_reopened_store() {
     let _ = std::fs::remove_file(&path);
 }
 
+// Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold is not an edit
 #[test]
 fn folding_is_not_an_undo_step() {
     let mut store = Store::open_in_memory().expect("a store");

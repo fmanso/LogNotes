@@ -490,6 +490,17 @@ QString lognotes_named_string(const QString& name, const QString& property) {
     return view->property(property.toUtf8().constData()).toString();
 }
 
+bool lognotes_named_bool(const QString& name, const QString& property) {
+    if (!g_root) {
+        return false;
+    }
+    auto* view = g_root->findChild<QObject*>(name);
+    if (!view) {
+        return false;
+    }
+    return view->property(property.toUtf8().constData()).toBool();
+}
+
 bool lognotes_open_named(const QString& name) {
     if (!g_root) {
         return false;

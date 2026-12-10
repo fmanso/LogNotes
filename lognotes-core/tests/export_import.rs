@@ -11,22 +11,36 @@ fn temp(name: &str) -> PathBuf {
     path
 }
 
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Export a graph
+// Scenario: whiteboard-portability / Import recognises a board marker before parsing bullets / Unmarked page
 #[test]
 fn a_graph_survives_a_round_trip() {
     let dir = temp("lognotes-round-trip");
     let mut store = Store::open_in_memory().expect("a store");
 
     let day = store.ensure_journal_page("2026-11-02").expect("a day");
-    let first = store.insert_block(day, None, "hello #journal").expect("a block");
-    store.set_marker(first, Some(Marker::Todo)).expect("a marker");
-    store.set_scheduled(first, Some("2026-11-05")).expect("a date");
+    let first = store
+        .insert_block(day, None, "hello #journal")
+        .expect("a block");
+    store
+        .set_marker(first, Some(Marker::Todo))
+        .expect("a marker");
+    store
+        .set_scheduled(first, Some("2026-11-05"))
+        .expect("a date");
     // `after` inserts a sibling; indent it to make it a child.
-    let child = store.insert_block(day, Some(first), "a child [[My Project]]").expect("a block");
+    let child = store
+        .insert_block(day, Some(first), "a child [[My Project]]")
+        .expect("a block");
     store.indent(child).expect("a child");
-    store.update_content(child, "a child [[My Project]]").expect("indexed");
+    store
+        .update_content(child, "a child [[My Project]]")
+        .expect("indexed");
 
     let page = store.ensure_page("My Project").expect("a page");
-    store.insert_block(page, None, "```python\ndef f():\n    return 1\n```").expect("a block");
+    store
+        .insert_block(page, None, "```python\ndef f():\n    return 1\n```")
+        .expect("a block");
 
     // Two pages, not one: `#journal` is a tag, and a tag is a page in its own right.
     let moved = export_markdown(&store, &dir).expect("an export");
@@ -41,12 +55,18 @@ fn a_graph_survives_a_round_trip() {
     assert_eq!(day_back.blocks.len(), 2);
     assert_eq!(day_back.blocks[0].content, "hello #journal");
     assert_eq!(day_back.blocks[0].marker, Some(Marker::Todo));
-    assert_eq!(day_back.blocks[0].scheduled_date.as_deref(), Some("2026-11-05"));
+    assert_eq!(
+        day_back.blocks[0].scheduled_date.as_deref(),
+        Some("2026-11-05")
+    );
     assert_eq!(day_back.blocks[1].content, "a child [[My Project]]");
     assert_eq!(day_back.blocks[1].depth, 1, "the child is still nested");
 
     // The page: one block, its three lines intact.
-    let page_back = fresh.page_by_name("My Project").expect("a lookup").expect("a page");
+    let page_back = fresh
+        .page_by_name("My Project")
+        .expect("a lookup")
+        .expect("a page");
     let blocks = fresh.page_blocks(page_back.id).expect("blocks");
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].content, "```python\ndef f():\n    return 1\n```");
@@ -54,6 +74,7 @@ fn a_graph_survives_a_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: whiteboard-portability / Board documents travel beside the Markdown / Logseq shape preserved
 #[test]
 fn an_export_writes_the_folders_logseq_reads() {
     let dir = temp("lognotes-export-shape");
@@ -93,14 +114,20 @@ fn contents(store: &Store, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+// Scenario: markdown-portability / Import mode is explicit / Merge
 #[test]
 fn merge_replaces_named_pages_and_leaves_the_rest_alone() {
-    let dir = folder("lognotes-merge", &[("My Project", "- fresh project\n  - a child\n")]);
+    let dir = folder(
+        "lognotes-merge",
+        &[("My Project", "- fresh project\n  - a child\n")],
+    );
     let mut store = Store::open_in_memory().expect("a store");
     let other = store.ensure_page("Other").expect("a page");
     store.insert_block(other, None, "keep me").expect("a block");
     let project = store.ensure_page("My Project").expect("a page");
-    store.insert_block(project, None, "old project").expect("a block");
+    store
+        .insert_block(project, None, "old project")
+        .expect("a block");
 
     let moved = import_markdown(&mut store, &dir, ImportMode::Merge).expect("a merge");
     assert_eq!((moved.pages, moved.blocks), (1, 2));
@@ -120,6 +147,8 @@ fn merge_replaces_named_pages_and_leaves_the_rest_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Import is one atomic action / Successful import
+// Scenario: markdown-portability / Import mode is explicit / Replace all
 #[test]
 fn replace_all_clears_unnamed_pages_and_one_undo_restores_everything() {
     let dir = folder("lognotes-replace", &[("My Project", "- fresh project\n")]);
@@ -127,7 +156,9 @@ fn replace_all_clears_unnamed_pages_and_one_undo_restores_everything() {
     let other = store.ensure_page("Other").expect("a page");
     store.insert_block(other, None, "keep me").expect("a block");
     let project = store.ensure_page("My Project").expect("a page");
-    store.insert_block(project, None, "old project").expect("a block");
+    store
+        .insert_block(project, None, "old project")
+        .expect("a block");
 
     import_markdown(&mut store, &dir, ImportMode::ReplaceAll).expect("a replace");
     assert_eq!(contents(&store, "Other"), Vec::<String>::new());
@@ -141,6 +172,8 @@ fn replace_all_clears_unnamed_pages_and_one_undo_restores_everything() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Import is one atomic action / A file cannot be read
+// Scenario: markdown-portability / Import and export report what moved / Failure note
 #[test]
 fn an_unreadable_page_stops_before_anything_is_written() {
     let dir = folder("lognotes-bad-page", &[("My Project", "- fresh project\n")]);
@@ -151,23 +184,36 @@ fn an_unreadable_page_stops_before_anything_is_written() {
     store.insert_block(other, None, "keep me").expect("a block");
 
     let result = import_markdown(&mut store, &dir, ImportMode::Merge);
-    let error = result.expect_err("the bad file stops the import").to_string();
-    assert!(error.contains("Broken.md"), "the error names the file: {error}");
+    let error = result
+        .expect_err("the bad file stops the import")
+        .to_string();
+    assert!(
+        error.contains("Broken.md"),
+        "the error names the file: {error}"
+    );
     assert_eq!(contents(&store, "Other"), ["keep me"]);
     assert!(
-        store.page_by_name("My Project").expect("a lookup").is_none(),
+        store
+            .page_by_name("My Project")
+            .expect("a lookup")
+            .is_none(),
         "nothing from the folder was created"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Names that are paths
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Board document
+// Scenario: whiteboard-portability / Export keeps a board's own blocks and marks the page / Export a board
 #[test]
 fn a_board_exports_its_blocks_and_its_canvas_file() {
     let dir = temp("lognotes-board-export");
     let mut store = Store::open_in_memory().expect("a store");
     let board = store.create_board("Auth flow").expect("a board");
-    let login = store.insert_block(board.id, None, "Login").expect("a block");
+    let login = store
+        .insert_block(board.id, None, "Login")
+        .expect("a block");
     let _ = login;
     let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"card","type":"embeddable"}],"appState":{}}"#;
     store
@@ -176,9 +222,15 @@ fn a_board_exports_its_blocks_and_its_canvas_file() {
 
     export_markdown(&store, &dir).expect("an export");
     let text = std::fs::read_to_string(dir.join("pages/Auth flow.md")).expect("the page file");
-    assert!(text.starts_with("whiteboard:: true\n"), "the marker: {text:?}");
+    assert!(
+        text.starts_with("whiteboard:: true\n"),
+        "the marker: {text:?}"
+    );
     assert!(text.contains("- Login"), "the page's own block: {text:?}");
-    assert!(!text.contains("elements"), "the canvas is not in the page file");
+    assert!(
+        !text.contains("elements"),
+        "the canvas is not in the page file"
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("boards/Auth flow.excalidraw")).expect("the canvas"),
         document
@@ -187,6 +239,8 @@ fn a_board_exports_its_blocks_and_its_canvas_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / Board document
+// Scenario: whiteboard-portability / Import recognises a board marker before parsing bullets / Marked page
 #[test]
 fn a_marked_page_imports_as_a_board_without_automatic_cards() {
     let dir = folder(
@@ -225,6 +279,7 @@ fn a_marker_with_no_blocks_imports_as_an_empty_board() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: whiteboard-portability / A board marker in a journal file is ignored / Hand-edited journal
 #[test]
 fn a_board_marker_in_a_journal_file_is_ignored() {
     let dir = temp("lognotes-board-journal");
@@ -249,6 +304,9 @@ fn a_board_marker_in_a_journal_file_is_ignored() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: whiteboard-portability / Import recognises a board marker before parsing bullets / Marked page
+// Scenario: whiteboard-portability / Import preserves board-only canvas data / Re-import a board
+// Scenario: whiteboard-portability / Import reads board documents atomically / Board document import
 #[test]
 fn a_board_document_travels_beside_the_page_markdown() {
     let dir = temp("lognotes-board-document");
@@ -271,11 +329,15 @@ fn a_board_document_travels_beside_the_page_markdown() {
     .expect("a changed board file");
     import_markdown(&mut store, &dir, ImportMode::Merge).expect("a re-import");
 
-    assert_eq!(store.board_document(board.id).expect("the document"), document);
+    assert_eq!(
+        store.board_document(board.id).expect("the document"),
+        document
+    );
     assert_eq!(contents(&store, "Auth flow"), ["Login again"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: whiteboard-portability / Import recognises a board marker before parsing bullets / Marker with no blocks
 #[test]
 fn a_marked_page_without_a_document_becomes_an_empty_board() {
     let dir = temp("lognotes-board-empty-document");
@@ -296,6 +358,7 @@ fn a_marked_page_without_a_document_becomes_an_empty_board() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: whiteboard-portability / Import reads board documents atomically / Unreadable document
 #[test]
 fn an_unreadable_board_document_stops_the_import_before_writing() {
     let dir = temp("lognotes-board-bad-document");
@@ -340,5 +403,60 @@ fn a_page_name_that_looks_like_a_path_survives_the_round_trip() {
     assert_eq!(contents(&fresh, name), ["body"]);
     assert_eq!(back.name, name);
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: whiteboard-portability / Export keeps a board's own blocks and marks the page / No board blocks
+// Scenario: whiteboard-portability / Board documents travel beside the Markdown / File name
+#[test]
+fn a_board_with_no_blocks_still_exports_its_document_under_an_escaped_name() {
+    let dir = temp("lognotes-board-no-blocks");
+    let mut store = Store::open_in_memory().expect("a store");
+    let board = store.create_board("a/b:c").expect("a board");
+    let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"x"}],"appState":{}}"#;
+    store
+        .save_board_document(board.id, document)
+        .expect("a document");
+
+    export_markdown(&store, &dir).expect("an export");
+
+    let page = std::fs::read_to_string(dir.join("pages/a%2Fb%3Ac.md")).expect("the page file");
+    assert_eq!(page, "whiteboard:: true\n\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("boards/a%2Fb%3Ac.excalidraw")).expect("the canvas"),
+        document
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: whiteboard-portability / Export keeps a board's own blocks and marks the page / Portal source is on another page
+#[test]
+fn a_card_to_another_page_exports_the_source_once() {
+    let dir = temp("lognotes-board-card-export");
+    let mut store = Store::open_in_memory().expect("a store");
+    let board = store.create_board("Auth flow").expect("a board");
+    let source = store.ensure_page("Project Alpha").expect("a page");
+    let block = store
+        .insert_block(source, None, "portal source")
+        .expect("a block");
+    let document = format!(
+        r#"{{"type":"excalidraw","version":2,"elements":[{{"id":"c","type":"embeddable","link":"lognotes://block/{block}","customData":{{"blockId":{block}}}}}],"appState":{{}}}}"#
+    );
+    store
+        .save_board_document(board.id, &document)
+        .expect("a document");
+
+    export_markdown(&store, &dir).expect("an export");
+
+    let source_page =
+        std::fs::read_to_string(dir.join("pages/Project Alpha.md")).expect("the source page");
+    let canvas =
+        std::fs::read_to_string(dir.join("boards/Auth flow.excalidraw")).expect("the canvas");
+    assert_eq!(source_page.matches("portal source").count(), 1);
+    assert!(canvas.contains(&format!("lognotes://block/{block}")));
+    assert!(
+        !canvas.contains("portal source"),
+        "the board file copies no text"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

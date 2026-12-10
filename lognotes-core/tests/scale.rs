@@ -28,7 +28,10 @@ fn years_of_notes(store: &mut Store, days: i64) {
         let date = day(offset);
         let page = store.ensure_journal_page(&date).expect("a day");
         for block in 0..BLOCKS_PER_DAY {
-            let content = format!("note {block} on {date} about [[Project {}]] #journal", block % 3);
+            let content = format!(
+                "note {block} on {date} about [[Project {}]] #journal",
+                block % 3
+            );
             let id = store.insert_block(page, None, &content).expect("a block");
             store.update_content(id, &content).expect("indexed");
         }
@@ -63,7 +66,9 @@ fn the_column_stays_quick_after_years() {
         365 * 5,
         365 * 5 * BLOCKS_PER_DAY,
         build.elapsed(),
-        std::fs::metadata(&path).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0),
+        std::fs::metadata(&path)
+            .map(|m| m.len() as f64 / 1e6)
+            .unwrap_or(0.0),
     );
 
     println!("\nwhat one save costs (command + re-read of every loaded day):");
@@ -78,7 +83,9 @@ fn the_column_stays_quick_after_years() {
             .map(|page| store.page_blocks(page.id).expect("blocks")[0].id)
             .expect("a block to edit");
         let started = Instant::now();
-        store.update_content(id, "note edited after years of use").expect("saved");
+        store
+            .update_content(id, "note edited after years of use")
+            .expect("saved");
         let save = started.elapsed();
         println!(
             "  {days:>5} days loaded: read {read_only:.1?}, save {save:.1?}, total ~{:.1?}",

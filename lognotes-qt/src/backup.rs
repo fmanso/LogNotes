@@ -207,23 +207,17 @@ pub fn restore_database(
     backups: &Path,
 ) -> Result<Restore> {
     if !chosen.is_file() {
-        return Err(Error::Backup(format!(
-            "{} is not a file",
-            chosen.display()
-        )));
+        return Err(Error::Backup(format!("{} is not a file", chosen.display())));
     }
     if same_file(live, chosen) {
-        return Err(Error::Backup("a database cannot be restored over itself".to_string()));
+        return Err(Error::Backup(
+            "a database cannot be restored over itself".to_string(),
+        ));
     }
 
     fs::create_dir_all(backups).map_err(|error| Error::Backup(error.to_string()))?;
-    let stamp = chrono::Local::now()
-        .format("%Y-%m-%dT%H%M%S")
-        .to_string();
-    let pre_restore = backups.join(format!(
-        "pre-restore-{stamp}-{}.db",
-        std::process::id()
-    ));
+    let stamp = chrono::Local::now().format("%Y-%m-%dT%H%M%S").to_string();
+    let pre_restore = backups.join(format!("pre-restore-{stamp}-{}.db", std::process::id()));
 
     if let Some(store) = store {
         store.backup_into(&pre_restore)?;
@@ -331,7 +325,13 @@ mod tests {
 
         let names: Vec<String> = copies(&dir.join("backups"))
             .iter()
-            .map(|copy| copy.path.file_name().expect("copy.path.file_name").to_string_lossy().into_owned())
+            .map(|copy| {
+                copy.path
+                    .file_name()
+                    .expect("copy.path.file_name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
         assert_eq!(names.len(), 2, "{names:?}");
         // The day's copy still sorts first, and the manual one is not mistaken for another day.
@@ -341,6 +341,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / Backup retention is per kind / Daily retention
     #[test]
     fn only_the_newest_week_is_kept() {
         let dir = temp_dir("lognotes-backup-prune");
@@ -355,13 +356,16 @@ mod tests {
         let kept = copies(&backups);
         assert_eq!(kept.len(), DAILY_KEEP);
         assert!(
-            kept.iter().all(|copy| !copy.path.ends_with("lognotes-2026-11-01.db")),
+            kept.iter()
+                .all(|copy| !copy.path.ends_with("lognotes-2026-11-01.db")),
             "the oldest went first: {kept:?}"
         );
 
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / Backup retention is per kind / Manual retention is independent
+    // Scenario: note-storage / Backup retention is per kind / Safety retention
     #[test]
     fn manual_and_safety_copies_have_their_own_pools() {
         let dir = temp_dir("lognotes-backup-pools");
@@ -397,9 +401,10 @@ mod tests {
         assert_eq!(count(CopyKind::PreMigration), SAFETY_KEEP);
         assert_eq!(count(CopyKind::PreRestore), SAFETY_KEEP);
         // A manual burst did not take the daily history with it.
-        assert!(kept
-            .iter()
-            .any(|copy| copy.kind == CopyKind::Daily && copy.path.ends_with("lognotes-2026-11-09.db")));
+        assert!(
+            kept.iter().any(|copy| copy.kind == CopyKind::Daily
+                && copy.path.ends_with("lognotes-2026-11-09.db"))
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -407,7 +412,10 @@ mod tests {
     #[test]
     fn copies_are_classified_by_their_names() {
         assert_eq!(kind_of("lognotes-2026-11-02.db"), Some(CopyKind::Daily));
-        assert_eq!(kind_of("lognotes-2026-11-02T120000.db"), Some(CopyKind::Manual));
+        assert_eq!(
+            kind_of("lognotes-2026-11-02T120000.db"),
+            Some(CopyKind::Manual)
+        );
         assert_eq!(
             kind_of("pre-migration-v2-to-v3-2026-11-02T120000-1.db"),
             Some(CopyKind::PreMigration)
@@ -438,6 +446,7 @@ mod tests {
             .clone()
     }
 
+    // Scenario: note-storage / A backup can be restored from the app / Restore from settings
     #[test]
     fn a_restore_swaps_in_the_chosen_graph_and_keeps_the_old_one() {
         let dir = temp_dir("lognotes-restore-success");
@@ -465,6 +474,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / A backup can be restored from the app / Restore fails
     #[test]
     fn an_unusable_backup_is_refused_before_the_live_files_move() {
         let dir = temp_dir("lognotes-restore-invalid");
@@ -486,6 +496,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / A backup can be restored from the app / Restore after a failed open
     #[test]
     fn an_unopenable_live_file_is_set_aside_before_the_restore() {
         let dir = temp_dir("lognotes-restore-unopenable");
@@ -497,13 +508,17 @@ mod tests {
         let chosen_store = database(&chosen, "restored note");
         drop(chosen_store);
 
-        let prepared = restore_database(None, &live, &chosen, &backups).expect("a prepared restore");
+        let prepared =
+            restore_database(None, &live, &chosen, &backups).expect("a prepared restore");
         let saved = prepared.apply().expect("the swap");
 
         let reopened = Store::open(&live).expect("the restored graph");
         assert_eq!(first_block(&reopened), "restored note");
         assert!(saved.exists(), "the unopenable file was kept aside");
-        assert!(Store::open(&saved).is_err(), "it is still the unopenable file");
+        assert!(
+            Store::open(&saved).is_err(),
+            "it is still the unopenable file"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

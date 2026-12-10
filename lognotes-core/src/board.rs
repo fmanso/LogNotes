@@ -8,8 +8,7 @@ use crate::markdown;
 use crate::model::Marker;
 
 /// The document a board starts with. Excalidraw writes the same shape when it saves an empty canvas.
-pub const EMPTY_DOCUMENT: &str =
-    r#"{"type":"excalidraw","version":2,"elements":[],"appState":{}}"#;
+pub const EMPTY_DOCUMENT: &str = r#"{"type":"excalidraw","version":2,"elements":[],"appState":{}}"#;
 
 /// One board row: the page identity plus the canvas document.
 #[derive(Debug, Clone, PartialEq)]

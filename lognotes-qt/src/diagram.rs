@@ -104,7 +104,10 @@ fn cache_dir() -> std::path::PathBuf {
 }
 
 fn file_url(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/").replace(' ', "%20");
+    let text = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace(' ', "%20");
     if text.starts_with('/') {
         format!("file://{text}")
     } else {
@@ -139,11 +142,18 @@ mod tests {
         let text = "```mermaid\ngraph TD\n  A --> B\n```";
 
         let first = diagrams.for_text(text, "light").expect("a mermaid fence");
-        assert!(first.error.is_empty(), "expected a diagram, got {}", first.error);
+        assert!(
+            first.error.is_empty(),
+            "expected a diagram, got {}",
+            first.error
+        );
         assert!(first.source.starts_with("file://"), "got {}", first.source);
 
         let again = diagrams.for_text(text, "light").expect("a mermaid fence");
-        assert_eq!(again.source, first.source, "the same code draws the same file");
+        assert_eq!(
+            again.source, first.source,
+            "the same code draws the same file"
+        );
     }
 
     #[test]
@@ -154,7 +164,11 @@ mod tests {
             .expect("a mermaid fence");
 
         assert!(drawn.source.is_empty());
-        assert!(drawn.error.starts_with("diagram error: "), "got {}", drawn.error);
+        assert!(
+            drawn.error.starts_with("diagram error: "),
+            "got {}",
+            drawn.error
+        );
         assert!(!drawn.error.contains('\n'));
     }
 
@@ -163,23 +177,36 @@ mod tests {
         // The moment ```mermaid is typed the fence is a fence with nothing in it — the debounce will
         // render that, long before a person has typed a single line of diagram.
         let mut diagrams = Diagrams::default();
-        let drawn = diagrams.for_text("```mermaid", "light").expect("a mermaid fence");
+        let drawn = diagrams
+            .for_text("```mermaid", "light")
+            .expect("a mermaid fence");
 
         assert!(drawn.source.is_empty());
-        assert!(drawn.error.starts_with("diagram error: "), "got {:?}", drawn.error);
+        assert!(
+            drawn.error.starts_with("diagram error: "),
+            "got {:?}",
+            drawn.error
+        );
     }
 
     #[test]
     fn ordinary_code_is_not_a_diagram() {
         let mut diagrams = Diagrams::default();
 
-        assert!(diagrams.for_text("```rust\nfn main() {}\n```", "light").is_none());
+        assert!(
+            diagrams
+                .for_text("```rust\nfn main() {}\n```", "light")
+                .is_none()
+        );
         assert!(diagrams.for_text("just a note", "light").is_none());
     }
 
     #[test]
     fn the_url_is_one_qt_can_load() {
         assert_eq!(file_url(Path::new("/tmp/a b.svg")), "file:///tmp/a%20b.svg");
-        assert_eq!(file_url(Path::new("C:\\Temp\\a.svg")), "file:///C:/Temp/a.svg");
+        assert_eq!(
+            file_url(Path::new("C:\\Temp\\a.svg")),
+            "file:///C:/Temp/a.svg"
+        );
     }
 }

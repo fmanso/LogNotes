@@ -75,6 +75,8 @@ mod ffi {
         fn lognotes_run_web(script: &QString) -> bool;
         #[rust_name = "named_string"]
         fn lognotes_named_string(name: &QString, property: &QString) -> QString;
+        #[rust_name = "named_bool"]
+        fn lognotes_named_bool(name: &QString, property: &QString) -> bool;
     }
 }
 

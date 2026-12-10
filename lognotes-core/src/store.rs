@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{Days, Local, NaiveDate, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::ai::{MAX_DEPTH, MAX_NODES};
 use crate::board::{self, Board, CardBlock};
@@ -287,7 +287,6 @@ struct BoardCapture {
     board: Option<Board>,
 }
 
-
 #[derive(Debug, Clone)]
 struct PageRecord {
     id: i64,
@@ -413,9 +412,9 @@ impl Store {
     /// block can link to. A day nobody wrote has no row and so cannot be found this way: scrolling the
     /// column is what reaches it.
     pub fn pages(&self) -> Result<Vec<Page>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, name_key, kind, journal_date FROM page ORDER BY name_key",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, name_key, kind, journal_date FROM page ORDER BY name_key")?;
         let pages = stmt
             .query_map([], read_page)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -612,8 +611,7 @@ impl Store {
                 if anchor.page_id != page_id {
                     return Err(Error::NotFound(after_id));
                 }
-                let next =
-                    self.next_sibling_key(page_id, anchor.parent_id, &anchor.order_key)?;
+                let next = self.next_sibling_key(page_id, anchor.parent_id, &anchor.order_key)?;
                 (anchor.parent_id, Some(anchor.order_key), next)
             }
             None => {
@@ -855,7 +853,10 @@ impl Store {
                         depth: 0,
                         order_key: row.get(2)?,
                         content: row.get(3)?,
-                        marker: row.get::<_, Option<String>>(4)?.as_deref().and_then(Marker::parse),
+                        marker: row
+                            .get::<_, Option<String>>(4)?
+                            .as_deref()
+                            .and_then(Marker::parse),
                         scheduled_date: scheduled.clone(),
                         collapsed: row.get(6)?,
                         child_count: 0,
@@ -894,7 +895,12 @@ impl Store {
     /// FTS5's bm25 over `block_fts` — the index exists for exactly this — and queried as a phrase with a
     /// prefix on its last word, so a half-typed word already matches. Both are capped: this feeds a list,
     /// not an archive.
-    pub fn search(&self, query: &str, page_limit: usize, block_limit: usize) -> Result<SearchResults> {
+    pub fn search(
+        &self,
+        query: &str,
+        page_limit: usize,
+        block_limit: usize,
+    ) -> Result<SearchResults> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Ok(SearchResults::default());
@@ -991,9 +997,11 @@ impl Store {
     pub fn is_favourite(&self, page_id: i64) -> Result<bool> {
         let favourite: Option<i64> = self
             .conn
-            .query_row("SELECT favourite FROM page WHERE id = ?1", [page_id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT favourite FROM page WHERE id = ?1",
+                [page_id],
+                |row| row.get(0),
+            )
             .optional()?;
         Ok(favourite.unwrap_or(0) != 0)
     }
@@ -1161,7 +1169,10 @@ impl Store {
                 let (parent_id, last_key) = if depth == 0 {
                     (None, last_top_key(&tx, page_id)?)
                 } else {
-                    match (0..depth).rev().find(|level| last_at_depth.contains_key(level)) {
+                    match (0..depth)
+                        .rev()
+                        .find(|level| last_at_depth.contains_key(level))
+                    {
                         Some(level) => {
                             let parent = last_at_depth[&level];
                             (Some(parent), last_child_key(&tx, parent)?)
@@ -1327,7 +1338,12 @@ impl Store {
             .unwrap_or_default();
         let last_consolidated = digest_blocks
             .iter()
-            .find(|block| block.content.trim_start().starts_with(project::LAST_CONSOLIDATED_PREFIX))
+            .find(|block| {
+                block
+                    .content
+                    .trim_start()
+                    .starts_with(project::LAST_CONSOLIDATED_PREFIX)
+            })
             .and_then(|block| project::first_date_link(&block.content));
         let digest_ids: HashSet<i64> = digest_root
             .map(|root| {
@@ -1353,7 +1369,9 @@ impl Store {
         let effective_since = if full {
             None
         } else {
-            since.map(str::to_string).or_else(|| last_consolidated.clone())
+            since
+                .map(str::to_string)
+                .or_else(|| last_consolidated.clone())
         };
         let all_sources = self.project_sources(page.id)?;
         let latest_day = all_sources.iter().map(|source| source.day.clone()).max();
@@ -1426,14 +1444,18 @@ impl Store {
             .map(|root| descendants_of(&blocks, root.id))
             .unwrap_or_default()
             .iter()
-            .find(|block| block.content.trim_start().starts_with(project::LAST_CONSOLIDATED_PREFIX))
+            .find(|block| {
+                block
+                    .content
+                    .trim_start()
+                    .starts_with(project::LAST_CONSOLIDATED_PREFIX)
+            })
             .and_then(|block| project::first_date_link(&block.content));
         let source_days = self.source_days(page.id, previous_last.as_deref(), &request.through)?;
 
         let new_tasks = self.new_agent_tasks(page.id, &request.tasks_to_create)?;
         let updates = self.closable_agent_tasks(&request.task_updates)?;
-        let has_digest_content =
-            !request.brief.is_empty() || !request.timeline_entries.is_empty();
+        let has_digest_content = !request.brief.is_empty() || !request.timeline_entries.is_empty();
         if !has_digest_content && new_tasks.is_empty() && updates.is_empty() {
             return Ok(ConsolidationResult {
                 applied: false,
@@ -1454,7 +1476,11 @@ impl Store {
         let children = direct_children(&tx, digest_id)?;
         let last_id = children
             .iter()
-            .find(|(_, content, _)| content.trim_start().starts_with(project::LAST_CONSOLIDATED_PREFIX))
+            .find(|(_, content, _)| {
+                content
+                    .trim_start()
+                    .starts_with(project::LAST_CONSOLIDATED_PREFIX)
+            })
             .map(|(id, _, _)| *id);
         let timeline_id = children
             .iter()
@@ -1464,7 +1490,9 @@ impl Store {
         for (id, content, _) in &children {
             let keep = Some(*id) == last_id
                 || Some(*id) == timeline_id
-                || content.trim_start().starts_with(project::LAST_CONSOLIDATED_PREFIX)
+                || content
+                    .trim_start()
+                    .starts_with(project::LAST_CONSOLIDATED_PREFIX)
                 || content.trim() == project::TIMELINE_HEADING;
             if !keep {
                 inverses.push(apply_action(&tx, &Action::Delete { block_id: *id })?);
@@ -1481,13 +1509,9 @@ impl Store {
                 update_block_content(&tx, id, &last_content, &mut inverses)?;
                 id
             }
-            None => insert_digest_child_at_start(
-                &tx,
-                page.id,
-                digest_id,
-                &last_content,
-                &mut inverses,
-            )?,
+            None => {
+                insert_digest_child_at_start(&tx, page.id, digest_id, &last_content, &mut inverses)?
+            }
         };
         let last_key = block_record(&tx, last_id)?.order_key;
 
@@ -1530,11 +1554,7 @@ impl Store {
             &request.brief.current_state,
             &mut previous_key,
         )?;
-        insert_brief_section(
-            "### Decisions",
-            &request.brief.decisions,
-            &mut previous_key,
-        )?;
+        insert_brief_section("### Decisions", &request.brief.decisions, &mut previous_key)?;
         insert_brief_section(
             "### Open questions",
             &request.brief.open_questions,
@@ -1559,18 +1579,13 @@ impl Store {
                 for duplicate in matches.drain(1..) {
                     inverses.push(apply_action(
                         &tx,
-                        &Action::Delete { block_id: duplicate },
+                        &Action::Delete {
+                            block_id: duplicate,
+                        },
                     )?);
                 }
             } else {
-                append_child(
-                    &tx,
-                    page.id,
-                    timeline_id,
-                    &content,
-                    None,
-                    &mut inverses,
-                )?;
+                append_child(&tx, page.id, timeline_id, &content, None, &mut inverses)?;
             }
         }
 
@@ -1651,7 +1666,11 @@ impl Store {
         }
 
         let mut sources = Vec::new();
-        for day in refs.iter().map(|(_, _, day)| day.clone()).collect::<HashSet<_>>() {
+        for day in refs
+            .iter()
+            .map(|(_, _, day)| day.clone())
+            .collect::<HashSet<_>>()
+        {
             let day_refs: Vec<(i64, i64)> = refs
                 .iter()
                 .filter(|(_, _, d)| *d == day)
@@ -1775,7 +1794,9 @@ impl Store {
                 block_id,
                 text: content.clone(),
                 marker: marker.as_deref().and_then(Marker::parse),
-                source_day: journal_date.clone().or_else(|| project::first_date_link(&content)),
+                source_day: journal_date
+                    .clone()
+                    .or_else(|| project::first_date_link(&content)),
                 page_name,
                 journal_date,
                 agent_owned: false,
@@ -1815,10 +1836,7 @@ impl Store {
                     continue;
                 }
                 if let Some(day) = project::first_date_link(&block.content) {
-                    existing.insert((
-                        day,
-                        project::normalized_task_text(&block.content),
-                    ));
+                    existing.insert((day, project::normalized_task_text(&block.content)));
                 }
             }
         }
@@ -2069,9 +2087,11 @@ impl Store {
 }
 
 fn next_block_id_on(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row("SELECT IFNULL(MAX(id), 0) + 1 FROM block", [], |row| {
-        row.get(0)
-    })?)
+    Ok(
+        conn.query_row("SELECT IFNULL(MAX(id), 0) + 1 FROM block", [], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 fn last_top_key(conn: &Connection, page_id: i64) -> Result<Option<String>> {
@@ -2147,8 +2167,7 @@ fn rewrite_page_links(content: &str, old_key: &str, new_name: &str) -> Option<St
         .links
         .iter()
         .filter(|link| {
-            matches!(link.kind, LinkKind::Page | LinkKind::Tag)
-                && page_key(&link.target) == old_key
+            matches!(link.kind, LinkKind::Page | LinkKind::Tag) && page_key(&link.target) == old_key
         })
         .collect();
     if matches.is_empty() {
@@ -2204,7 +2223,10 @@ fn page_block_records(conn: &Connection, page_id: i64) -> Result<Vec<BlockRecord
             parent_id: row.get(2)?,
             order_key: row.get(3)?,
             content: row.get(4)?,
-            marker: row.get::<_, Option<String>>(5)?.as_deref().and_then(Marker::parse),
+            marker: row
+                .get::<_, Option<String>>(5)?
+                .as_deref()
+                .and_then(Marker::parse),
             scheduled_date: row.get(6)?,
             collapsed: row.get(7)?,
             created_at: row.get(8)?,
@@ -2251,9 +2273,11 @@ fn ensure_page_on(conn: &Connection, name: &str) -> Result<i64> {
 fn ensure_journal_page_on(conn: &Connection, date: &str) -> Result<i64> {
     ensure_date(date)?;
     if let Some(id) = conn
-        .query_row("SELECT id FROM page WHERE journal_date = ?1", [date], |row| {
-            row.get::<_, i64>(0)
-        })
+        .query_row(
+            "SELECT id FROM page WHERE journal_date = ?1",
+            [date],
+            |row| row.get::<_, i64>(0),
+        )
         .optional()?
     {
         return Ok(id);
@@ -2271,9 +2295,11 @@ fn ensure_journal_page_on(conn: &Connection, date: &str) -> Result<i64> {
 /// transaction, so the derived state can never lag the text it came from.
 fn reindex(conn: &Connection, block_id: i64) -> Result<()> {
     let content: Option<String> = conn
-        .query_row("SELECT content FROM block WHERE id = ?1", [block_id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT content FROM block WHERE id = ?1",
+            [block_id],
+            |row| row.get(0),
+        )
         .optional()?;
     let Some(content) = content else {
         return Ok(());
@@ -2361,9 +2387,11 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
     match action {
         Action::SetContent { block_id, content } => {
             let old: String = conn
-                .query_row("SELECT content FROM block WHERE id = ?1", [block_id], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT content FROM block WHERE id = ?1",
+                    [block_id],
+                    |row| row.get(0),
+                )
                 .optional()?
                 .ok_or(Error::NotFound(*block_id))?;
             conn.execute(
@@ -2399,9 +2427,7 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
             restore_capture(conn, capture)?;
             records
                 .first()
-                .map(|first| Action::Delete {
-                    block_id: first.id,
-                })
+                .map(|first| Action::Delete { block_id: first.id })
                 .ok_or(Error::NotFound(0))
         }
         Action::SetPosition {
@@ -2433,9 +2459,11 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
         }
         Action::SetMarker { block_id, marker } => {
             let old: Option<String> = conn
-                .query_row("SELECT marker FROM block WHERE id = ?1", [block_id], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT marker FROM block WHERE id = ?1",
+                    [block_id],
+                    |row| row.get(0),
+                )
                 .optional()?
                 .ok_or(Error::NotFound(*block_id))?;
             conn.execute(
@@ -2476,9 +2504,11 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
             let mut old_contents = Vec::with_capacity(changes.len());
             for (block_id, _) in changes {
                 let old: String = conn
-                    .query_row("SELECT content FROM block WHERE id = ?1", [block_id], |row| {
-                        row.get(0)
-                    })
+                    .query_row(
+                        "SELECT content FROM block WHERE id = ?1",
+                        [block_id],
+                        |row| row.get(0),
+                    )
                     .optional()?
                     .ok_or(Error::NotFound(*block_id))?;
                 old_contents.push((*block_id, old));
@@ -2691,11 +2721,7 @@ fn card_block(
         .optional()?)
 }
 
-fn capture_page(
-    conn: &Connection,
-    page_id: i64,
-    _blocks: &[BlockRecord],
-) -> Result<BoardCapture> {
+fn capture_page(conn: &Connection, page_id: i64, _blocks: &[BlockRecord]) -> Result<BoardCapture> {
     Ok(BoardCapture {
         board: read_board(conn, page_id)?,
     })
@@ -2721,7 +2747,10 @@ fn block_record(conn: &Connection, id: i64) -> Result<BlockRecord> {
                 parent_id: row.get(2)?,
                 order_key: row.get(3)?,
                 content: row.get(4)?,
-                marker: row.get::<_, Option<String>>(5)?.as_deref().and_then(Marker::parse),
+                marker: row
+                    .get::<_, Option<String>>(5)?
+                    .as_deref()
+                    .and_then(Marker::parse),
                 scheduled_date: row.get(6)?,
                 collapsed: row.get(7)?,
                 created_at: row.get(8)?,
@@ -2734,7 +2763,8 @@ fn block_record(conn: &Connection, id: i64) -> Result<BlockRecord> {
 }
 
 /// A block and its descendants, parents before children so they can be re-inserted in order.
-fn subtree(conn: &Connection, root: i64) -> Result<Vec<BlockRecord>> {    let mut out = Vec::new();
+fn subtree(conn: &Connection, root: i64) -> Result<Vec<BlockRecord>> {
+    let mut out = Vec::new();
     let mut pending = vec![root];
     while let Some(id) = pending.pop() {
         out.push(block_record(conn, id)?);
@@ -2828,7 +2858,12 @@ fn validate_consolidation_text(request: &ConsolidationRequest, page: &Page) -> R
                 "a timeline entry is later than the through date".to_string(),
             ));
         }
-        check_consolidation_item(&entry.text, std::slice::from_ref(&entry.date), page, &mut size)?;
+        check_consolidation_item(
+            &entry.text,
+            std::slice::from_ref(&entry.date),
+            page,
+            &mut size,
+        )?;
     }
     for task in &request.tasks_to_create {
         size += task.text.len() + task.source_day.len();
@@ -2887,11 +2922,7 @@ fn contains_self_link(text: &str, page: &Page) -> bool {
     })
 }
 
-fn ensure_digest_root(
-    conn: &Connection,
-    page_id: i64,
-    inverses: &mut Vec<Action>,
-) -> Result<i64> {
+fn ensure_digest_root(conn: &Connection, page_id: i64, inverses: &mut Vec<Action>) -> Result<i64> {
     let mut stmt = conn.prepare(
         "SELECT id FROM block
          WHERE page_id = ?1 AND parent_id IS NULL AND trim(content) = ?2
@@ -3129,10 +3160,9 @@ fn find_or_create_agent_task_root(
          ORDER BY b.order_key",
     )?;
     let mut roots = stmt
-        .query_map(
-            params![page_id, project::AGENT_PREFIX, project_id],
-            |row| row.get::<_, i64>(0),
-        )?
+        .query_map(params![page_id, project::AGENT_PREFIX, project_id], |row| {
+            row.get::<_, i64>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if roots.len() > 1 {
         return Err(Error::InvalidConsolidation(
@@ -3154,20 +3184,14 @@ fn find_or_create_agent_task_root(
         .optional()?;
     let key = key_between(None, first.as_deref())?;
     let content = format!("{} [[{project_name}]] tasks", project::AGENT_PREFIX);
-    insert_block_at(
-        conn,
-        page_id,
-        None,
-        &key,
-        &content,
-        None,
-        None,
-        inverses,
-    )
+    insert_block_at(conn, page_id, None, &key, &content, None, None, inverses)
 }
 
-
-fn blocks_of_page(conn: &Connection, page_id: i64, include_collapsed: bool) -> Result<Vec<BlockRow>> {
+fn blocks_of_page(
+    conn: &Connection,
+    page_id: i64,
+    include_collapsed: bool,
+) -> Result<Vec<BlockRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, parent_id, order_key, content, marker, scheduled_date, collapsed
          FROM block WHERE page_id = ?1 ORDER BY order_key",
@@ -3222,7 +3246,14 @@ fn push_rows(
             child_count,
         });
         if include_collapsed || !row.6 {
-            push_rows(raw, by_parent, Some(row.0), depth + 1, include_collapsed, out);
+            push_rows(
+                raw,
+                by_parent,
+                Some(row.0),
+                depth + 1,
+                include_collapsed,
+                out,
+            );
         }
     }
 }
@@ -3290,6 +3321,7 @@ mod tests {
     use super::*;
     use crate::export::{Bullet, ParsedPage};
 
+    // Scenario: markdown-portability / Import is one atomic action / A write fails
     #[test]
     fn an_import_that_fails_while_writing_leaves_the_graph_unchanged() {
         let mut store = Store::open_in_memory().expect("a store");

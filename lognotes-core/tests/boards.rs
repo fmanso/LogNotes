@@ -24,17 +24,14 @@ fn board(store: &mut Store, name: &str) -> i64 {
     store.create_board(name).expect("a board").id
 }
 
-
 fn temp_database(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "lognotes-boards-{name}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("lognotes-boards-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
     dir.join("lognotes.db")
 }
 
+// Scenario: whiteboard-canvas / A named page can become a board / Create a board
 #[test]
 fn a_free_name_creates_a_page_and_its_board() {
     let mut store = store();
@@ -45,6 +42,8 @@ fn a_free_name_creates_a_page_and_its_board() {
     assert_eq!(row.background, "grid");
 }
 
+// Scenario: whiteboard-canvas / A named page can become a board / Journal day refused
+// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Journal day
 #[test]
 fn a_board_page_is_not_a_board_on_a_journal_day() {
     let mut store = store();
@@ -56,15 +55,14 @@ fn a_board_page_is_not_a_board_on_a_journal_day() {
     assert!(store.board_of_page(day).expect("a lookup").is_none());
 }
 
+// Scenario: whiteboard-canvas / The board is one Excalidraw document / Save and reopen
 #[test]
 fn the_document_round_trips_and_refuses_unreadable_json() {
     let path = temp_database("document");
     let mut store = Store::open(&path).expect("a store");
     let page = board(&mut store, "Auth flow");
     let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"a","type":"rectangle"}],"appState":{}}"#;
-    store
-        .save_board_document(page, document)
-        .expect("a save");
+    store.save_board_document(page, document).expect("a save");
     assert_eq!(store.board_document(page).expect("a read"), document);
 
     assert!(matches!(
@@ -84,6 +82,10 @@ fn the_document_round_trips_and_refuses_unreadable_json() {
     let _ = std::fs::remove_dir_all(path.parent().expect("a folder"));
 }
 
+// Scenario: whiteboard-cards / A card's text comes from a block / Markdown and mermaid
+// Scenario: whiteboard-cards / A block card updates without a document save / Missing block
+// Scenario: whiteboard-cards / A block card updates without a document save / Undo the block delete
+// Scenario: whiteboard-portability / Import preserves board-only canvas data / Missing portal source
 #[test]
 fn a_card_reads_the_canonical_block_and_a_gone_block_is_missing() {
     let mut store = store();
@@ -118,32 +120,26 @@ fn a_card_reads_the_canonical_block_and_a_gone_block_is_missing() {
 
     // Deleting the block leaves the id alone and makes the card missing; undo brings it back.
     store.delete_block(todo).expect("a delete");
-    assert!(
-        store
-            .board_blocks(&[todo], &ink())
-            .expect("a block map")[0]
-            .is_none()
-    );
+    assert!(store.board_blocks(&[todo], &ink()).expect("a block map")[0].is_none());
     store.undo().expect("an undo");
-    assert!(
-        store
-            .board_blocks(&[todo], &ink())
-            .expect("a block map")[0]
-            .is_some()
-    );
+    assert!(store.board_blocks(&[todo], &ink()).expect("a block map")[0].is_some());
 
     // The board page owns no card by accident: its document stays empty.
-    assert_eq!(store.board_document(page).expect("a document"), EMPTY_DOCUMENT);
+    assert_eq!(
+        store.board_document(page).expect("a document"),
+        EMPTY_DOCUMENT
+    );
 }
 
+// Scenario: whiteboard-canvas / The board is one Excalidraw document / Page delete and undo
+// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Delete a board
 #[test]
 fn deleting_a_board_page_and_undoing_restores_the_document() {
     let mut store = store();
     let page = board(&mut store, "Auth flow");
-    let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"stroke"}],"appState":{}}"#;
-    store
-        .save_board_document(page, document)
-        .expect("a save");
+    let document =
+        r#"{"type":"excalidraw","version":2,"elements":[{"id":"stroke"}],"appState":{}}"#;
+    store.save_board_document(page, document).expect("a save");
 
     store.delete_page(page).expect("a delete");
     assert!(store.page(page).is_err());
@@ -151,4 +147,75 @@ fn deleting_a_board_page_and_undoing_restores_the_document() {
 
     assert_eq!(store.page(page).expect("the page").name, "Auth flow");
     assert_eq!(store.board_document(page).expect("the document"), document);
+}
+
+// Scenario: whiteboard-canvas / A named page can become a board / Convert a page
+// Scenario: whiteboard-canvas / A board opens on its canvas / Owned cards
+#[test]
+fn converting_a_page_keeps_its_blocks_in_the_outline_and_opens_empty() {
+    let mut store = store();
+    let page = store.ensure_page("Auth flow").expect("a page");
+    let block = store.insert_block(page, None, "Login").expect("a block");
+
+    let board = board(&mut store, "Auth flow");
+
+    let blocks = store.page_blocks(page).expect("blocks");
+    assert_eq!(blocks.len(), 1, "the page keeps its outline");
+    assert_eq!(blocks[0].id, block);
+    assert_eq!(
+        store.board_document(board).expect("a document"),
+        EMPTY_DOCUMENT
+    );
+}
+
+// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Rename a board
+#[test]
+fn renaming_a_board_keeps_its_document() {
+    let mut store = store();
+    let page = board(&mut store, "Auth flow");
+    let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"x"}],"appState":{}}"#;
+    store
+        .save_board_document(page, document)
+        .expect("a document");
+
+    store.rename_page(page, "Login flow").expect("a rename");
+
+    let renamed = store
+        .page_by_name("Login flow")
+        .expect("a lookup")
+        .expect("the renamed page");
+    assert_eq!(
+        store.board_document(renamed.id).expect("the document"),
+        document
+    );
+}
+
+// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Cards on another board
+// Scenario: whiteboard-portability / A board document round-trips within LogNotes / Different graph
+#[test]
+fn deleting_a_board_is_allowed_while_another_board_holds_a_card() {
+    let mut store = store();
+    let auth = board(&mut store, "Auth flow");
+    let other = board(&mut store, "Other");
+    let block = store.insert_block(auth, None, "Login").expect("a block");
+    let document = format!(
+        r#"{{"type":"excalidraw","version":2,"elements":[{{"id":"c","type":"embeddable","link":"lognotes://block/{block}","customData":{{"blockId":{block}}}}}],"appState":{{}}}}"#
+    );
+    store
+        .save_board_document(other, &document)
+        .expect("a document");
+
+    store
+        .delete_page(auth)
+        .expect("a card is not a block_link reference");
+    assert!(
+        store.board_blocks(&[block], &ink()).expect("a block map")[0].is_none(),
+        "the card on the other board is now missing"
+    );
+
+    store.undo().expect("an undo");
+    assert!(
+        store.board_blocks(&[block], &ink()).expect("a block map")[0].is_some(),
+        "the restored block reads again"
+    );
 }

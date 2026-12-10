@@ -1,4 +1,3 @@
-
 use chrono::{Days, Local, NaiveDate};
 use lognotes_core::project::{
     AGENT_PREFIX, DIGEST_HEADING, LAST_CONSOLIDATED_PREFIX, TIMELINE_HEADING,
@@ -87,12 +86,26 @@ fn request(through: &str, older: &str) -> ConsolidationRequest {
     }
 }
 
+// Scenario: agent-tasks / Agent task subtrees are excluded from consolidation / Project-linked task root
+// Scenario: project-digest / Project context comes from explicit journal references / A root with children
+// Scenario: project-digest / Project context comes from explicit journal references / A nested root
+// Scenario: project-digest / Project context comes from explicit journal references / The project page
+// Scenario: project-digest / Project context comes from explicit journal references / Agent tasks
+// Scenario: project-digest / Project context comes from explicit journal references / Plain mention
+// Scenario: project-digest / Nothing new is not invented work / Full re-synthesis
+// Scenario: project-digest / Human notes are context, never a write target / Human notes inform the brief
 #[test]
 fn context_has_roots_children_and_framing_but_not_self_agent_or_mentions() {
     let (mut store, project, older, newer) = setup_project();
 
-    let older_page = store.journal_page(&older).expect("store.journal_page").expect("the journal page exists").id;
-    let morning = store.insert_block(older_page, None, "Morning").expect("store.insert_block");
+    let older_page = store
+        .journal_page(&older)
+        .expect("store.journal_page")
+        .expect("the journal page exists")
+        .id;
+    let morning = store
+        .insert_block(older_page, None, "Morning")
+        .expect("store.insert_block");
     let nested = child(
         &mut store,
         older_page,
@@ -102,13 +115,17 @@ fn context_has_roots_children_and_framing_but_not_self_agent_or_mentions() {
     child(&mut store, older_page, nested, "nested detail");
 
     let mention_day = day(0);
-    let mention_page = store.ensure_journal_page(&mention_day).expect("store.ensure_journal_page");
+    let mention_page = store
+        .ensure_journal_page(&mention_day)
+        .expect("store.ensure_journal_page");
     store
         .insert_block(mention_page, None, "Project Alpha is nice")
         .expect("insert_block");
 
     let task_day = day(0);
-    let task_page = store.ensure_journal_page(&task_day).expect("store.ensure_journal_page");
+    let task_page = store
+        .ensure_journal_page(&task_day)
+        .expect("store.ensure_journal_page");
     let task_root = store
         .insert_block(
             task_page,
@@ -117,13 +134,17 @@ fn context_has_roots_children_and_framing_but_not_self_agent_or_mentions() {
         )
         .expect("insert_block");
     let task = child(&mut store, task_page, task_root, "TODO review cache");
-    store.set_marker(task, Some(Marker::Todo)).expect("store.set_marker");
+    store
+        .set_marker(task, Some(Marker::Todo))
+        .expect("store.set_marker");
 
     store
         .insert_block(project, None, "[[Project Alpha]] self mention")
         .expect("insert_block");
 
-    let context = store.project_context("Project Alpha", None, false).expect("store.project_context");
+    let context = store
+        .project_context("Project Alpha", None, false)
+        .expect("store.project_context");
     assert!(!context.digest.exists);
     assert_eq!(context.sources.len(), 3);
     assert!(context.sources.iter().any(|source| {
@@ -177,10 +198,13 @@ fn context_has_roots_children_and_framing_but_not_self_agent_or_mentions() {
     assert_eq!(full.sources.len(), 3);
 }
 
+// Scenario: project-digest / A project page has one agent-owned digest section / Ambiguous section
 #[test]
 fn digest_section_exposes_last_date_and_hides_from_human_notes() {
     let (mut store, project, older, _) = setup_project();
-    let digest = store.insert_block(project, None, DIGEST_HEADING).expect("store.insert_block");
+    let digest = store
+        .insert_block(project, None, DIGEST_HEADING)
+        .expect("store.insert_block");
     let last = child(
         &mut store,
         project,
@@ -197,7 +221,9 @@ fn digest_section_exposes_last_date_and_hides_from_human_notes() {
         &format!("{older}: something [[{older}]]"),
     );
 
-    let context = store.project_context("Project Alpha", None, false).expect("store.project_context");
+    let context = store
+        .project_context("Project Alpha", None, false)
+        .expect("store.project_context");
     assert!(context.digest.exists);
     assert_eq!(context.digest.block_id, Some(digest));
     assert_eq!(
@@ -227,8 +253,12 @@ fn digest_section_exposes_last_date_and_hides_from_human_notes() {
             .any(|note| note.content == "A current fact")
     );
 
-    store.set_collapsed(digest, true).expect("store.set_collapsed");
-    let folded = store.project_context("Project Alpha", None, false).expect("store.project_context");
+    store
+        .set_collapsed(digest, true)
+        .expect("store.set_collapsed");
+    let folded = store
+        .project_context("Project Alpha", None, false)
+        .expect("store.project_context");
     assert!(
         folded
             .digest
@@ -237,7 +267,9 @@ fn digest_section_exposes_last_date_and_hides_from_human_notes() {
             .any(|block| block.content == "A current fact")
     );
 
-    store.insert_block(project, None, DIGEST_HEADING).expect("store.insert_block");
+    store
+        .insert_block(project, None, DIGEST_HEADING)
+        .expect("store.insert_block");
     assert!(matches!(
         store.project_context("Project Alpha", None, false),
         Err(Error::InvalidConsolidation(_))
@@ -247,18 +279,31 @@ fn digest_section_exposes_last_date_and_hides_from_human_notes() {
 #[test]
 fn a_malformed_last_consolidated_date_is_treated_as_absent() {
     let (mut store, project, _older, _) = setup_project();
-    let digest = store.insert_block(project, None, DIGEST_HEADING).expect("store.insert_block");
+    let digest = store
+        .insert_block(project, None, DIGEST_HEADING)
+        .expect("store.insert_block");
     child(
         &mut store,
         project,
         digest,
         &format!("{LAST_CONSOLIDATED_PREFIX} not-a-date"),
     );
-    let context = store.project_context("Project Alpha", None, false).expect("store.project_context");
+    let context = store
+        .project_context("Project Alpha", None, false)
+        .expect("store.project_context");
     assert!(context.digest.exists);
     assert_eq!(context.digest.last_consolidated, None);
 }
 
+// Scenario: agent-tasks / Agent tasks live in a marked block on today's journal / First task of the day
+// Scenario: agent-tasks / Agent tasks carry provenance / Task from a past day
+// Scenario: agent-tasks / Agent tasks are unscheduled / Task creation
+// Scenario: agent-tasks / Task changes are one undoable action / Undo tasks
+// Scenario: project-digest / A project page has one agent-owned digest section / First consolidation
+// Scenario: project-digest / Consolidated claims carry source days / A decision
+// Scenario: project-digest / Consolidated claims carry source days / A timeline entry
+// Scenario: project-digest / Consolidation is validated and reports its result / Successful result
+// Scenario: project-digest / Human notes are context, never a write target / Human notes survive
 #[test]
 fn consolidation_writes_digest_tasks_and_one_undo() {
     let (mut store, project, older, _) = setup_project();
@@ -271,7 +316,9 @@ fn consolidation_writes_digest_tasks_and_one_undo() {
     assert_eq!(result.tasks_closed, 0);
     assert!(result.source_days.contains(&older));
 
-    let page = store.page_blocks_all(project).expect("store.page_blocks_all");
+    let page = store
+        .page_blocks_all(project)
+        .expect("store.page_blocks_all");
     let digest = page
         .iter()
         .find(|block| block.content == DIGEST_HEADING)
@@ -305,8 +352,13 @@ fn consolidation_writes_digest_tasks_and_one_undo() {
         .expect("the human note");
     assert_eq!(human.depth, 0);
 
-    let today_page = store.journal_page(&through).expect("store.journal_page").expect("today's page");
-    let today_blocks = store.page_blocks_all(today_page.id).expect("store.page_blocks_all");
+    let today_page = store
+        .journal_page(&through)
+        .expect("store.journal_page")
+        .expect("today's page");
+    let today_blocks = store
+        .page_blocks_all(today_page.id)
+        .expect("store.page_blocks_all");
     let task_root = today_blocks
         .iter()
         .find(|block| block.content == "[agent] [[Project Alpha]] tasks")
@@ -321,7 +373,9 @@ fn consolidation_writes_digest_tasks_and_one_undo() {
     assert!(task.content.contains(&format!("[[{older}]]")));
 
     assert!(store.undo().expect("store.undo"));
-    let after_undo = store.page_blocks_all(project).expect("store.page_blocks_all");
+    let after_undo = store
+        .page_blocks_all(project)
+        .expect("store.page_blocks_all");
     assert!(
         !after_undo
             .iter()
@@ -332,30 +386,47 @@ fn consolidation_writes_digest_tasks_and_one_undo() {
             .iter()
             .any(|block| block.content == "Keep this human note")
     );
-    let tasks_after_undo = store.page_blocks_all(today_page.id).expect("store.page_blocks_all");
+    let tasks_after_undo = store
+        .page_blocks_all(today_page.id)
+        .expect("store.page_blocks_all");
     assert!(tasks_after_undo.is_empty());
     let _ = digest;
 }
 
+// Scenario: agent-tasks / Agent tasks live in a marked block on today's journal / More tasks later that day
+// Scenario: agent-tasks / Agent tasks are deduplicated across days / Re-running a consolidation
+// Scenario: project-digest / A project page has one agent-owned digest section / Later consolidation
+// Scenario: project-digest / The digest separates a living brief from a timeline / Re-running the same day
 #[test]
 fn repeat_consolidation_does_not_duplicate_timeline_or_tasks() {
     let (mut store, project, older, _) = setup_project();
     let through = today().format("%Y-%m-%d").to_string();
     let req = request(&through, &older);
-    store.apply_consolidation(&req).expect("store.apply_consolidation");
-    let second = store.apply_consolidation(&req).expect("store.apply_consolidation");
+    store
+        .apply_consolidation(&req)
+        .expect("store.apply_consolidation");
+    let second = store
+        .apply_consolidation(&req)
+        .expect("store.apply_consolidation");
     assert_eq!(second.tasks_created, 0);
     assert_eq!(second.tasks_closed, 0);
 
-    let page = store.page_blocks_all(project).expect("store.page_blocks_all");
+    let page = store
+        .page_blocks_all(project)
+        .expect("store.page_blocks_all");
     assert_eq!(
         page.iter()
             .filter(|block| block.content.starts_with(&format!("{older}: ")))
             .count(),
         1
     );
-    let today_page = store.journal_page(&through).expect("store.journal_page").expect("the journal page exists");
-    let tasks = store.page_blocks_all(today_page.id).expect("store.page_blocks_all");
+    let today_page = store
+        .journal_page(&through)
+        .expect("store.journal_page")
+        .expect("the journal page exists");
+    let tasks = store
+        .page_blocks_all(today_page.id)
+        .expect("store.page_blocks_all");
     assert_eq!(
         tasks
             .iter()
@@ -365,10 +436,16 @@ fn repeat_consolidation_does_not_duplicate_timeline_or_tasks() {
     );
 }
 
+// Scenario: agent-tasks / Agent tasks are deduplicated across days / Completed task
+// Scenario: agent-tasks / Agent tasks are deduplicated across days / Earlier day
 #[test]
 fn agent_tasks_are_deduped_across_days_and_done_tasks_stay_done() {
     let (mut store, _project, older, _) = setup_project();
-    let older_page = store.journal_page(&older).expect("store.journal_page").expect("the journal page exists").id;
+    let older_page = store
+        .journal_page(&older)
+        .expect("store.journal_page")
+        .expect("the journal page exists")
+        .id;
     let root = store
         .insert_block(
             older_page,
@@ -382,7 +459,9 @@ fn agent_tasks_are_deduped_across_days_and_done_tasks_stay_done() {
         root,
         &format!("Review cache invalidation [[{older}]]"),
     );
-    store.set_marker(task, Some(Marker::Todo)).expect("store.set_marker");
+    store
+        .set_marker(task, Some(Marker::Todo))
+        .expect("store.set_marker");
 
     let through = today().format("%Y-%m-%d").to_string();
     let result = store
@@ -390,7 +469,9 @@ fn agent_tasks_are_deduped_across_days_and_done_tasks_stay_done() {
         .expect("a consolidation");
     assert_eq!(result.tasks_created, 0);
 
-    store.set_marker(task, Some(Marker::Done)).expect("store.set_marker");
+    store
+        .set_marker(task, Some(Marker::Done))
+        .expect("store.set_marker");
     let again = store
         .apply_consolidation(&request(&through, &older))
         .expect("a consolidation");
@@ -406,6 +487,7 @@ fn agent_tasks_are_deduped_across_days_and_done_tasks_stay_done() {
     );
 }
 
+// Scenario: agent-tasks / The agent closes only its own tasks / Closing an agent task
 #[test]
 fn closing_an_agent_task_changes_only_its_marker() {
     let (mut store, _project, older, _) = setup_project();
@@ -413,7 +495,11 @@ fn closing_an_agent_task_changes_only_its_marker() {
     store
         .apply_consolidation(&request(&through, &older))
         .expect("a consolidation");
-    let today_page = store.journal_page(&through).expect("store.journal_page").expect("the journal page exists").id;
+    let today_page = store
+        .journal_page(&through)
+        .expect("store.journal_page")
+        .expect("the journal page exists")
+        .id;
     let task = store
         .page_blocks_all(today_page)
         .expect("page_blocks_all")
@@ -445,15 +531,24 @@ fn closing_an_agent_task_changes_only_its_marker() {
     assert_eq!(after.content, before);
 }
 
+// Scenario: agent-tasks / The agent closes only its own tasks / Human task
 #[test]
 fn human_tasks_cannot_be_closed_by_an_agent() {
     let (mut store, _project, older, _) = setup_project();
-    let page = store.journal_page(&older).expect("store.journal_page").expect("the journal page exists").id;
+    let page = store
+        .journal_page(&older)
+        .expect("store.journal_page")
+        .expect("the journal page exists")
+        .id;
     let human = store
         .insert_block(page, None, "TODO human task [[Project Alpha]]")
         .expect("insert_block");
-    store.set_marker(human, Some(Marker::Todo)).expect("store.set_marker");
-    let context = store.project_context("Project Alpha", None, false).expect("store.project_context");
+    store
+        .set_marker(human, Some(Marker::Todo))
+        .expect("store.set_marker");
+    let context = store
+        .project_context("Project Alpha", None, false)
+        .expect("store.project_context");
     assert_eq!(context.human_open_tasks.len(), 1);
     assert!(!context.human_open_tasks[0].agent_owned);
     assert_eq!(context.agent_tasks.len(), 0);
@@ -485,11 +580,18 @@ fn human_tasks_cannot_be_closed_by_an_agent() {
     );
 }
 
+// Scenario: agent-bridge / An agent write is one undoable action / Failed write
+// Scenario: agent-tasks / Agent tasks carry provenance / No provenance
+// Scenario: project-digest / A project page has one agent-owned digest section / Self-link
+// Scenario: project-digest / Consolidation is validated and reports its result / Invalid target
+// Scenario: project-digest / Consolidation is validated and reports its result / Invalid date
 #[test]
 fn invalid_requests_are_refused_before_writing() {
     let (mut store, project, older, _) = setup_project();
     let through = today().format("%Y-%m-%d").to_string();
-    let before = store.page_blocks_all(project).expect("store.page_blocks_all");
+    let before = store
+        .page_blocks_all(project)
+        .expect("store.page_blocks_all");
 
     let mut self_link = request(&through, &older);
     self_link.brief.current_state[0].text = "See [[Project Alpha]]".to_string();
@@ -523,9 +625,15 @@ fn invalid_requests_are_refused_before_writing() {
         Err(Error::BadDate(_)) | Err(Error::InvalidConsolidation(_))
     ));
 
-    assert_eq!(store.page_blocks_all(project).expect("store.page_blocks_all"), before);
+    assert_eq!(
+        store
+            .page_blocks_all(project)
+            .expect("store.page_blocks_all"),
+        before
+    );
 }
 
+// Scenario: agent-tasks / Agent tasks live in a marked block on today's journal / Nothing to do
 #[test]
 fn noop_does_not_create_a_digest() {
     let (mut store, project, _older, _) = setup_project();
@@ -538,7 +646,9 @@ fn noop_does_not_create_a_digest() {
         tasks_to_create: Vec::new(),
         task_updates: Vec::new(),
     };
-    let result = store.apply_consolidation(&req).expect("store.apply_consolidation");
+    let result = store
+        .apply_consolidation(&req)
+        .expect("store.apply_consolidation");
     assert!(!result.applied);
     assert!(
         !store
@@ -549,6 +659,7 @@ fn noop_does_not_create_a_digest() {
     );
 }
 
+// Scenario: project-digest / Nothing new is not invented work / No new sources
 #[test]
 fn nothing_new_is_reported_after_consolidation() {
     let (mut store, _project, older, _) = setup_project();
@@ -556,7 +667,9 @@ fn nothing_new_is_reported_after_consolidation() {
     store
         .apply_consolidation(&request(&through, &older))
         .expect("apply_consolidation");
-    let context = store.project_context("Project Alpha", None, false).expect("store.project_context");
+    let context = store
+        .project_context("Project Alpha", None, false)
+        .expect("store.project_context");
     assert!(context.nothing_new);
     assert!(context.sources.is_empty());
     assert_eq!(
@@ -575,15 +688,23 @@ fn consolidation_does_not_change_the_schema_version() {
     let _ = std::fs::remove_file(&path);
     {
         let mut store = Store::open(&path).expect("a store");
-        let project = store.ensure_page("Project Alpha").expect("store.ensure_page");
-        store.insert_block(project, None, "human").expect("store.insert_block");
+        let project = store
+            .ensure_page("Project Alpha")
+            .expect("store.ensure_page");
+        store
+            .insert_block(project, None, "human")
+            .expect("store.insert_block");
         let day = day(1);
-        let page = store.ensure_journal_page(&day).expect("store.ensure_journal_page");
+        let page = store
+            .ensure_journal_page(&day)
+            .expect("store.ensure_journal_page");
         store
             .insert_block(page, None, "Worked on [[Project Alpha]]")
             .expect("insert_block");
         let through = today().format("%Y-%m-%d").to_string();
-        store.apply_consolidation(&request(&through, &day)).expect("store.apply_consolidation");
+        store
+            .apply_consolidation(&request(&through, &day))
+            .expect("store.apply_consolidation");
     }
     let conn = rusqlite::Connection::open(&path).expect("rusqlite::Connection::open");
     let version: i64 = conn

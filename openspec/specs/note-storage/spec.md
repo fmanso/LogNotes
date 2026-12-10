@@ -103,24 +103,29 @@ Daily, manual, pre-migration, and pre-restore copies SHALL each have their own r
 - **WHEN** more than three pre-migration or pre-restore copies exist
 - **THEN** the newest three of each kind are kept
 
-### Requirement: Schema v4 stores boards
+### Requirement: Schema v5 stores board documents
 
-A version 3 database SHALL upgrade to version 4 in one transaction, after the existing pre-migration copy,
-by adding the `board`, `node`, and `edge` tables. The step SHALL be additive and SHALL NOT rebuild or
-rewrite the existing `page`, `block`, `link`, or `setting` tables.
+A version 4 database SHALL upgrade to version 5 in one transaction, after the existing pre-migration copy,
+by adding a `document` column to `board` and dropping the `node` and `edge` tables. The `page`, `block`,
+`block_link`, `block_fts`, and `setting` tables SHALL stay intact. Existing board rows SHALL open with an
+empty document.
 
-#### Scenario: Version 3 upgrades
+#### Scenario: Version 4 upgrades
 
-- **WHEN** a version 3 database is opened by a build that supports version 4
-- **THEN** the database reaches version 4 with its pages, blocks, links, and settings intact, and the board
-  tables exist
+- **WHEN** a version 4 database is opened by a build that supports version 5
+- **THEN** it reaches version 5, every board has an empty document, and the node and edge tables are gone
+
+#### Scenario: Version 3 goes through both steps
+
+- **WHEN** a version 3 database is opened
+- **THEN** it reaches version 5 with its pages, blocks, links, and settings intact
 
 #### Scenario: A failed step
 
-- **WHEN** a statement in the version 4 step fails
-- **THEN** the step rolls back, `user_version` stays at 3, and the app reports the error
+- **WHEN** a statement in the version 5 step fails
+- **THEN** the step rolls back, `user_version` stays at 4, and the app reports the error
 
 #### Scenario: Fresh database
 
 - **WHEN** the app creates a database for the first time
-- **THEN** it is created at version 4 with the board tables and no pre-migration copy
+- **THEN** it is created at version 5 with the board document column and no node or edge tables

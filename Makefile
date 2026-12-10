@@ -12,7 +12,7 @@ LIVETEST = QSG_RENDER_LOOP=basic $(JOBS) cargo run -p lognotes-qt --features dri
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH := $(shell uname -m)
 
-.PHONY: build release test lint hooks livetest run dist web
+.PHONY: build release test lint hooks livetest run dist web spec-coverage
 
 ## Build the app (debug).
 build:
@@ -26,9 +26,14 @@ release:
 test:
 	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo test --workspace'
 
-## Clippy over every target, with the rules of [workspace.lints]; the driver feature adds the window harness.
-lint:
-	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo clippy --workspace --all-targets && $(JOBS) cargo clippy --workspace --all-targets --features lognotes-qt/driver'
+## Formatting, then clippy over every target with the rules of [workspace.lints]; the driver feature adds the window harness.
+## The spec check runs first: it is the one that says whether the tests still answer the contract.
+lint: spec-coverage
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && $(JOBS) cargo clippy --workspace --all-targets && $(JOBS) cargo clippy --workspace --all-targets --features lognotes-qt/driver'
+
+## Every scenario in openspec/specs is cited by a test or listed in the shrinking baseline.
+spec-coverage:
+	python3 scripts/spec-coverage.py
 
 ## Run the tracked pre-commit hook in this clone; once per clone.
 hooks:

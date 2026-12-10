@@ -1,6 +1,7 @@
 # whiteboard-canvas Specification
 
 ## Purpose
+
 Turns a named page into a spatial canvas of cards, shapes, and directed edges, so a diagram can be built
 and rearranged while block text stays the only text.
 
@@ -10,17 +11,17 @@ and rearranged while block text stays the only text.
 
 A named page SHALL be openable as a board. A journal day SHALL NOT become a board. Creating a board on a
 free name SHALL create the page and its board together. Converting an existing page SHALL keep its blocks
-as owned cards.
+in the outline and SHALL NOT place them on the canvas automatically.
 
 #### Scenario: Create a board
 
 - **WHEN** the user creates a board named `Auth flow`
-- **THEN** the page `Auth flow` exists with a board, and the board opens on an empty canvas
+- **THEN** the page `Auth flow` exists with a board and the canvas opens empty
 
 #### Scenario: Convert a page
 
 - **WHEN** the user converts a named page with blocks into a board
-- **THEN** the page's blocks appear on the canvas as owned cards
+- **THEN** the page's blocks stay in its outline and the canvas opens empty
 
 #### Scenario: Journal day refused
 
@@ -29,82 +30,72 @@ as owned cards.
 
 ### Requirement: A board opens on its canvas
 
-Opening a board SHALL show the canvas with the page's name, its nodes, its edges, and a control back to
-the outline. The page's own blocks SHALL appear as owned cards. An owned card without an authored position
-SHALL be placed by the board's layout.
+Opening a board SHALL show an embedded Excalidraw canvas with the page's name, the stored document, and a
+control back to the outline. The canvas SHALL load offline from a local bundle. The page's blocks SHALL
+remain in the outline and SHALL NOT be placed on the canvas unless added as block cards.
 
 #### Scenario: Open a board
 
 - **WHEN** the user opens a board from the sidebar, the switcher, or a `[[link]]`
-- **THEN** the canvas opens with the board's name and its nodes
+- **THEN** the canvas opens with the board's name and its stored document
 
 #### Scenario: Owned cards
 
-- **WHEN** a board page has blocks with no authored positions
-- **THEN** those blocks appear as cards in the board's derived layout
+- **WHEN** a board page has blocks
+- **THEN** those blocks stay in the page outline and are not placed on the canvas automatically
 
 #### Scenario: Back to the outline
 
 - **WHEN** the user leaves the canvas for the outline
 - **THEN** the page's blocks are shown in their tree order
 
-### Requirement: Nodes have authored positions and a paint order
+#### Scenario: Offline canvas
 
-Every node SHALL have a position, a size, and a paint order stored with the board. Moving or resizing a
-node SHALL persist when the gesture ends and SHALL NOT change the order of the page's blocks. The paint
-order SHALL be unique within the board.
+- **WHEN** a board opens on a machine with no network
+- **THEN** the canvas loads and the stored document renders
 
-#### Scenario: Move a node
+### Requirement: The board is one Excalidraw document
 
-- **WHEN** the user drags a card and releases it
-- **THEN** the new position is stored as one undoable action and the page's outline order is unchanged
+A board SHALL store exactly one Excalidraw document as JSON in SQLite. The document SHALL be saved after
+canvas changes, outside the app's undo history. Deleting the page SHALL capture the document so one undo
+restores it.
 
-#### Scenario: Resize a node
+#### Scenario: Save and reopen
 
-- **WHEN** the user resizes a card and releases it
-- **THEN** the new size is stored as one undoable action
+- **WHEN** the user draws on a board and reopens it
+- **THEN** the shapes, arrows, and cards are back as they were
 
-#### Scenario: Paint order
+#### Scenario: Page delete and undo
 
-- **WHEN** two nodes overlap
-- **THEN** the node with the higher paint order is drawn above the other and the order is stable across snapshots
+- **WHEN** the user deletes a board page and presses undo once
+- **THEN** the page and its document return
 
-### Requirement: Edges are directed and labelled
+#### Scenario: App undo does not cross the canvas
 
-Two nodes on the same board SHALL be connectable with a directed edge that carries an optional label. A
-self-edge or a duplicate ordered pair SHALL be refused with a message. Deleting either endpoint SHALL
-delete the edge.
+- **WHEN** the user presses undo while the canvas has focus
+- **THEN** the canvas undoes its own last action and the app's note history is unchanged
 
-#### Scenario: Connect two cards
+### Requirement: The canvas is embedded offline
 
-- **WHEN** the user connects card `Login` to card `Token`
-- **THEN** a directed edge is stored from `Login` to `Token`
+The app SHALL load the canvas from a bundled local build in QtWebEngine. It SHALL NOT use the network. The
+app-to-canvas channel SHALL carry only the block map, document saves, block opens, add-block requests, and
+the theme.
 
-#### Scenario: Label an edge
+#### Scenario: No network
 
-- **WHEN** the user labels the edge `valid?`
-- **THEN** the label is stored and drawn at the edge midpoint
+- **WHEN** the app has no network connection
+- **THEN** the canvas still opens and all drawing tools work
 
-#### Scenario: Self-edge refused
+#### Scenario: Bridge
 
-- **WHEN** the user tries to connect a card to itself
-- **THEN** the edge is refused with a message and the canvas stays
-
-#### Scenario: Duplicate edge refused
-
-- **WHEN** the user tries to connect the same ordered pair twice
-- **THEN** the second edge is refused with a message and the first remains
-
-#### Scenario: Delete an endpoint
-
-- **WHEN** a node is deleted
-- **THEN** every edge attached to it is deleted in the same undo step
+- **WHEN** the canvas needs a block or wants to open one
+- **THEN** the request goes through the app's local channel and no remote endpoint is involved
 
 ### Requirement: The canvas supports pan, zoom, selection, and marquee
 
-The board SHALL support panning, zooming about the pointer, selecting one node, extending a selection, and
-selecting nodes with a marquee. Zoom and pan SHALL be view state. They SHALL NOT be written to the store
-and SHALL NOT enter undo.
+The embedded canvas SHALL provide pan, zoom, selection, marquee selection, freehand drawing, rectangles,
+ellipses, diamonds, arrows, text, frames, and sticky notes. Pan, zoom, and selection SHALL be canvas view
+state and SHALL NOT be written to the store.
 
 #### Scenario: Pan and zoom
 
@@ -113,45 +104,38 @@ and SHALL NOT enter undo.
 
 #### Scenario: Multi-select
 
-- **WHEN** the user Shift-clicks a second node
-- **THEN** both nodes are selected and a drag moves both together
+- **WHEN** the user Shift-clicks a second shape
+- **THEN** both shapes are selected and a drag moves both together
 
 #### Scenario: Marquee
 
-- **WHEN** the user drags on empty canvas across several nodes
-- **THEN** every node inside the rectangle is selected
+- **WHEN** the user drags on empty canvas across several shapes
+- **THEN** every shape inside the rectangle is selected
 
-### Requirement: Each gesture is one undo step
+#### Scenario: Draw and connect
 
-Creating, moving, resizing, connecting, labelling, and deleting SHALL each be one undo step, however many
-rows the gesture writes. Undo of a deleted node SHALL restore its position and its edges.
-
-#### Scenario: Multi-node drag
-
-- **WHEN** the user drags three selected cards and releases them
-- **THEN** one undo restores all three positions
-
-#### Scenario: Delete and undo
-
-- **WHEN** the user deletes a card with two edges and presses undo once
-- **THEN** the card, its position, and both edges return
+- **WHEN** the user draws a rectangle and an arrow to another shape
+- **THEN** the shape and the arrow are stored in the document and the arrow stays attached when the target
+  moves
 
 ### Requirement: The board follows the window theme and keyboard
 
-Every board colour SHALL come from the active light or dark theme. Every board action SHALL have a
-keyboard path. Focus SHALL move through the board's nodes in reading order.
+The canvas SHALL receive the active light or dark theme. While the canvas has focus its own keyboard SHALL
+apply; the app SHALL keep a way to leave the canvas and return to the outline or journal. A block card SHALL
+be reachable and SHALL open its block.
 
 #### Scenario: Light and dark
 
 - **WHEN** the theme switches while a board is open
-- **THEN** the canvas, cards, edges, and selection chrome change with it and stay legible
+- **THEN** the canvas and its block cards change with it and stay legible
 
 #### Scenario: Keyboard reach
 
-- **WHEN** the user presses Tab on the canvas
-- **THEN** focus moves to the next node in reading order and the focused node is visible
+- **WHEN** the user presses the canvas keys
+- **THEN** the canvas handles them, a block card is reachable, and the app's shortcut for leaving the canvas
+  still works
 
 #### Scenario: No pointer path
 
 - **WHEN** the user works without a pointer
-- **THEN** every board action named in the canvas's help is reachable by keyboard
+- **THEN** every canvas action named in the help is reachable by keyboard and a block card opens its block

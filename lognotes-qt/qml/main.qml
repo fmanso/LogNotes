@@ -3436,9 +3436,15 @@ ApplicationWindow {
 
             TextField {
                 id: pickerField
+                objectName: "pickerField"
                 width: parent.width
                 placeholderText: qsTr("Search blocks")
                 onTextChanged: pickerSearch.restart()
+                onAccepted: {
+                    if (pickerModel.count > 0) {
+                        root.choosePickerBlock(pickerModel.get(0).blockId)
+                    }
+                }
             }
 
             ListView {

@@ -416,6 +416,7 @@ mod tests {
     use lognotes_core::Store;
     use serde_json::json;
 
+    // Scenario: agent-bridge / The bridge exposes only named agent operations / Undocumented operation
     #[test]
     fn unknown_methods_are_refused() {
         let mut store = Store::open_in_memory().expect("Store::open_in_memory");
@@ -458,6 +459,7 @@ mod tests {
         assert!(!line.contains("secret"));
     }
 
+    // Scenario: agent-bridge / Bridge use is local and auditable / Applied consolidation is logged
     #[test]
     fn an_audit_line_reaches_the_log_file() {
         let dir = std::env::temp_dir().join(format!("lognotes-agent-log-{}", std::process::id()));

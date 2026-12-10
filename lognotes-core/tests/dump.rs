@@ -464,8 +464,8 @@ fn an_empty_tree_is_reported_as_nothing_to_keep() {
         stream.flush().expect("flush");
     });
 
-    let error = ai::interpret(&config(port), "a thought", &[], "2026-11-29")
-        .expect_err("nothing to keep");
+    let error =
+        ai::interpret(&config(port), "a thought", &[], "2026-11-29").expect_err("nothing to keep");
     server.join().expect("the stub thread");
     assert!(matches!(error, ai::FetchError::NothingToKeep));
 }

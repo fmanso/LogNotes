@@ -329,6 +329,7 @@ mod tests {
         Ok(json!({"got": params}).to_string())
     }
 
+    // Scenario: agent-bridge / The bridge exists only while LogNotes is running / Unauthenticated or remote request
     #[test]
     fn a_missing_or_stale_token_is_refused() {
         let (status, _) = process_request("GET", "/health", None, "secret", b"", false, &answer);
@@ -375,6 +376,7 @@ mod tests {
         assert_eq!(status, 404);
     }
 
+    // Scenario: agent-bridge / Bridge failures are explicit and harmless / Malformed request
     #[test]
     fn a_bad_payload_is_refused() {
         let (status, _) = process_request(
@@ -453,10 +455,7 @@ mod tests {
 
     #[test]
     fn the_control_file_is_user_only() {
-        let path = std::env::temp_dir().join(format!(
-            "lognotes-agent-{}.json",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("lognotes-agent-{}.json", std::process::id()));
         write_control(&path, 1234, "token").expect("write_control");
         let body = std::fs::read_to_string(&path).expect("std::fs::read_to_string");
         assert!(body.contains("\"port\":1234"));
@@ -464,7 +463,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).expect("std::fs::metadata").permissions().mode() & 0o777;
+            let mode = std::fs::metadata(&path)
+                .expect("std::fs::metadata")
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_file(path);

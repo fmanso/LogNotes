@@ -62,8 +62,7 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         if let Some(board) = board {
             let path = boards_dir.join(format!("{}.excalidraw", file_name(&page.name)));
-            fs::write(&path, board.document)
-                .map_err(|error| Error::Backup(error.to_string()))?;
+            fs::write(&path, board.document).map_err(|error| Error::Backup(error.to_string()))?;
         }
         moved.pages += 1;
         moved.blocks += blocks.len();
@@ -339,7 +338,9 @@ fn is_property(line: &str) -> bool {
 
 /// A page name as a file name: the characters a filesystem refuses are escaped the way Logseq escapes them.
 fn file_name(name: &str) -> String {
-    name.replace('/', "%2F").replace(':', "%3A").replace('\\', "%5C")
+    name.replace('/', "%2F")
+        .replace(':', "%3A")
+        .replace('\\', "%5C")
 }
 
 #[cfg(test)]
@@ -399,9 +400,13 @@ mod tests {
         let read_back = parse(&text);
 
         assert_eq!(read_back.len(), 1, "one bullet, not four");
-        assert_eq!(read_back[0].content, "```python\ndef f():\n    return 1\n```");
+        assert_eq!(
+            read_back[0].content,
+            "```python\ndef f():\n    return 1\n```"
+        );
     }
 
+    // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A real Logseq page
     #[test]
     fn properties_and_deadlines_are_tolerated() {
         let text = "\
@@ -418,9 +423,13 @@ mod tests {
         let text = "- one\n\t- two\n    - three\n";
         let bullets = parse(text);
 
-        assert_eq!(bullets.iter().map(|b| b.depth).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(
+            bullets.iter().map(|b| b.depth).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
     }
 
+    // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A date file name
     #[test]
     fn a_journal_file_names_its_day() {
         assert_eq!(

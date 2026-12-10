@@ -19,3 +19,21 @@ Enforced by: clippy · uninlined_format_args
 Backup and migration file names are stamped in local time. The stored timestamps go through the store's `now()`, which is the one place that reads the UTC clock.
 
 Enforced by: clippy · disallowed_methods (`chrono::Utc::now`, allowed only in `now()`)
+
+## Rust code is rustfmt-formatted
+
+Run `cargo fmt` before committing; the check is format-only and never changes behavior.
+
+Enforced by: cargo fmt · --check (in `make lint`, the pre-commit hook, and CI's Linux job)
+
+## Builds use the pinned toolchain
+
+`rust-toolchain.toml` pins Rust 1.99.1 with `clippy` and `rustfmt`; cargo, the hook and CI install and run that version. `Cargo.toml`'s `rust-version = "1.85"` is the MSRV, not the toolchain a build runs.
+
+Enforced by: rustup · rust-toolchain.toml
+
+## Every spec scenario is cited by a test, or listed in the shrinking baseline
+
+A test that proves a scenario carries `// Scenario: <spec> / <requirement> / <scenario>`. A scenario with no test yet lives in `openspec/coverage-baseline.txt`; covering it means deleting its line, and a new scenario must be cited or baselined in the same change.
+
+Enforced by: `make spec-coverage`

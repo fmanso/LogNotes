@@ -15,6 +15,10 @@ fn contents(store: &Store, page: i64) -> Vec<String> {
         .collect()
 }
 
+// Scenario: page-lifecycle / Renaming a page updates every explicit reference / Rename with links and tags
+// Scenario: page-lifecycle / Renaming a page updates every explicit reference / Code is untouched
+// Scenario: page-lifecycle / Renaming a page updates every explicit reference / One undo
+// Scenario: page-lifecycle / Plain mentions are left as text and reported / A plain mention
 #[test]
 fn a_rename_rewrites_links_and_tags_and_undoes_in_one_step() {
     let mut store = store();
@@ -100,6 +104,7 @@ fn a_rename_rewrites_links_and_tags_and_undoes_in_one_step() {
     );
 }
 
+// Scenario: page-lifecycle / Renaming a page updates every explicit reference / Case-only rename
 #[test]
 fn a_case_only_rename_updates_the_spelling_of_references() {
     let mut store = store();
@@ -152,6 +157,9 @@ fn a_tag_stays_a_tag_when_the_new_name_can_be_one() {
     );
 }
 
+// Scenario: page-lifecycle / A rename is refused when the name cannot identify the page / Duplicate name
+// Scenario: page-lifecycle / A rename is refused when the name cannot identify the page / Date or journal
+// Scenario: page-lifecycle / A rename is refused when the name cannot identify the page / Malformed name
 #[test]
 fn a_rename_is_refused_for_a_duplicate_a_date_a_journal_or_a_bad_name() {
     let mut store = store();
@@ -190,6 +198,7 @@ fn a_rename_is_refused_for_a_duplicate_a_date_a_journal_or_a_bad_name() {
     );
 }
 
+// Scenario: page-lifecycle / Deleting a page removes it and its blocks / Delete an unlinked page
 #[test]
 fn deleting_an_unlinked_page_removes_it_and_one_undo_restores_it() {
     let mut store = store();
@@ -214,6 +223,9 @@ fn deleting_an_unlinked_page_removes_it_and_one_undo_restores_it() {
     );
 }
 
+// Scenario: page-lifecycle / Deleting a page removes it and its blocks / Delete a linked page
+// Scenario: page-lifecycle / Deleting a page removes it and its blocks / Plain mentions do not block
+// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Delete a linked board
 #[test]
 fn deleting_is_refused_while_a_link_remains_and_mentions_do_not_block() {
     let mut store = store();
@@ -242,6 +254,7 @@ fn deleting_is_refused_while_a_link_remains_and_mentions_do_not_block() {
     assert!(store.page_by_name("mentioned").expect("a lookup").is_none());
 }
 
+// Scenario: page-lifecycle / Deleting a page removes it and its blocks / A journal day
 #[test]
 fn a_journal_day_is_not_deletable() {
     let mut store = store();

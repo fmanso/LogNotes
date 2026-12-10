@@ -88,8 +88,8 @@ A named page's header SHALL offer rename and delete. Rename SHALL ask for the ne
 ### Requirement: A board page is renamed and deleted like a named page
 
 A board SHALL be a named page. Renaming it SHALL rewrite the `[[links]]` and `#tags` that resolve to it and
-SHALL keep its canvas. Deleting it SHALL remove the page, its board, its nodes, and its edges as one
-undoable action, and SHALL be refused while another block links to the page.
+SHALL keep its document. Deleting it SHALL remove the page and its document as one undoable action, and
+SHALL be refused while another block links to the page.
 
 #### Scenario: Rename a board
 
@@ -100,14 +100,20 @@ undoable action, and SHALL be refused while another block links to the page.
 #### Scenario: Delete a board
 
 - **WHEN** an unlinked board is deleted
-- **THEN** the page, board, nodes, and edges disappear, and one undo restores all of them
+- **THEN** the page and its document disappear, and one undo restores both
 
 #### Scenario: Delete a linked board
 
 - **WHEN** a block still contains `[[Auth flow]]` and the user tries to delete the board
 - **THEN** the deletion is refused and the message names the remaining references
 
+#### Scenario: Cards on another board
+
+- **WHEN** a board page is deleted while another board has a block card for one of its blocks
+- **THEN** the deletion is allowed, the other board keeps its card, and the card shows `Missing block`
+
 #### Scenario: Journal day
 
 - **WHEN** the page in view is a journal day
 - **THEN** no board action is offered for it
+

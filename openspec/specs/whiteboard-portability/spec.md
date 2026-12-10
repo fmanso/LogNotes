@@ -1,47 +1,56 @@
 # whiteboard-portability Specification
 
 ## Purpose
+
 Moves a board through export, import, and backup without pretending a canvas is Markdown. The board's own
-notes survive as blocks; its layout and board-only annotations are named as lost.
+notes survive as blocks and its Excalidraw document travels beside them as a file the Markdown reader
+ignores.
 
 ## Requirements
 
 ### Requirement: Export keeps a board's own blocks and marks the page
 
-Exporting a graph SHALL write a board page's owned blocks as normal Markdown and SHALL write a marker that
-identifies the page as a board. Export SHALL NOT write portal cards, shapes, edges, edge labels, or node
-positions.
+Exporting a graph SHALL write a board page's own blocks as normal Markdown, SHALL write a `whiteboard:: true`
+marker on the page, and SHALL write the board's Excalidraw document beside it. The document SHALL carry the
+shapes, arrows, text, sticky notes, and block cards.
 
 #### Scenario: Export a board
 
 - **WHEN** the user exports a graph that contains a board named `Auth flow`
-- **THEN** `pages/Auth flow.md` contains the board's owned blocks and a board marker, and contains no
-  portal cards, shapes, edges, or positions
+- **THEN** `pages/Auth flow.md` carries the marker and the page's own blocks, and `boards/Auth flow.excalidraw`
+  carries the canvas document
+
+#### Scenario: No board blocks
+
+- **WHEN** a board page has no blocks of its own
+- **THEN** the page file carries only the marker and the board document still exports
 
 #### Scenario: Portal source is on another page
 
-- **WHEN** a board has a portal card to a block on `Project Alpha`
+- **WHEN** a board has a card to a block on `Project Alpha`
 - **THEN** `pages/Project Alpha.md` exports that block once, and the board file does not copy it
 
 ### Requirement: Export warns that the canvas is not in the folder
 
-The export confirmation SHALL say that board layout, portal cards, shapes, and edge labels stay in
-LogNotes and are not in the Markdown folder.
+The export confirmation SHALL say that block cards are local references and may show `Missing block` when
+the folder is imported into a different graph. Shapes, arrows, and other canvas content travel in the board
+document.
 
 #### Scenario: Canvas loss warning
 
 - **WHEN** the user confirms an export of a graph with a board
-- **THEN** the confirmation names the board parts that the folder will not carry
+- **THEN** the confirmation names the block-reference caveat and does not claim the canvas is lost
 
 ### Requirement: Import recognises a board marker before parsing bullets
 
-Import SHALL read the raw page file for the board marker before the block parser runs, because the parser
-drops non-bullet lines. A marked page SHALL become a board; an unmarked page SHALL stay a page.
+Import SHALL read the raw page file for the board marker before the block parser runs. A marked page SHALL
+become a board; its `boards/<name>.excalidraw` document SHALL be read when present. An unmarked page SHALL
+stay a page.
 
 #### Scenario: Marked page
 
-- **WHEN** an imported page file contains the board marker and owned blocks
-- **THEN** the page becomes a board with its owned blocks as cards
+- **WHEN** an imported page file contains the marker and a board document exists
+- **THEN** the page becomes a board with its document
 
 #### Scenario: Unmarked page
 
@@ -50,37 +59,80 @@ drops non-bullet lines. A marked page SHALL become a board; an unmarked page SHA
 
 #### Scenario: Marker with no blocks
 
-- **WHEN** an imported page file contains the marker and no blocks
-- **THEN** the page becomes a board with an empty canvas
+- **WHEN** a marked page has no board document file
+- **THEN** the page becomes a board with an empty document
 
 ### Requirement: Import preserves board-only canvas data
 
-Importing a board page SHALL replace its owned blocks and SHALL leave existing portal cards, shapes, and
-the positions of nodes that survive untouched. An edge attached to an owned block that the import replaces
-SHALL be removed with that block, and one undo SHALL restore it. A portal to a block that is not in the
-imported graph SHALL be detached, not deleted.
+Importing a board page SHALL replace its document with the imported one and SHALL leave the page's blocks
+handling to the normal import. A block card whose block id is not in the imported graph SHALL show `Missing
+block` and offer Relink or Remove. The drawing itself SHALL survive.
 
 #### Scenario: Re-import a board
 
-- **WHEN** the user imports a board page into a graph that already has that board with portal cards and
-  shapes
-- **THEN** the owned blocks are replaced, the portal cards, shapes, and positions of surviving nodes
-  remain, and edges to replaced owned blocks return with one undo
+- **WHEN** the user imports a board page into a graph that already has that board
+- **THEN** the document is replaced and the imported shapes and arrows are shown
 
 #### Scenario: Missing portal source
 
-- **WHEN** an imported board has a portal card whose source block is absent
-- **THEN** the card is detached and offers Relink and Remove
+- **WHEN** an imported board references a block that is absent from the graph
+- **THEN** the card shows `Missing block` and the rest of the canvas is intact
 
 ### Requirement: Backup and restore include boards
 
-A backup SHALL contain the board, its nodes, and its edges, because they live in the same SQLite file.
-Restoring a backup SHALL restore the board with the notes.
+A backup SHALL contain every board document, because it lives in the same SQLite file. Restoring a backup
+SHALL restore the boards with the notes.
 
 #### Scenario: Backup and restore
 
 - **WHEN** the user restores a backup taken after a board was created
-- **THEN** the board, its positions, and its edges are present after the restore
+- **THEN** the board and its document are present after the restore
+
+### Requirement: Board documents travel beside the Markdown
+
+Export SHALL write each board as `boards/<name>.excalidraw`, using the same path escaping as page files. The
+`pages/` and `journals/` folders SHALL remain the Logseq 0.x shape; the `boards/` folder is an extra that
+Logseq ignores.
+
+#### Scenario: File name
+
+- **WHEN** a board is named `a/b:c`
+- **THEN** its document is `boards/a%2Fb%3Ac.excalidraw` and the name survives a round trip
+
+#### Scenario: Logseq shape preserved
+
+- **WHEN** the folder is opened by Logseq 0.x
+- **THEN** every page and journal day is readable and the `boards/` folder is ignored
+
+### Requirement: Import reads board documents atomically
+
+Import SHALL read every board document before writing. A board document SHALL be applied in the same
+transaction as the page import, so a failed import leaves the previous board documents untouched.
+
+#### Scenario: Board document import
+
+- **WHEN** a folder with `boards/Auth flow.excalidraw` imports successfully
+- **THEN** the board shows the imported document and one undo restores the previous one
+
+#### Scenario: Unreadable document
+
+- **WHEN** a board document file is unreadable or not valid JSON
+- **THEN** the import stops before writing, names the file, and the graph and boards are unchanged
+
+### Requirement: A board document round-trips within LogNotes
+
+Exporting and importing the same graph SHALL restore the board document byte-for-byte, and block cards SHALL
+stay attached when the block ids still exist.
+
+#### Scenario: Same graph round trip
+
+- **WHEN** a graph with a board is exported and imported into an empty graph that preserves block ids
+- **THEN** the board's shapes, arrows, text, and block cards are the same
+
+#### Scenario: Different graph
+
+- **WHEN** the board is imported into a graph where block ids differ
+- **THEN** the drawing survives and the block cards show `Missing block` until relinked
 
 ### Requirement: A board marker in a journal file is ignored
 
