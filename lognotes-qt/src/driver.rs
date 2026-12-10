@@ -97,6 +97,7 @@ pub mod key {
     pub const S: i32 = 0x53;
     pub const K: i32 = 0x4B;
     pub const B: i32 = 0x42;
+    pub const R: i32 = 0x52;
     pub const ESCAPE: i32 = 0x0100_0000;
 }
 

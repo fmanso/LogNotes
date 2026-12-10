@@ -2287,6 +2287,120 @@ pub fn run() -> ! {
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
 
+    // ---- remote work: mark today, the strip, Settings, export/import, the shortcut ---------------
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let (year, quarter) = lognotes_core::quarter_of(&today).expect("today's quarter");
+    let quarter_label = format!("Q{quarter} {year}");
+    let remote_today = || {
+        lognotes_core::Store::open(&root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| store.remote_on(&today).ok())
+            .unwrap_or(false)
+    };
+
+    let marked = driver::click_named(&QString::from("remoteToggle"), 0);
+    wait_until(remote_today);
+    driver::settle();
+    let strip_label = driver::named_text(&QString::from("remoteStripLabel"), 0).to_string();
+    let strip_percent = driver::named_text(&QString::from("remoteStripPercent"), 0).to_string();
+    let strip_counts = driver::named_text(&QString::from("remoteStripCounts"), 0).to_string();
+    check(
+        "marking today from the heading stores the flag and the strip shows the quarter",
+        marked
+            && remote_today()
+            && driver::visible(&QString::from("remoteToggle"))
+            && strip_label == quarter_label
+            && strip_percent == "100.00%"
+            && strip_counts == "1 of 1 written days",
+        format!(
+            "marked={marked} remote={} toggle={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?}",
+            remote_today(),
+            driver::visible(&QString::from("remoteToggle"))
+        ),
+    );
+    shot("35a-remote-journal");
+
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let history_row = driver::named_text(&QString::from("remoteHistoryRow"), 0).to_string();
+    check(
+        "Settings lists the current quarter's remote share",
+        history_row.contains(&quarter_label) && history_row.contains("100.00%"),
+        history_row.clone(),
+    );
+    shot("35b-remote-settings");
+    driver::close_settings();
+    driver::settle();
+
+    driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    driver::click_named(&QString::from("remoteToggle"), 0);
+    wait_until(|| driver::journal_property(&QString::from("page_remote")).to_string() == "true");
+    let empty_marked = Store::open(root.join("lognotes.db"))
+        .ok()
+        .map(|store| {
+            store.remote_on("2027-01-01").unwrap_or(false)
+                && store.journal_page("2027-01-01").ok().flatten().is_none()
+        })
+        .unwrap_or(false);
+    check(
+        "an empty day can be marked without creating a page row",
+        empty_marked
+            && driver::journal_property(&QString::from("page_remote")).to_string() == "true",
+        format!(
+            "page_remote={} stored={}",
+            driver::journal_property(&QString::from("page_remote")).to_string(),
+            empty_marked
+        ),
+    );
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::settle();
+
+    let remote_export = root.join("remote-export");
+    driver::call_journal(
+        &QString::from("export_to"),
+        &QString::from(remote_export.to_string_lossy().as_ref()),
+    );
+    wait_until(|| note().starts_with("Exported") || note().starts_with("could not"));
+    let remote_file = remote_export.join(format!("journals/{}.md", today.replace('-', "_")));
+    let exported = std::fs::read_to_string(&remote_file).unwrap_or_default();
+    check(
+        "a remote day exports remote-work:: true as its first line",
+        exported.starts_with("remote-work:: true\n"),
+        format!(
+            "file={} head={:?}",
+            remote_file.display(),
+            exported.lines().next().unwrap_or("")
+        ),
+    );
+
+    driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::settle();
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| !remote_today());
+    driver::settle();
+    check(
+        "Ctrl+Shift+R toggles the day of the focused block",
+        !remote_today(),
+        format!("remote={}", remote_today()),
+    );
+    shot("35c-remote-shortcut-off");
+
+    driver::call_journal(
+        &QString::from("import_from"),
+        &QString::from(remote_export.to_string_lossy().as_ref()),
+    );
+    wait_until(|| note().starts_with("Imported") || note().starts_with("could not"));
+    wait_until(remote_today);
+    check(
+        "importing the folder restores the day remote from the file",
+        remote_today(),
+        format!("note={:?} remote={}", note(), remote_today()),
+    );
+    shot("35d-remote-round-trip");
+
     // The close test below types into row 0, so leave the caret there.
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");

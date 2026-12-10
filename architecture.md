@@ -124,6 +124,13 @@ with indentation instead of recursing.
 blocks, then the scheduled section, then linked references. Core supplies the scheduled blocks — a query,
 not a view concern — so the same list can later appear elsewhere without reimplementing the rule.
 
+**Remote work is a date-keyed flag, not a page column.** `journal_day(date, remote)` says whether a day was
+worked remotely, so a day can be marked before it has notes and marking it never creates the page row a note
+would. The share is computed once in core over calendar quarters, counting only days with a non-whitespace
+block; the journal strip and Settings read the same snapshot values, with two decimals and no percentage
+when nothing was written. The manual mark stays outside app undo; an import's flags travel in the Markdown
+and undo with the blocks.
+
 **A project digest is ordinary blocks, inside a visible contract.** The agent-owned section on a project
 page is a normal heading and normal blocks, not a second store. That keeps export/import, undo, links, and
 folding working without special cases. The visible contract is the boundary: the heading names the

@@ -1,7 +1,7 @@
 //! Behaviour the journal outliner depends on: ordering, structural edits, and an undo history that
 //! matches what the user did rather than what the code did.
 
-use lognotes_core::{Marker, PageKind, Store};
+use lognotes_core::{Marker, PageKind, RemoteQuarter, Store, quarter_of};
 
 fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
@@ -450,4 +450,133 @@ fn markers_and_dates_are_absent_in_this_build() {
     assert_eq!(block.marker, None);
     assert_eq!(block.scheduled_date, None);
     assert_eq!(block.marker, Option::<Marker>::None);
+}
+
+/// Write a block into a day, creating the day if needed.
+fn written(store: &mut Store, date: &str, content: &str) {
+    let page = store.ensure_journal_page(date).expect("a day");
+    store.insert_block(page, None, content).expect("a block");
+}
+
+fn quarter(store: &Store, year: i32, quarter: u8) -> Option<RemoteQuarter> {
+    store
+        .remote_quarters()
+        .expect("remote_quarters")
+        .into_iter()
+        .find(|entry| entry.year == year && entry.quarter == quarter)
+}
+
+#[test]
+fn marking_a_day_remote_stays_outside_undo_and_writes_no_page() {
+    let mut store = store();
+    store.set_remote("2026-04-13", true).expect("a mark");
+
+    assert!(store.remote_on("2026-04-13").expect("the flag"));
+    assert!(
+        store
+            .journal_page("2026-04-13")
+            .expect("a lookup")
+            .is_none(),
+        "marking a day wrote no page row"
+    );
+    assert!(store.day("2026-04-13").expect("the day").remote);
+    assert!(
+        !store.can_undo(),
+        "a manual mark is metadata, not an app undo step"
+    );
+
+    store.set_remote("2026-04-13", false).expect("an unmark");
+    assert!(!store.remote_on("2026-04-13").expect("the flag"));
+    assert!(store.set_remote("13/04/2026", true).is_err());
+}
+
+#[test]
+fn an_empty_marked_day_counts_in_no_quarter() {
+    let mut store = store();
+    store.set_remote("2026-04-13", true).expect("a mark");
+
+    assert!(store.remote_on("2026-04-13").expect("the flag"));
+    assert!(
+        store.remote_quarters().expect("quarters").is_empty(),
+        "a day with no blocks is not a written day"
+    );
+}
+
+#[test]
+fn a_whitespace_or_empty_day_is_not_written() {
+    let mut store = store();
+    written(&mut store, "2026-04-01", "  \t\n ");
+    written(&mut store, "2026-04-02", "");
+    store
+        .ensure_journal_page("2026-04-03")
+        .expect("an empty day");
+
+    assert!(store.remote_quarters().expect("quarters").is_empty());
+}
+
+#[test]
+fn quarters_follow_the_calendar() {
+    assert_eq!(quarter_of("2026-03-31").expect("a date"), (2026, 1));
+    assert_eq!(quarter_of("2026-04-01").expect("a date"), (2026, 2));
+    assert_eq!(quarter_of("2026-07-01").expect("a date"), (2026, 3));
+    assert_eq!(quarter_of("2026-12-31").expect("a date"), (2026, 4));
+    assert!(quarter_of("2026-4-1").is_err());
+}
+
+#[test]
+fn two_remote_days_of_three_round_to_two_decimals() {
+    let mut store = store();
+    for date in ["2026-01-05", "2026-02-10", "2026-03-20"] {
+        written(&mut store, date, "worked");
+    }
+    store.set_remote("2026-01-05", true).expect("a mark");
+    store.set_remote("2026-02-10", true).expect("a mark");
+
+    let q1 = quarter(&store, 2026, 1).expect("Q1");
+    assert_eq!((q1.remote, q1.written), (2, 3));
+    assert_eq!(q1.percent().as_deref(), Some("66.67"));
+}
+
+#[test]
+fn unmarked_written_days_count_as_not_remote() {
+    let mut store = store();
+    for date in ["2026-04-01", "2026-05-02", "2026-06-03"] {
+        written(&mut store, date, "worked");
+    }
+    store.set_remote("2026-04-01", true).expect("a mark");
+
+    let q2 = quarter(&store, 2026, 2).expect("Q2");
+    assert_eq!((q2.remote, q2.written), (1, 3));
+    assert_eq!(q2.percent().as_deref(), Some("33.33"));
+}
+
+#[test]
+fn a_quarter_with_no_written_days_has_no_percentage() {
+    let q = RemoteQuarter {
+        year: 2026,
+        quarter: 4,
+        remote: 0,
+        written: 0,
+    };
+    assert_eq!(q.label(), "Q4 2026");
+    assert_eq!(q.percent(), None);
+}
+
+#[test]
+fn quarters_with_written_days_come_newest_first() {
+    let mut store = store();
+    written(&mut store, "2025-10-01", "old");
+    written(&mut store, "2026-01-01", "newer");
+    written(&mut store, "2026-04-01", "newest");
+    store.set_remote("2026-04-01", true).expect("a mark");
+
+    let history = store.remote_quarters().expect("quarters");
+    assert_eq!(
+        history
+            .iter()
+            .map(|entry| entry.label())
+            .collect::<Vec<_>>(),
+        ["Q2 2026", "Q1 2026", "Q4 2025"]
+    );
+    assert_eq!(history[0].percent().as_deref(), Some("100.00"));
 }

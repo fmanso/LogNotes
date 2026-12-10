@@ -38,6 +38,7 @@ pub(crate) struct ParsedPage {
     pub(crate) board: bool,
     /// The canvas read from `boards/<name>.excalidraw`, when the folder has one.
     pub(crate) document: Option<String>,
+    pub(crate) remote: bool,
 }
 
 /// Write every page and every written day as Markdown under `directory`.
@@ -57,7 +58,7 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
         }
         let blocks = store.page_blocks(page.id)?;
         let board = store.board_of_page(page.id)?;
-        let text = render_page(&blocks, board.is_some());
+        let text = render_page(&blocks, board.is_some(), false);
         let path = pages_dir.join(format!("{}.md", file_name(&page.name)));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         if let Some(board) = board {
@@ -73,7 +74,8 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
             continue;
         };
         let blocks = store.page_blocks(page.id)?;
-        let text = render_page(&blocks, false);
+        let remote = store.remote_on(date)?;
+        let text = render_page(&blocks, false, remote);
         let path = journals_dir.join(format!("{}.md", date.replace('-', "_")));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         moved.days += 1;
@@ -105,6 +107,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             bullets: parse(&text),
             board: false,
             document: None,
+            remote: leading_remote_marker(&text),
         });
     }
 
@@ -135,6 +138,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             bullets: parse(&text),
             board,
             document,
+            remote: false,
         });
     }
 
@@ -186,11 +190,15 @@ fn day_of(file: &Path) -> Option<String> {
 }
 
 /// One page as Markdown: a bullet per block, two spaces per level. A board page carries a marker the
-/// Logseq reader ignores, so a LogNotes import can tell the page is a canvas.
-fn render_page(blocks: &[crate::BlockRow], board: bool) -> String {
+/// Logseq reader ignores, so a LogNotes import can tell the page is a canvas. A remote journal day carries
+/// the same kind of marker before its bullets.
+fn render_page(blocks: &[crate::BlockRow], board: bool, remote: bool) -> String {
     let mut out = String::new();
     if board {
         out.push_str("whiteboard:: true\n\n");
+    }
+    if remote {
+        out.push_str("remote-work:: true\n\n");
     }
     for block in blocks {
         let indent = "  ".repeat(block.depth as usize);
@@ -321,6 +329,12 @@ fn has_board_marker(text: &str) -> bool {
     text.lines().any(|line| line.trim() == "whiteboard:: true")
 }
 
+fn leading_remote_marker(text: &str) -> bool {
+    text.lines()
+        .next()
+        .is_some_and(|line| line.trim() == "remote-work:: true")
+}
+
 /// A block property this app does not keep: Logseq's `key:: value`, and its date properties, which use
 /// a single colon.
 fn is_property(line: &str) -> bool {
@@ -374,7 +388,7 @@ mod tests {
             },
         ];
 
-        let text = render_page(&blocks, false);
+        let text = render_page(&blocks, false, false);
 
         assert_eq!(
             text,
@@ -396,7 +410,7 @@ mod tests {
             child_count: 0,
         }];
 
-        let text = render_page(&blocks, false);
+        let text = render_page(&blocks, false, false);
         let read_back = parse(&text);
 
         assert_eq!(read_back.len(), 1, "one bullet, not four");

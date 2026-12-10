@@ -149,6 +149,28 @@ pub struct JournalDay {
     pub journal_date: String,
     pub page_id: Option<i64>,
     pub blocks: Vec<BlockRow>,
+    pub remote: bool,
+}
+
+/// One calendar quarter's remote share. `percent` is formatted once here so the strip, the Settings list,
+/// and the tests all read the same representation, with an empty value when nothing was written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteQuarter {
+    pub year: i32,
+    pub quarter: u8,
+    pub remote: usize,
+    pub written: usize,
+}
+
+impl RemoteQuarter {
+    pub fn label(&self) -> String {
+        format!("Q{} {}", self.quarter, self.year)
+    }
+
+    pub fn percent(&self) -> Option<String> {
+        (self.written > 0)
+            .then(|| format!("{:.2}", self.remote as f64 / self.written as f64 * 100.0))
+    }
 }
 
 /// One block a proposal wants created, with everything needed to write it as stored.
