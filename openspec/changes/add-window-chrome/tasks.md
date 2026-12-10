@@ -1,10 +1,10 @@
 # Tasks
 
-## 1. Qt 6.12 everywhere
+## 1. Qt 6.10 everywhere
 
-- [ ] 1.1 Raise `QT_VERSION` to 6.12.x in `.github/workflows/ci.yml` and `.github/workflows/livetest.yml`, and verify the Linux job passes lint, tests, `make dist`, and the scheduled livetest with it.
-- [ ] 1.2 Verify the Windows job installs 6.12 with `qtwebengine`, `qtwebchannel`, and `qtpositioning` and builds the app; if aqt cannot supply that module set, stop and report instead of silently pinning another version.
-- [ ] 1.3 Update README's Qt requirement from "6.8 or newer" to 6.12, and verify the documented build command still works as written.
+- [ ] 1.1 Raise `QT_VERSION` to 6.10.3 in `.github/workflows/ci.yml` and `.github/workflows/livetest.yml`, and verify the Linux job passes lint, tests, `make dist`, and the scheduled livetest with it.
+- [ ] 1.2 Verify the Windows job installs 6.10.3 with `qtwebengine`, `qtwebchannel`, and `qtpositioning` and builds the app; if aqt cannot supply that module set, stop and report instead of silently pinning another version.
+- [ ] 1.3 Update README's Qt requirement from "6.8 or newer" to 6.10, and verify the documented build command still works as written.
 
 ## 2. Window flags and the three controls
 

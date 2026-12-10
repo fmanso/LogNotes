@@ -9,8 +9,8 @@ nothing in QML provides dragging, resizing, minimizing, maximizing, or closing. 
 data path, guarded by `cfg!(windows)`.
 
 CI and the livetest pin Qt 6.8.3; the development machine builds against 6.12.1. `Qt.ExpandedClientAreaHint`
-and `Qt.NoTitleBarBackgroundHint` exist since 6.9 and are exposed to QML in 6.12 (checked with a probe on the
-local Qt). The X11 platform plugin ignores them, so on Linux they would change nothing.
+and `Qt.NoTitleBarBackgroundHint` exist since 6.9 and QML exposes them from 6.10 on (checked with a probe on
+the local Qt). The X11 platform plugin ignores them, so on Linux they would change nothing.
 
 ## Goals / Non-Goals
 
@@ -20,7 +20,8 @@ local Qt). The X11 platform plugin ignores them, so on Linux they would change n
   maximize, system menu, shadow, rounded corners.
 - The three window controls drawn from the app's palette, in the existing 48 DIP top bar, without moving the
   search field below its placeholder width.
-- One Qt LTS to LTS bump, with the Linux build and livetest still green.
+- One Qt bump to the newest release aqt can install with WebEngine on both platforms, with the Linux build
+  and livetest still green.
 
 **Non-Goals:**
 
@@ -31,15 +32,16 @@ local Qt). The X11 platform plugin ignores them, so on Linux they would change n
 
 ## Decisions
 
-### Qt 6.12 LTS instead of hand-building a frameless frame on 6.8
+### Qt 6.10.3 instead of hand-building a frameless frame on 6.8
 
 On 6.8, `Qt.FramelessWindowHint` makes the Windows plugin create the window with `WS_POPUP` and nothing
 else: no `WS_THICKFRAME`, no `WS_SYSMENU`, no min/max/close, no shadow. All of it would be rebuilt in QML
 (`startSystemMove`, eight `startSystemResize` zones, three buttons, double-click), with a worse result.
-6.12 is an LTS (support to 2031), matches the development machine, and implements the expanded client area
-on Windows: the client area covers the whole window, DWM keeps the shadow and corners, and Qt hit-tests the
-title zone for dragging, double-click, the system menu, and the resize borders. `windeployqt` handles the
-package with no change.
+6.10.3 is the newest version aqt can install with WebEngine on both platforms. 6.11 and later publish the
+Windows packages in a per-architecture layout aqt 3.3.0 cannot read, and 6.12.1's Linux package does not
+list WebEngine. It implements the expanded client area on Windows: the client area covers the whole window,
+DWM keeps the shadow and corners, and Qt hit-tests the title zone for dragging, double-click, the system
+menu, and the resize borders. `windeployqt` handles the package with no change.
 
 ### The exact flags, and why the button hints are absent
 
@@ -47,13 +49,14 @@ package with no change.
 Qt.Window
 | Qt.ExpandedClientAreaHint      // client area covers the title bar; DWM keeps shadow and corners
 | Qt.NoTitleBarBackgroundHint    // Qt's title-bar overlay paints no background
-| Qt.CustomizeWindowHint         // stops 6.12 from re-adding the default title hints
+| Qt.CustomizeWindowHint         // stops Qt from re-adding the default title hints
 | Qt.WindowSystemMenuHint        // WS_SYSMENU, so right-click and Alt+Space have a menu
 ```
 
-`CustomizeWindowHint` is load-bearing: 6.12's `fixTopLevelWindowFlags` ignores the two client-area hints
-when matching a bare `Qt::Window` and would otherwise add `WindowTitleHint` and the three button hints, at
-which point Qt draws the title text and its own buttons over ours. `WindowMinimizeButtonHint`,
+`CustomizeWindowHint` is load-bearing: without it Qt adds `WindowTitleHint` and the three button hints, at
+which point it draws the title text and its own buttons over ours. 6.12 does that even when the client-area
+hints are present, because its `fixTopLevelWindowFlags` ignores them when matching a bare `Qt::Window`.
+`WindowMinimizeButtonHint`,
 `WindowMaximizeButtonHint`, and `WindowCloseButtonHint` are deliberately absent: with `CustomizeWindowHint`
 set, any of them makes Qt's overlay paint its own control, and there is no flag that keeps the hit test
 while suppressing the paint. The cost is that Qt greys `SC_CLOSE` and does not set `WS_MINIMIZEBOX` or
@@ -116,10 +119,11 @@ app theme changes.
 
 ## Risks / Trade-offs
 
-- **Qt 6.12 renders Qt Quick Controls differently from 6.8** → the livetest screenshots are the check; budget
+- **Qt 6.10 renders Qt Quick Controls differently from 6.8** → the livetest screenshots are the check; budget
   a pass over the bar, dialogs, menus, and scrollbars, and fix any drift before calling it done.
-- **The Windows job must install 6.12** → the first task bumps `QT_VERSION` and runs the job; if aqt lacks
-  the module set for 6.12 on Windows, stop and report instead of pinning a different version silently.
+- **The Windows job must install 6.10.3** → the workflow pins the last version aqt can install with WebEngine
+  on both platforms. A bump past 6.10 needs a newer aqt, or the Qt installer, because 6.11 and later use a
+  per-architecture Windows layout that aqt 3.3.0 cannot read.
 - **Qt's overlay hit-test synthesises presses into QML** → a bar item that ignores presses becomes a caption
   drag. Every interactive item in the bar accepts its presses; the empty areas are meant to drag.
 - **The system menu depends on the shim** → if it fails, the menu is greyed but the window still closes via
@@ -135,4 +139,4 @@ app theme changes.
 ## Migration Plan
 
 No data changes. The change ships with the next build; reverting it is reverting the commit, and Qt can stay
-at 6.12 because the app uses nothing older-only.
+at 6.10.3 because the app uses nothing older-only.

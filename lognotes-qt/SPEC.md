@@ -280,7 +280,7 @@ the caret on the empty body line, because a fence is the only way the block can 
 - **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
-  double-click and system-menu hit tests. `CustomizeWindowHint` is load-bearing: without it Qt 6.12 adds the
+  double-click and system-menu hit tests. `CustomizeWindowHint` is load-bearing: without it Qt adds the
   default title hints back and paints its own caption over ours. The bar is then the title bar, and minimize,
   maximize and close are QML rectangles in the theme palette, because Qt's title-bar overlay would draw
   system-coloured buttons in the top 31 DIP of a bar coloured from the app's own theme. The one affordance

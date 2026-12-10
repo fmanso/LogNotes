@@ -208,7 +208,7 @@ are no-ops elsewhere.
 
 ## Packaging
 
-One source tree builds both targets: cargo drives the build, cxx-qt generates the C++/Qt glue, and Qt 6.12
+One source tree builds both targets: cargo drives the build, cxx-qt generates the C++/Qt glue, and Qt 6.10
 (the window's expanded client area arrived in 6.9) plus a C++ toolchain are build-time requirements on both
 platforms. Qt is linked dynamically, both for the LGPL terms and because the system Qt on Linux is a shared
 library. Diagrams add one deployment requirement: Qt's SVG image plugin, without which a drawn diagram
