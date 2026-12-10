@@ -38,7 +38,6 @@ pub(crate) struct ParsedPage {
     pub(crate) board: bool,
     /// The canvas read from `boards/<name>.excalidraw`, when the folder has one.
     pub(crate) document: Option<String>,
-    /// Whether a journal file began with `remote-work:: true`. Only a journal day carries this.
     pub(crate) remote: bool,
 }
 
@@ -108,7 +107,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             bullets: parse(&text),
             board: false,
             document: None,
-            remote: has_remote_marker(&text),
+            remote: leading_remote_marker(&text),
         });
     }
 
@@ -330,9 +329,7 @@ fn has_board_marker(text: &str) -> bool {
     text.lines().any(|line| line.trim() == "whiteboard:: true")
 }
 
-/// The marker that tells a LogNotes import a journal day is remote. Read before the block parser, like the
-/// board marker; a file without it imports as not remote.
-fn has_remote_marker(text: &str) -> bool {
+fn leading_remote_marker(text: &str) -> bool {
     text.lines()
         .next()
         .is_some_and(|line| line.trim() == "remote-work:: true")

@@ -149,7 +149,6 @@ pub struct JournalDay {
     pub journal_date: String,
     pub page_id: Option<i64>,
     pub blocks: Vec<BlockRow>,
-    /// The stored remote flag for this date; a day with no row is not remote.
     pub remote: bool,
 }
 

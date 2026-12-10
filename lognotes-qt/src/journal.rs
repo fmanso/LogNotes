@@ -18,8 +18,8 @@ use cxx_qt_lib::{QByteArray, QModelIndex, QString, QUrl, QVariant};
 use fs2::FileExt;
 use lognotes_core::markdown::{self, LinkKind};
 use lognotes_core::{
-    AgendaRow, BlockRow, Board, ImportMode, Marker, ReferenceKind, ReferenceRow, RemoteQuarter,
-    ReplaceBlock, SearchResults, Store,
+    AgendaRow, BlockRow, Board, ImportMode, JournalDay, Marker, ReferenceKind, ReferenceRow,
+    RemoteQuarter, ReplaceBlock, SearchResults, Store,
 };
 
 use serde_json::json;
@@ -524,7 +524,6 @@ struct Row {
     collapsed: bool,
     /// How many direct children the block has; zero for every non-block row.
     children: u32,
-    /// Whether the row's journal day is remote. Set on day headings, day blocks, and a day's page header.
     remote: bool,
 }
 
@@ -702,7 +701,6 @@ enum Command {
         block_id: i32,
         collapsed: bool,
     },
-    /// Mark a journal day remote or not. Metadata: outside app undo.
     SetRemote {
         date: String,
         remote: bool,
@@ -823,7 +821,7 @@ struct PageView {
 /// What the worker sends back to the GUI thread.
 struct Outcome {
     error: Option<String>,
-    days: Vec<(String, Vec<BlockRow>, bool)>,
+    days: Vec<JournalDay>,
     agenda: Vec<AgendaRow>,
     /// Diagrams drawn for blocks on the worker thread, by block id.
     diagrams: HashMap<i64, Drawn>,
@@ -1658,16 +1656,16 @@ impl qobject::Journal {
     fn apply_more(mut self: Pin<&mut Self>, outcome: Outcome) {
         let agenda = agenda_rows(&outcome.agenda, &outcome.theme);
         let mut rows = Vec::new();
-        for (index, (date, blocks, remote)) in outcome.days.iter().enumerate() {
-            if !shows_day(index, blocks) {
+        for (index, day) in outcome.days.iter().enumerate() {
+            if !shows_day(index, &day.blocks) {
                 continue;
             }
             rows.extend(day_rows(
-                date,
-                blocks,
+                &day.journal_date,
+                &day.blocks,
                 &outcome.diagrams,
                 &outcome.theme,
-                *remote,
+                day.remote,
             ));
             if index == 0 && !agenda.is_empty() {
                 rows.extend(agenda.iter().cloned());
@@ -1871,16 +1869,16 @@ impl qobject::Journal {
                 self.as_mut().bump_revision();
                 return;
             }
-            for (index, (date, blocks, remote)) in outcome.days.iter().enumerate() {
-                if !shows_day(index, blocks) {
+            for (index, day) in outcome.days.iter().enumerate() {
+                if !shows_day(index, &day.blocks) {
                     continue;
                 }
                 rows.extend(day_rows(
-                    date,
-                    blocks,
+                    &day.journal_date,
+                    &day.blocks,
                     &outcome.diagrams,
                     &outcome.theme,
-                    *remote,
+                    day.remote,
                 ));
                 if index == 0 && !agenda.is_empty() {
                     // "Right under today's blocks": today is the newest day in the column.
@@ -2792,11 +2790,15 @@ fn snapshot(
         };
     }
 
-    let days: Vec<(String, Vec<BlockRow>, bool)> = dates
+    let days: Vec<JournalDay> = dates
         .iter()
-        .map(|date| match store.day(date) {
-            Ok(day) => (date.clone(), day.blocks, day.remote),
-            Err(_) => (date.clone(), Vec::new(), false),
+        .map(|date| {
+            store.day(date).unwrap_or_else(|_| JournalDay {
+                journal_date: date.clone(),
+                page_id: None,
+                blocks: Vec::new(),
+                remote: false,
+            })
         })
         .collect();
 
@@ -2808,7 +2810,7 @@ fn snapshot(
 
     let drawn = days
         .iter()
-        .flat_map(|(_, blocks, _)| drawn_for(blocks, diagrams, theme))
+        .flat_map(|day| drawn_for(&day.blocks, diagrams, theme))
         .collect();
     let (remote_current, remote_history) = remote_summary(store);
 

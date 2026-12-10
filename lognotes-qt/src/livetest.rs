@@ -2332,7 +2332,6 @@ pub fn run() -> ! {
     driver::close_settings();
     driver::settle();
 
-    // A day with no blocks can be marked from its page without creating a page row.
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::click_named(&QString::from("remoteToggle"), 0);
@@ -2358,8 +2357,6 @@ pub fn run() -> ! {
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
     driver::settle();
 
-    // Export while the day is remote, then clear the flag; the import below must bring it back from the
-    // file, which is what proves the marker is written and read rather than left over.
     let remote_export = root.join("remote-export");
     driver::call_journal(
         &QString::from("export_to"),

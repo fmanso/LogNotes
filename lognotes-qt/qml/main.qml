@@ -683,6 +683,11 @@ ApplicationWindow {
         return /^\d{4}-\d{2}-\d{2}$/.test(name)
     }
 
+    function offersDayRemote(kind, date) {
+        return (kind === "heading" && journal.view === "journal")
+               || (kind === "page-header" && date !== "")
+    }
+
     // A JSON property from the journal model, or null when it is empty or malformed.
     function remoteValue(text) {
         if (!text) return null
@@ -2430,7 +2435,6 @@ ApplicationWindow {
         }
     }
 
-    // The current quarter's remote share, above the journal list and nowhere else.
     Rectangle {
         id: remoteStrip
         objectName: "remoteStrip"
@@ -2533,7 +2537,6 @@ ApplicationWindow {
             property alias blockEditor: editor
             property bool isBlock: kind === "block" || kind === "placeholder"
             property int rowDepth: model.depth
-            // The row's day and flag, so the remote shortcut acts on this block's day without a lookup.
             property string rowDate: model.date
             property bool rowRemote: model.remote
             property int guideCount: isBlock ? rowDepth : 0
@@ -2575,11 +2578,11 @@ ApplicationWindow {
                 anchors.right: {
                     if (journal.view === "page" && model.kind === "page-header" && model.date === "")
                         return pageMenuButton.left
-                    if (remoteToggle.visible)
+                    if (root.offersDayRemote(model.kind, model.date))
                         return remoteToggle.left
                     return parent.right
                 }
-                anchors.rightMargin: (remoteToggle.visible
+                anchors.rightMargin: (root.offersDayRemote(model.kind, model.date)
                                       || (journal.view === "page" && model.kind === "page-header"
                                           && model.date === "")) ? 8 : 0
                 text: (model.kind === "heading" || (model.kind === "page-header" && model.date !== ""))
@@ -2614,13 +2617,10 @@ ApplicationWindow {
                 }
             }
 
-            // The day's remote flag, in the journal heading and on the day page's header. A named page
-            // and a board offer no day, so no control.
             QuietButton {
                 id: remoteToggle
                 objectName: "remoteToggle"
-                visible: (model.kind === "heading" && journal.view === "journal")
-                         || (model.kind === "page-header" && model.date !== "")
+                visible: root.offersDayRemote(model.kind, model.date)
                 text: qsTr("Remote")
                 height: 24
                 leftPadding: 9
