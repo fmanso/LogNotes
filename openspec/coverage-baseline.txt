@@ -91,3 +91,15 @@ whiteboard-cards / Canvas content that is not a block stays on the canvas / Shap
 
 # whiteboard-portability
 whiteboard-portability / Export warns that the canvas is not in the folder / Canvas loss warning
+
+# window-chrome
+window-chrome / The window draws its own frame on Windows / No title bar on Windows
+window-chrome / The window still behaves like a window / Drag the top bar
+window-chrome / The window still behaves like a window / Resize from an edge
+window-chrome / The window still behaves like a window / Double-click the bar
+window-chrome / The window still behaves like a window / System menu
+window-chrome / The window controls are part of the app's chrome / Controls in the light theme
+window-chrome / The window controls are part of the app's chrome / Controls in the dark theme
+window-chrome / The window controls are part of the app's chrome / Close warns on hover
+window-chrome / The window controls are part of the app's chrome / Maximize becomes restore
+window-chrome / The top bar keeps the search and the primary commands / Search keeps its placeholder
