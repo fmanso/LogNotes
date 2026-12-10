@@ -67,9 +67,10 @@ jobs:
       - name: Package
         run: make dist
 
+      # Every push to main leaves the packages as that run's artifacts; publishing stays a tag push.
       - uses: actions/upload-artifact@v4
         with:
-          name: lognotes-linux
+          name: lognotes-linux-${{ github.sha }}
           path: dist/*.tar.gz
 
   # The platform with no machine behind it here: this job is also the check that the code builds on Windows.
@@ -109,5 +110,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: lognotes-windows
+          name: lognotes-windows-${{ github.sha }}
           path: dist/*.zip
