@@ -60,10 +60,11 @@ host: it exists only while the app runs, and it writes through the app.
 
 ## Downloading a build
 
-[v0.3.0](https://github.com/fmanso/LogNotes/releases) — a Linux tarball (both binaries, `.desktop` entry,
-icon) and a Windows zip that carries its Qt libraries and both executables, with `SHA256SUMS.txt` beside
-them. Pushing a `v*` tag is what
-publishes a release: CI builds both platforms and attaches them.
+[v0.3.0](https://github.com/fmanso/LogNotes/releases) — a Linux tarball (both binaries, `.desktop`
+entry, icon) and a Windows zip that carries its Qt libraries and both executables, with
+`SHA256SUMS.txt` beside them. Pushing a `v*` tag is what publishes a release: CI builds both
+platforms and attaches them. Every push to main also builds both packages and keeps them as that
+run's artifacts, named with the commit SHA; nothing is published until a tag is pushed.
 
 ## Installing
 
