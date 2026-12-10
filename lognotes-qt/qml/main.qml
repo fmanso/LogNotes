@@ -679,6 +679,20 @@ ApplicationWindow {
         return Qt.formatDate(new Date(iso + "T12:00:00"), "MMM d")
     }
 
+    function isDateName(name) {
+        return /^\d{4}-\d{2}-\d{2}$/.test(name)
+    }
+
+    // A JSON property from the journal model, or null when it is empty or malformed.
+    function remoteValue(text) {
+        if (!text) return null
+        try {
+            return JSON.parse(text)
+        } catch (error) {
+            return null
+        }
+    }
+
     // ---- the slash menu ----------------------------------------------------------------------
     // Typing "/" where it begins a word opens a list of the block's commands beside the caret. The
     // state lives on the window, not in a delegate: every save rebuilds the delegates, and the menu has
@@ -2416,10 +2430,65 @@ ApplicationWindow {
         }
     }
 
+    // The current quarter's remote share, above the journal list and nowhere else.
+    Rectangle {
+        id: remoteStrip
+        objectName: "remoteStrip"
+        visible: journal.ready && journal.error === "" && journal.view === "journal"
+                 && !root.settingsOpen
+        anchors.top: topBar.bottom
+        anchors.topMargin: 20
+        anchors.left: root.sidebarOpen ? sidebar.right : parent.left
+        anchors.leftMargin: 28
+        anchors.right: parent.right
+        anchors.rightMargin: 28
+        height: 22
+        color: "transparent"
+
+        readonly property var current: root.remoteValue(journal.remote_current)
+
+        Row {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 10
+
+            Label {
+                objectName: "remoteStripLabel"
+                text: remoteStrip.current ? remoteStrip.current.label : ""
+                color: theme.textMuted
+                font.pixelSize: 12
+                font.bold: true
+            }
+
+            Label {
+                objectName: "remoteStripPercent"
+                text: remoteStrip.current
+                      ? (remoteStrip.current.percent
+                         ? remoteStrip.current.percent + "%"
+                         : qsTr("no written days"))
+                      : ""
+                color: theme.text
+                font.pixelSize: 12
+            }
+
+            Label {
+                objectName: "remoteStripCounts"
+                text: remoteStrip.current
+                      ? qsTr("%1 of %2 written days")
+                        .arg(remoteStrip.current.remote)
+                        .arg(remoteStrip.current.written)
+                      : ""
+                color: theme.textGhost
+                font.pixelSize: 12
+            }
+        }
+    }
+
     ListView {
         id: list
         objectName: "column"
-        anchors.top: topBar.bottom
+        anchors.top: (journal.view === "journal" && journal.ready && journal.error === ""
+                      && !root.settingsOpen) ? remoteStrip.bottom : topBar.bottom
         anchors.bottom: parent.bottom
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
         anchors.right: parent.right
@@ -2464,6 +2533,9 @@ ApplicationWindow {
             property alias blockEditor: editor
             property bool isBlock: kind === "block" || kind === "placeholder"
             property int rowDepth: model.depth
+            // The row's day and flag, so the remote shortcut acts on this block's day without a lookup.
+            property string rowDate: model.date
+            property bool rowRemote: model.remote
             property int guideCount: isBlock ? rowDepth : 0
             property bool isHeading: kind === "heading" || kind === "agenda-header"
                     || kind === "page-header" || kind === "reference-header"
@@ -2500,10 +2572,16 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 4
-                anchors.right: (journal.view === "page" && model.kind === "page-header" && model.date === "")
-                               ? pageMenuButton.left : parent.right
-                anchors.rightMargin: (journal.view === "page" && model.kind === "page-header" && model.date === "")
-                                     ? 8 : 0
+                anchors.right: {
+                    if (journal.view === "page" && model.kind === "page-header" && model.date === "")
+                        return pageMenuButton.left
+                    if (remoteToggle.visible)
+                        return remoteToggle.left
+                    return parent.right
+                }
+                anchors.rightMargin: (remoteToggle.visible
+                                      || (journal.view === "page" && model.kind === "page-header"
+                                          && model.date === "")) ? 8 : 0
                 text: (model.kind === "heading" || (model.kind === "page-header" && model.date !== ""))
                       ? Qt.formatDate(new Date(model.date + "T12:00:00"), "dddd, MMMM d, yyyy")
                       : (model.kind === "unlinked-header"
@@ -2533,6 +2611,29 @@ ApplicationWindow {
                     enabled: model.kind === "unlinked-header"
                     cursorShape: model.kind === "unlinked-header" ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.unlinkedExpanded = !root.unlinkedExpanded
+                }
+            }
+
+            // The day's remote flag, in the journal heading and on the day page's header. A named page
+            // and a board offer no day, so no control.
+            QuietButton {
+                id: remoteToggle
+                objectName: "remoteToggle"
+                visible: (model.kind === "heading" && journal.view === "journal")
+                         || (model.kind === "page-header" && model.date !== "")
+                text: qsTr("Remote")
+                height: 24
+                leftPadding: 9
+                rightPadding: 9
+                topPadding: 3
+                bottomPadding: 3
+                variant: model.remote ? "active" : "default"
+                anchors.right: parent.right
+                anchors.bottom: sectionHeading.bottom
+                anchors.bottomMargin: -4
+                onClicked: {
+                    root.rebuilding = true
+                    journal.set_remote(model.date, !model.remote)
                 }
             }
 
@@ -2991,6 +3092,19 @@ ApplicationWindow {
                                    && (event.modifiers & Qt.ControlModifier)
                                    && (event.modifiers & Qt.ShiftModifier)) {
                             datePopup.openFor(index)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_R
+                                   && (event.modifiers & Qt.ControlModifier)
+                                   && (event.modifiers & Qt.ShiftModifier)) {
+                            // The day of this block, or the day page it sits on. A board has no editor,
+                            // so this never reaches one there.
+                            root.rebuilding = true
+                            if (journal.view === "journal") {
+                                journal.set_remote(rowItem.rowDate, !rowItem.rowRemote)
+                            } else if (journal.view === "page"
+                                       && root.isDateName(root.activePage)) {
+                                journal.set_remote(root.activePage, !journal.page_remote)
+                            }
                             event.accepted = true
                         } else if (event.key === Qt.Key_Tab) {
                             debounce.stop()
@@ -3595,6 +3709,50 @@ ApplicationWindow {
                             objectName: "openDataFolder"
                             text: qsTr("Open folder")
                             onClicked: Qt.openUrlExternally(journal.data_folder)
+                        }
+                    }
+                }
+
+                Rectangle { width: parent.width; height: 1; color: theme.rule }
+
+                // ---- remote work
+                Column {
+                    width: parent.width
+                    spacing: 8
+
+                    Label {
+                        text: qsTr("REMOTE WORK")
+                        color: theme.textGhost
+                        font.pixelSize: 10
+                        font.letterSpacing: 1.2
+                        font.bold: true
+                    }
+
+                    Label {
+                        visible: remoteHistory.count === 0
+                        text: qsTr("No written days yet — mark a journal day Remote to start the log.")
+                        color: theme.textFaint
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Repeater {
+                        id: remoteHistory
+                        model: root.remoteValue(journal.remote_history) || []
+
+                        Label {
+                            objectName: "remoteHistoryRow"
+                            width: parent.width
+                            text: modelData.label + " · "
+                                  + (modelData.percent
+                                     ? modelData.percent + "%"
+                                     : qsTr("no written days"))
+                                  + " · "
+                                  + qsTr("%1 of %2 written days")
+                                    .arg(modelData.remote)
+                                    .arg(modelData.written)
+                            color: theme.textMuted
+                            font.pixelSize: 12
                         }
                     }
                 }
