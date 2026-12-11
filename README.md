@@ -115,6 +115,21 @@ Without `make`:
 cargo run -p lognotes-qt
 ```
 
+On Windows the same `make` targets work (the recipes run under cmd.exe and skip the Linux-only
+systemd-run scope); `make dist` is replaced by `make release` followed by
+`powershell -File packaging/windows.ps1`. Windows needs GNU make, Rust and an MSVC C++ toolchain
+on `PATH`, plus Qt 6.10 or newer (`win64_msvc2022_64` with `qtwebengine`, `qtwebchannel` and
+`qtpositioning`, as in `.github/workflows/ci.yml`) discoverable via `QTDIR` or with its `bin` on
+`PATH` — this machine, for instance:
+
+```pwsh
+python -m pip install aqtinstall
+python -m aqt install-qt windows desktop 6.10.3 win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning -O "$HOME\Qt"
+[Environment]::SetEnvironmentVariable('QTDIR', "$HOME\Qt\6.10.3\msvc2022_64", 'User')
+$env:QTDIR = [Environment]::GetEnvironmentVariable('QTDIR', 'User')
+$env:PATH = "$env:QTDIR\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
+```
+
 Your notes live in `$XDG_DATA_HOME/lognotes/lognotes.db` (or `~/.local/share/lognotes/lognotes.db`), and on
 Windows in `%LOCALAPPDATA%\LogNotes\lognotes.db` (a v0.1.0 graph in `%APPDATA%\LogNotes` is moved there once,
 with its backups, on first launch). Deleting the file starts an empty graph; copying it is a complete backup.

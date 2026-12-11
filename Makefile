@@ -1,39 +1,84 @@
 # The everyday commands, with the two things that make them slow out of the way.
 #
-# 1. Every recipe runs in its own cgroup slice with a memory cap. A cargo build inside the desktop's own
+# 1. On Linux every recipe runs in its own cgroup slice with a memory cap (Windows has neither
+#    systemd-run nor cgroups, so there the cargo commands run directly). A cargo build inside the desktop's own
 #    scope is what once got the whole session killed by systemd-oomd; isolated, the build can be the one
 #    that dies instead.
 # 2. Plenty of parallelism is then safe: the cap, not a low job count, is what protects the machine.
 
+# On Windows the recipes run under cmd.exe: no systemd-run scope and no bash, so the same cargo
+# commands run directly. `export` puts CARGO_BUILD_JOBS in every recipe's environment on both
+# platforms; a `VAR=value command` prefix is POSIX-shell syntax that cmd.exe rejects.
+ifeq ($(OS),Windows_NT)
+SLICE =
+PY = python
+# A terminal opened before cargo/Qt were added to the user PATH keeps the old environment: cmd.exe
+# never reloads it, so `cargo` is simply not found there. Prepend cargo (and Qt, when found) to
+# PATH in each recipe instead of trusting the shell's PATH; a missing QTDIR falls back to a
+# ~/Qt/6.*/msvc2022_64 install when one exists there.
+CARGO_BIN = $(if $(CARGO_HOME),$(CARGO_HOME),$(USERPROFILE)/.cargo)/bin
+ifeq ($(QTDIR),)
+QTDIR = $(firstword $(wildcard $(USERPROFILE)/Qt/6.*/msvc2022_64))
+ifneq ($(QTDIR),)
+export QTDIR
+endif
+endif
+ifeq ($(QTDIR),)
+PATH_PREFIX = set "PATH=$(CARGO_BIN);%PATH%" &&
+else
+PATH_PREFIX = set "PATH=$(CARGO_BIN);$(QTDIR)\bin;%PATH%" &&
+endif
+else
 SLICE = systemd-run --user --scope --slice=lognotes-build.slice -p MemoryHigh=6G -p MemoryMax=10G --
-JOBS = CARGO_BUILD_JOBS=6
-LIVETEST = QSG_RENDER_LOOP=basic $(JOBS) cargo run -p lognotes-qt --features driver -- --livetest
+PY = python3
+PATH_PREFIX =
+endif
+export CARGO_BUILD_JOBS = 6
+LIVETEST = QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver -- --livetest
 
-VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-ARCH := $(shell uname -m)
+# Recursive, not `:=`: only `dist` needs them, and evaluating up front would run sed/uname on
+# every Windows invocation of every other target.
+VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+ARCH = $(shell uname -m)
 
 .PHONY: build release test lint hooks livetest run dist web spec-coverage
 
 ## Build the app (debug).
 build:
-	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo build -p lognotes-qt'
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo build -p lognotes-qt
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo build -p lognotes-qt'
+endif
 
 ## Build the app (release).
 release:
-	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo build -p lognotes-qt -p lognotes-mcp --release'
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo build -p lognotes-qt -p lognotes-mcp --release
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo build -p lognotes-qt -p lognotes-mcp --release'
+endif
 
 ## Every unit test, core and bridge.
 test:
-	$(SLICE) bash -c 'cd $(CURDIR) && $(JOBS) cargo test --workspace'
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo test --workspace
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo test --workspace'
+endif
 
 ## Formatting, then clippy over every target with the rules of [workspace.lints]; the driver feature adds the window harness.
 ## The spec check runs first: it is the one that says whether the tests still answer the contract.
 lint: spec-coverage
-	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && $(JOBS) cargo clippy --workspace --all-targets && $(JOBS) cargo clippy --workspace --all-targets --features lognotes-qt/driver'
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver'
+endif
 
 ## Every scenario in openspec/specs is cited by a test or listed in the shrinking baseline.
 spec-coverage:
-	python3 scripts/spec-coverage.py
+	$(PY) scripts/spec-coverage.py
 
 ## Run the tracked pre-commit hook in this clone; once per clone.
 hooks:
@@ -41,7 +86,11 @@ hooks:
 
 ## The whole window, driven: typing, links, search, themes. Screenshots land in $TMPDIR/lognotes-livetest.
 livetest:
+ifeq ($(OS),Windows_NT)
+	set "QSG_RENDER_LOOP=basic" && $(PATH_PREFIX) cargo run -p lognotes-qt --features driver -- --livetest
+else
 	$(SLICE) bash -c 'cd $(CURDIR) && $(LIVETEST)'
+endif
 
 ## Build the local Excalidraw canvas bundle (Node 20+ and npm once; the packaged app needs neither).
 web:
@@ -49,9 +98,13 @@ web:
 
 ## Run the app itself (needs a display; not isolated, because it is the thing you are looking at).
 run:
-	$(JOBS) cargo run -p lognotes-qt
+	$(PATH_PREFIX) cargo run -p lognotes-qt
 
 ## Package the Linux build: the binary, a desktop entry, an icon, the readme and the licence.
+ifeq ($(OS),Windows_NT)
+dist:
+	@echo make dist is the Linux package. On Windows run make release, then powershell -File packaging/windows.ps1.
+else
 dist: release
 	rm -rf dist/stage
 	mkdir -p dist/stage/lognotes-$(VERSION)
@@ -61,3 +114,4 @@ dist: release
 	cp -r lognotes-qt/web/dist dist/stage/lognotes-$(VERSION)/web
 	tar -czf dist/lognotes-$(VERSION)-linux-$(ARCH).tar.gz -C dist/stage lognotes-$(VERSION)
 	@echo dist/lognotes-$(VERSION)-linux-$(ARCH).tar.gz
+endif
