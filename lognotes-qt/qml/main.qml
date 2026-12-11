@@ -388,11 +388,14 @@ ApplicationWindow {
         root.unlinkedExpanded = false
         root.focusRow = -1
         root.pendingViewFocus = false
+        // A pending entry this change supersedes must not restore a caret later.
+        root.pendingHistoryEntry = null
         root.rebuilding = true
     }
 
     function goBack() {
-        if (root.leavingBoard || root.backStack.length === 0) {
+        if (root.leavingBoard || root.pendingHistoryEntry !== null
+                || root.backStack.length === 0) {
             return
         }
         const entry = root.backStack[root.backStack.length - 1]
@@ -407,7 +410,8 @@ ApplicationWindow {
     }
 
     function goForward() {
-        if (root.leavingBoard || root.forwardStack.length === 0) {
+        if (root.leavingBoard || root.pendingHistoryEntry !== null
+                || root.forwardStack.length === 0) {
             return
         }
         const entry = root.forwardStack[root.forwardStack.length - 1]
@@ -3555,7 +3559,9 @@ ApplicationWindow {
         focus: journal.view === "search"
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Escape && journal.view === "search") {
-                journal.back()
+                // Esc leaves the results as a destination change, so Back can return to them.
+                root.pendingTerm = ""
+                root.goJournal()
                 event.accepted = true
             }
         }

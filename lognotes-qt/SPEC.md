@@ -334,15 +334,16 @@ the caret on the empty body line, because a fence is the only way the block can 
   (journal, page outline or board, day page, full search results with their query) and stores the caret's
   block id, the editor offset, and the journal's loaded days and first visible row; each stack holds 50.
   Only a change to a different destination pushes and clears Forward: links, the sidebar, the search
-  field, the date picker, a board card, and the full-results step. Editing, folding, the theme, the
-  sidebar toggle, Settings, the help, and a page's own Outline/Board switch do not push; the switch
-  updates that page's remembered mode instead. Leaving flushes the pending editor text, and leaving a
-  board drains the canvas through the same `lognotesFlush`/250 ms path closing uses. On return the block
-  id resolves in the new snapshot and takes the caret at its offset; a block that is gone or folded away
-  falls back to the first editable block in the same view. Full search results reopen their query without
-  inventing a caret. The board card's `openBlock` is published as a view request (`board_open`) so QML,
-  where the stacks live, can record the board before opening the card's block. Mouse X1/X2 are left out:
-  QML has no window-level mouse filter that would not compete with the canvas for every press.
+  field, the date picker, a board card, the full-results step, and Esc out of the full results. Editing,
+  folding, the theme, the sidebar toggle, Settings, the help, and a page's own Outline/Board switch do
+  not push; the switch updates that page's remembered mode instead. Leaving flushes the pending editor
+  text, and leaving a board drains the canvas through the same `lognotesFlush`/250 ms path closing uses.
+  On return the block id resolves in the new snapshot and takes the caret at its offset; a block that is
+  gone or folded away falls back to the first editable block in the same view. Full search results reopen
+  their query without inventing a caret. The board card's `openBlock` is published as a view request
+  (`board_open`) so QML, where the stacks live, can record the board before opening the card's block.
+  Mouse X1/X2 are left out: QML has no window-level mouse filter that would not compete with the canvas
+  for every press.
 - **The list keeps no off-screen delegates.** `cacheBuffer: 0` on the column, because every save rebuilds
   the model and a cached delegate from before the rebuild lingers in the tree — invisible on screen,
   but findable by anything that walks it, which is how the live test first clicked a stale star.
@@ -606,10 +607,10 @@ dependency; it is shipped beside the app because the MCP configuration points at
 - `cursorPosition` from QML is a UTF-16 offset while the core splits at UTF-8 byte boundaries; they agree
   for BMP text and diverge for characters outside it (emoji), where a split lands on the nearest boundary.
 - While keyboard focus is inside the board canvas, the embedded web view's page may take the key event
-  before QML does, so the window shortcuts (`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+R`, `Ctrl+/`, `Ctrl+.`)
-  may not reach the shell until focus leaves the canvas. The canvas keeps its own keys and undo;
-  reaching the shell shortcuts from the canvas would mean teaching the bundle to forward them, which
-  this change does not do.
+  before QML does, so the window shortcuts (`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+R`, `Ctrl+/`, `Ctrl+.`,
+  `Alt+Left`, `Alt+Right`) may not reach the shell until focus leaves the canvas. The canvas keeps its
+  own keys and undo; reaching the shell shortcuts from the canvas would mean teaching the bundle to
+  forward them, which this change does not do.
 
 ## Live testing
 

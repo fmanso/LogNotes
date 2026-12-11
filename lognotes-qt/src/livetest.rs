@@ -5030,6 +5030,23 @@ pub fn run_navigation() -> ! {
             driver::visible(&QString::from("blockEditor"))
         ),
     );
+    // Esc in full results is a destination change too, so it can be undone.
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    wait_view("journal");
+    driver::settle();
+    back();
+    wait_view("search");
+    driver::settle();
+    check(
+        "Esc from search results records a step Back can return to",
+        view() == "search"
+            && driver::journal_property(&QString::from("view_query")).to_string() == "alpha",
+        format!(
+            "view={} query={:?}",
+            view(),
+            driver::journal_property(&QString::from("view_query")).to_string()
+        ),
+    );
     shot("04-navigation-search");
 
     println!(

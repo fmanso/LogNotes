@@ -494,10 +494,6 @@ pub mod qobject {
         #[qinvokable]
         fn open_search(self: Pin<&mut Self>, query: &QString);
 
-        /// Back to the column from anywhere.
-        #[qinvokable]
-        fn back(self: Pin<&mut Self>);
-
         /// Star or unstar a page: what the page header's star does, and what fills the
         /// sidebar's Favourites.
         #[qinvokable]
@@ -1657,11 +1653,6 @@ impl qobject::Journal {
             return;
         }
         self.as_mut().rust_mut().mode = Mode::Search(query);
-        self.as_mut().dispatch(None);
-    }
-
-    fn back(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().mode = Mode::Journal;
         self.as_mut().dispatch(None);
     }
 
