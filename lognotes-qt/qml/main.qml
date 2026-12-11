@@ -1241,8 +1241,13 @@ ApplicationWindow {
         }
 
         // The caret moving inside the same token changes nothing core would answer differently.
+        // The start and the editor are still taken from this parse: two identical tokens in one
+        // block share a query, and keeping the first token's start would make a commit replace
+        // across both of them.
         if (root.linkRow === row && root.linkKind === parsed.kind
                 && root.linkQuery === parsed.query) {
+            root.linkEditor = editor
+            root.linkStart = parsed.start
             root.linkEnd = parsed.end
             root.linkAnchor = root.caretAnchor(editor)
             return

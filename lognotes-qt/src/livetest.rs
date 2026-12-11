@@ -3983,6 +3983,24 @@ pub fn run() -> ! {
         format!("blocks={:?}", blocks(&root)),
     );
 
+    // Up from the first name wraps to the last *name*, not onto the +N row: the row is an
+    // indicator, so a ninth item would be picked here and insert the wrong text.
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Limit"));
+    wait_until(|| driver::visible(&QString::from("linkMore")));
+    driver::press_key(key::UP, modifier::NONE);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // Scenario: link-authoring / Completion ranking and limit live in core / More than the limit
+    check(
+        "up from the first name wraps to the last name, not onto the +N row",
+        blocks(&root).iter().any(|block| block == "[[Limit08]]"),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
     driver::press_key(key::END, modifier::CTRL);
     driver::wait_ms(100);
     driver::press_key(key::RETURN, modifier::NONE);
