@@ -94,8 +94,9 @@ and for a date that page is the journal day itself; a journal snapshot is days p
 has a board lands on the canvas; `show_outline` is the control back. So a day has two views — where it sits
 in the column, and its own page — and only the column carries the agenda.
 
-The page list for the switcher rides along with each snapshot as a JSON array (`page_names`), so opening the
-switcher costs no round trip. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
+The page names ride along with each snapshot as a JSON array (`page_names`) for the dump context. Link
+completion does not ride on it: QML asks the worker per keystroke and paints the ranked answer core
+returns in `completion`. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
 caret in the new view's first block once its snapshot lands — without that, the caret is nowhere and typing
 after a switch goes into the void. A board snapshot replaces the row list with zero rows and a new `board`
 value; `main.qml` loads it into the embedded Excalidraw view.
@@ -404,11 +405,20 @@ WORK**, newest first.
 
 ## Writing links
 
-Typing `[[` opens a completion list beside the caret over the page names and written days in the snapshot,
-exact and prefix matches first, at most eight rows. Up/Down move the highlight, Enter or a click inserts
-`[[Name]]` and puts the caret after it, and Esc leaves the text exactly as typed. A non-empty query with no
-match still closes as `[[query]]`, so saving creates the page. The list takes no focus, so typing keeps
-working, and it does not open inside inline code or a fence.
+Typing `[[` opens a completion list beside the caret, and so does an unterminated `#tag` token: the bridge's
+`link_query` (core's `open_completion`) names the kind, the range to replace, and the query, and QML asks
+the worker for that kind's candidates. The ranking is core's `completion_candidates` query, never a filter
+in QML: exact case-insensitive, then prefix, then substring matches, most recently opened first inside
+each level (the sidebar's visit counter; never-opened last), ties by name — so an empty query leads with
+recency. At most eight names come back with the total match count; when there are more, a non-selectable
+`+N more` row says so and Up/Down/Enter keep working on the eight shown. A `#` menu only ever offers
+names writable as one tag token — a page with spaces is never inserted as `#Dos Palabras` — while a
+written day is offered in both, its date being a legal tag. Up/Down move the highlight, Enter or a click
+inserts `[[Name]]` or `#Name` and puts the caret after it (no brackets round a tag), and Esc leaves the
+text exactly as typed. A non-empty query with no match still closes as `[[query]]` or `#query`, so saving
+creates the page; an empty query closes inserting nothing. The list takes no focus, so typing keeps
+working, and it does not open inside inline code or a fence. While the slash menu is up it wins, as
+before, and the completion menus stand down.
 
 ## Moving the caret
 
@@ -629,7 +639,11 @@ to open the command menu and Enter to run what it highlights, narrowing it with 
 the next command with Down, Esc leaving the token as typed, `/scheduled` through the calendar and one
 Ctrl+Z taking its date and its text back together, and clicking the date link it wrote to open that day as a
 page. Settings then backs up now, exports, imports a folder in Merge and Replace-all modes, restores a second
-database and checks the pre-restore copy, and closes with a pending debounce. Each step is checked against the
+database and checks the pre-restore copy, drives `#` tag completion (opening and filtering, Enter inserting
+`#Name` with the caret after it while the menu never takes focus, Esc leaving the text, no menu inside
+inline code or a fence, a spaced page not offered, a new tag creating its page, a written day offered as
+a tag), `[[` ranking where the more recently opened prefix wins, and a `+N more` row when matches pass
+the eight-row limit, and closes with a pending debounce. Each step is checked against the
 stored rows and depths, and every step saves a PNG so a human (or a reviewing agent) can see the rendered
 window rather than trust a passing assertion.
 

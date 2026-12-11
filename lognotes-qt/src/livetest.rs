@@ -691,9 +691,10 @@ pub fn run() -> ! {
     let search_key = driver::named_text(&QString::from("shortcutsKey"), 14).to_string();
     let slash_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
     let link_key = driver::named_text(&QString::from("shortcutsKey"), 16).to_string();
-    let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 17).to_string();
-    let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
-    let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
+    let tag_key = driver::named_text(&QString::from("shortcutsKey"), 17).to_string();
+    let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
+    let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
+    let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 20).to_string();
     check(
         "ctrl+/ opens the grouped shortcuts help from a block",
         driver::visible(&QString::from("shortcutsContent"))
@@ -709,11 +710,12 @@ pub fn run() -> ! {
             && search_key == "Ctrl+Enter in the search field"
             && slash_key == "/"
             && link_key == "[["
+            && tag_key == "#"
             && fold_menu_key == "/fold"
             && delete_menu_key == "/delete"
             && indent_menu_key == "/indent /outdent",
         format!(
-            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} fold={fold_key:?} search={search_key:?} menus={slash_key:?}/{link_key:?}/{fold_menu_key:?}/{delete_menu_key:?}/{indent_menu_key:?}",
+            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} fold={fold_key:?} search={search_key:?} menus={slash_key:?}/{link_key:?}/{tag_key:?}/{fold_menu_key:?}/{delete_menu_key:?}/{indent_menu_key:?}",
             driver::focus_name()
         ),
     );
@@ -3634,6 +3636,404 @@ pub fn run() -> ! {
     // The card click above left the journal scrolled to its day, and `blocks` below reads today's
     // row. Open today so the first visible editor is the block the check reads back.
     driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    driver::settle();
+
+    // ---- `[[` and `#` completion: core-ranked candidates, tags, and the limit ------------------
+    // Pages for the steps below, created the way a person creates them: typed links and tags, saved.
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Zapple]] [[Zapricot]] #Zephyr #Zebra"));
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from(
+        "[[Limit01]] [[Limit02]] [[Limit03]] [[Limit04]] [[Limit05]]",
+    ));
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from(
+        "[[Limit06]] [[Limit07]] [[Limit08]] [[Limit09]] [[Limit10]]",
+    ));
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    wait_until(|| {
+        let store = Store::open(root.join("lognotes.db")).expect("the store");
+        store.page_by_name("zapricot").expect("a lookup").is_some()
+            && store.page_by_name("zebra").expect("a lookup").is_some()
+            && store.page_by_name("limit10").expect("a lookup").is_some()
+    });
+
+    // Open Zapple first and Zapricot second: Zapricot is the more recent visit, Zapple the
+    // alphabetically earlier name, so only recency can put Zapricot first.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Zapple"));
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Zapple");
+    driver::call_journal(&QString::from("open_page"), &QString::from("Zapricot"));
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Zapricot");
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Zap"));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    // Scenario: link-authoring / Completion ranking and limit live in core / Recency inside a level
+    check(
+        "a more recently opened prefix beats alphabetical order in [[ completion",
+        driver::named_text(&QString::from("linkName"), 0).to_string() == "Zapricot"
+            && driver::named_text(&QString::from("linkName"), 1).to_string() == "Zapple",
+        format!(
+            "first={:?} second={:?}",
+            driver::named_text(&QString::from("linkName"), 0).to_string(),
+            driver::named_text(&QString::from("linkName"), 1).to_string()
+        ),
+    );
+    shot("35e-link-ranking");
+    driver::press_key(key::DOWN, modifier::NONE);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // Scenario: link-authoring / Completion is keyboard and mouse driven / Keyboard
+    check(
+        "down then enter inserts the second completion",
+        blocks(&root).iter().any(|block| block == "[[Zapple]]"),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Zap"));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    driver::type_text(&QString::from("p"));
+    wait_until(|| {
+        driver::named_text(&QString::from("linkName"), 0).to_string() == "Zapple"
+            && driver::named_text(&QString::from("linkName"), 1)
+                .to_string()
+                .is_empty()
+    });
+    shot("35e2-link-filter");
+    // Scenario: link-authoring / Typing `[[` opens page completion / Filter as you type
+    check(
+        "typing more narrows the [[ list to the names still matching",
+        driver::named_text(&QString::from("linkName"), 0).to_string() == "Zapple"
+            && driver::named_text(&QString::from("linkName"), 1)
+                .to_string()
+                .is_empty(),
+        format!(
+            "first={:?} second={:?} completion={}",
+            driver::named_text(&QString::from("linkName"), 0).to_string(),
+            driver::named_text(&QString::from("linkName"), 1).to_string(),
+            driver::journal_property(&QString::from("completion"))
+        ),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    // Scenario: link-authoring / Committing inserts a complete link / Esc
+    check(
+        "esc leaves a typed [[ query exactly as typed",
+        blocks(&root).iter().any(|block| block == "[[Zapp"),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from(format!("[[{today}").as_str()));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    // Scenario: link-authoring / Typing `[[` opens page completion / Written days are offered
+    check(
+        "a written day is offered in [[ completion",
+        driver::named_text(&QString::from("linkName"), 0).to_string() == today,
+        format!(
+            "first={:?}",
+            driver::named_text(&QString::from("linkName"), 0).to_string()
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from(format!("#{today}").as_str()));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    // Scenario: link-authoring / Typing `#` opens tag completion / Written day as a tag
+    check(
+        "a written day is offered as a #tag",
+        driver::named_text(&QString::from("linkName"), 0).to_string() == format!("#{today}"),
+        format!(
+            "first={:?}",
+            driver::named_text(&QString::from("linkName"), 0).to_string()
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("#Ze"));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    // Scenario: link-authoring / Typing `#` opens tag completion / Start a tag
+    check(
+        "typing # offers the single-token pages beside the caret without taking focus",
+        driver::visible(&QString::from("linkRow"))
+            && driver::named_text(&QString::from("linkName"), 0).to_string() == "#Zebra"
+            && driver::named_text(&QString::from("linkName"), 1).to_string() == "#Zephyr"
+            && driver::focus_name().to_string() == "blockEditor",
+        format!(
+            "first={:?} second={:?} focus={}",
+            driver::named_text(&QString::from("linkName"), 0).to_string(),
+            driver::named_text(&QString::from("linkName"), 1).to_string(),
+            driver::focus_name()
+        ),
+    );
+    driver::type_text(&QString::from("p"));
+    wait_until(|| {
+        driver::named_text(&QString::from("linkName"), 0).to_string() == "#Zephyr"
+            && driver::named_text(&QString::from("linkName"), 1)
+                .to_string()
+                .is_empty()
+    });
+    // Scenario: link-authoring / Typing `#` opens tag completion / Filter as you type
+    check(
+        "typing more after # narrows the tag list",
+        driver::named_text(&QString::from("linkName"), 0).to_string() == "#Zephyr"
+            && driver::named_text(&QString::from("linkName"), 1)
+                .to_string()
+                .is_empty(),
+        format!(
+            "first={:?} second={:?}",
+            driver::named_text(&QString::from("linkName"), 0).to_string(),
+            driver::named_text(&QString::from("linkName"), 1).to_string()
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // The caret sits right after the inserted tag, so the next keystroke lands there. A space
+    // also ends the token, where a `!` would reopen completion with `!` in the query.
+    driver::type_text(&QString::from(" "));
+    driver::settle();
+    shot("35f-tag-complete");
+    // Scenario: link-authoring / Committing a tag inserts `#Name` / Choose a tag
+    check(
+        "enter inserts #Name with the caret after it and no brackets",
+        blocks(&root).iter().any(|block| block == "#Zephyr ")
+            && driver::focus_name().to_string() == "blockEditor",
+        format!("blocks={:?} focus={}", blocks(&root), driver::focus_name()),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("#Zephyr"));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    // Scenario: link-authoring / Committing a tag inserts `#Name` / Esc
+    check(
+        "esc leaves a typed #tag exactly as typed",
+        blocks(&root).iter().any(|block| block == "#Zephyr"),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("#Can"));
+    driver::settle();
+    // Scenario: link-authoring / Typing `#` opens tag completion / Only single-token names
+    check(
+        "a page with spaces is not offered under #",
+        !driver::visible(&QString::from("linkRow")),
+        format!(
+            "first={:?} focus={}",
+            driver::named_text(&QString::from("linkName"), 0).to_string(),
+            driver::focus_name()
+        ),
+    );
+    // The token still owns Enter (an unmatched query commits), so dismiss it before splitting.
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("#Brandnewtag"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| store.page_by_name("brandnewtag").ok().flatten())
+            .is_some()
+    });
+    // Scenario: link-authoring / Committing a tag inserts `#Name` / A new tag
+    check(
+        "enter on an unmatched #tag closes it as #query and saving creates the page",
+        blocks(&root).iter().any(|block| block == "#Brandnewtag")
+            && Store::open(root.join("lognotes.db"))
+                .expect("the store")
+                .page_by_name("brandnewtag")
+                .expect("a lookup")
+                .is_some(),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Brandnew"));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    // Scenario: link-authoring / Completion follows the current graph / New page appears
+    check(
+        "the page the tag created is offered in [[ completion afterwards",
+        driver::named_text(&QString::from("linkName"), 0).to_string() == "Brandnewtag",
+        format!(
+            "first={:?}",
+            driver::named_text(&QString::from("linkName"), 0).to_string()
+        ),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("#"));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // Scenario: link-authoring / Committing a tag inserts `#Name` / Empty query
+    check(
+        "enter on an empty # query inserts nothing",
+        blocks(&root).iter().any(|block| block == "#")
+            && !driver::visible(&QString::from("linkRow")),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[["));
+    wait_until(|| driver::visible(&QString::from("linkRow")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // Scenario: link-authoring / Committing inserts a complete link / Empty query
+    check(
+        "enter on an empty [[ query inserts nothing",
+        blocks(&root).iter().any(|block| block == "[[")
+            && !driver::visible(&QString::from("linkRow")),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Limit"));
+    wait_until(|| driver::visible(&QString::from("linkMore")));
+    // Scenario: link-authoring / Completion ranking and limit live in core / More than the limit
+    check(
+        "more matches than the limit show a +N more row",
+        driver::named_text(&QString::from("linkMore"), 0).to_string() == "+2 more"
+            && driver::named_text(&QString::from("linkName"), 0).to_string() == "Limit01"
+            && driver::named_text(&QString::from("linkName"), 7).to_string() == "Limit08",
+        format!(
+            "more={:?} first={:?} eighth={:?}",
+            driver::named_text(&QString::from("linkMore"), 0).to_string(),
+            driver::named_text(&QString::from("linkName"), 0).to_string(),
+            driver::named_text(&QString::from("linkName"), 7).to_string()
+        ),
+    );
+    shot("35g-link-more");
+    driver::press_key(key::DOWN, modifier::NONE);
+    driver::press_key(key::DOWN, modifier::NONE);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // Scenario: link-authoring / Completion ranking and limit live in core / More than the limit
+    check(
+        "down and enter still pick among the names shown past the +N row",
+        blocks(&root).iter().any(|block| block == "[[Limit03]]"),
+        format!("blocks={:?}", blocks(&root)),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("`#Fresh`"));
+    driver::settle();
+    // Scenario: link-authoring / Typing `#` opens tag completion / Inside code
+    check(
+        "typing # inside inline code opens no tag menu",
+        !driver::visible(&QString::from("linkRow")),
+        format!("focus={}", driver::focus_name()),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("`[[Fresh]]`"));
+    driver::settle();
+    // Scenario: link-authoring / Typing `[[` opens page completion / Inside code
+    check(
+        "typing [[ inside inline code opens no link menu",
+        !driver::visible(&QString::from("linkRow")),
+        format!("focus={}", driver::focus_name()),
+    );
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("```"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("#Fresh"));
+    driver::settle();
+    // Scenario: link-authoring / Typing `#` opens tag completion / Inside code
+    check(
+        "typing # inside a fence opens no tag menu",
+        !driver::visible(&QString::from("linkRow")),
+        format!("focus={}", driver::focus_name()),
+    );
+    shot("35h-tag-in-fence");
+
+    // Open today again from the quick switcher. A page opened this way resets the remembered
+    // caret and puts it in the day's first block, which is where the close test below types;
+    // a bare reopen kept the caret in the block these steps ended on.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from(&today));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::settle();
 
