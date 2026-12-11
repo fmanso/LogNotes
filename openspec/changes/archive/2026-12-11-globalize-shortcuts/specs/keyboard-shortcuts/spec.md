@@ -10,7 +10,9 @@ that is actually current.
 
 ### Requirement: Shortcuts help opens from the keyboard
 
-`Ctrl+/` SHALL open the shortcuts help dialog from anywhere in the window, a block editor included.
+`Ctrl+/` SHALL open the shortcuts help dialog from anywhere in the window, a block editor included —
+except while another modal dialog is open, and except where the embedded board canvas holds keyboard
+focus and its web content takes the key (the documented board-canvas limitation governs there).
 `?` SHALL also open it, but only when focus is not in a `TextEdit` or `TextInput`, so `?` still
 types where text is being typed. While the help is open, neither key SHALL stack a second copy of it.
 

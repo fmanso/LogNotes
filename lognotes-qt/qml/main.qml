@@ -731,7 +731,7 @@ ApplicationWindow {
         return shortcutsHelpDialog.opened || dumpDialog.opened || fontDialog.opened
                || renamePageDialog.opened || deletePageDialog.opened || newBoardDialog.opened
                || importModeChooser.opened || confirmRestore.opened || confirmReplace.opened
-               || blockPicker.opened || datePopup.opened
+               || blockPicker.opened || datePopup.opened || pageMenu.opened
     }
 
     function fieldFocused() {

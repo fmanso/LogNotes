@@ -516,6 +516,19 @@ pub fn run() -> ! {
         driver::focus_name().to_string() == "searchField",
         format!("focus={}", driver::focus_name()),
     );
+    // In a text entry `?` must not open help: the shortcut is disabled there, not merely ignored.
+    driver::press_key(key::QUESTION, modifier::SHIFT);
+    driver::wait_ms(300);
+    check(
+        "? in the search field does not open help",
+        !driver::visible(&QString::from("shortcutsContent"))
+            && driver::focus_name().to_string() == "searchField",
+        format!(
+            "help={} focus={}",
+            driver::visible(&QString::from("shortcutsContent")),
+            driver::focus_name()
+        ),
+    );
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(300);
     driver::click_block(0);
@@ -533,20 +546,30 @@ pub fn run() -> ! {
     shot("16d-shortcuts-help");
     let group_first = driver::named_text(&QString::from("shortcutsGroup"), 0).to_string();
     let group_second = driver::named_text(&QString::from("shortcutsGroup"), 1).to_string();
+    let group_third = driver::named_text(&QString::from("shortcutsGroup"), 2).to_string();
+    let group_fourth = driver::named_text(&QString::from("shortcutsGroup"), 3).to_string();
     let first_key = driver::named_text(&QString::from("shortcutsKey"), 0).to_string();
     let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 8).to_string();
     let schedule_text = driver::named_text(&QString::from("shortcutsText"), 8).to_string();
+    let search_key = driver::named_text(&QString::from("shortcutsKey"), 13).to_string();
+    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 14).to_string();
+    let link_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
     check(
         "ctrl+/ opens the grouped shortcuts help from a block",
         driver::visible(&QString::from("shortcutsContent"))
             && driver::focus_name().to_string() == "shortcutsContent"
             && group_first == "Global"
             && group_second == "Editor"
+            && group_third == "Search"
+            && group_fourth == "Menus"
             && first_key == "Ctrl+K"
             && schedule_key == "Ctrl+Shift+S"
-            && schedule_text.contains("current block"),
+            && schedule_text.contains("current block")
+            && search_key == "Ctrl+Enter in the search field"
+            && slash_key == "/"
+            && link_key == "[[",
         format!(
-            "focus={} groups={group_first:?}/{group_second:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?}",
+            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} search={search_key:?} menus={slash_key:?}/{link_key:?}",
             driver::focus_name()
         ),
     );

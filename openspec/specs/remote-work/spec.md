@@ -132,7 +132,10 @@ count, and the two-decimal percentage. The list SHALL update when the graph chan
 `Ctrl+Shift+R` SHALL toggle the day in view: the day of the block that holds the caret, the day of
 the current block row in the journal when no editor is focused, or the open day on a day page.
 Where no day is in view (a board, a named page, Settings, or the search results) it SHALL change no
-flag and SHALL say so in the note line, without showing the error pane.
+flag and SHALL say so in the note line, without showing the error pane. This does not apply where
+the embedded board canvas holds keyboard focus and its web content takes the key, nor while a modal
+dialog is open: in those cases the documented board-canvas limitation governs, no flag changes, and
+the note line need not answer.
 
 #### Scenario: From a block in the journal
 

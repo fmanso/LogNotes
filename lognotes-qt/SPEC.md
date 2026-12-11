@@ -418,9 +418,12 @@ dialog, and except where the board canvas's web content holds keyboard focus); `
 `Ctrl+Shift+Z` were already window shortcuts. `Ctrl+Shift+S` opens the schedule picker for the live
 `editingRow`, or — with no editor focused — for `focusRow`, provided that row exists on screen and is a
 block; it never invents a row, and in Settings (or on the board, or in the search results) it opens
-nothing. The help entry says exactly that.
+nothing. The help entry names that current-block scope ("the block being edited, or the current
+block row"); it does not spell out the Settings/board/search-results exclusions above, or the
+modal-dialog and text-field stand-downs, which govern here.
 
-The shortcuts help is a `ThemedDialog` like the rename dialog. `Ctrl+/` opens it anywhere; `?` opens it
+The shortcuts help is a `ThemedDialog` like the rename dialog. `Ctrl+/` opens it anywhere a modal
+dialog is not already open and the board canvas does not hold keyboard focus; `?` opens it
 only when focus is outside every text entry, because that shortcut is disabled — not merely guarded —
 while one holds focus, so `?` still types in a block or a field. Opening it remembers the focused item
 and row; `Esc` (or Close, or a press outside) closes it and `restoreShortcutsFocus()` puts focus back

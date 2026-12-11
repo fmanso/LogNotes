@@ -11,7 +11,9 @@ panel can be hidden for focus and brought back.
 ### Requirement: The sidebar collapses and returns
 
 The sidebar SHALL be hideable and returnable from the top bar's toggle beside the wordmark and, from
-anywhere in the window, with `Ctrl+B`; hiding it SHALL give the content the full width. `Ctrl+B`
+anywhere in the window, with `Ctrl+B` — except while a modal dialog is open, and except where the
+embedded board canvas holds keyboard focus and its web content takes the key (the documented
+board-canvas limitation governs there); hiding it SHALL give the content the full width. `Ctrl+B`
 SHALL NOT mean bold: bold is typed `**` in plain text.
 
 #### Scenario: Hide and show with Ctrl+B
