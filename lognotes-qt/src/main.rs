@@ -21,7 +21,7 @@ mod driver;
 #[cfg(feature = "driver")]
 mod livetest;
 
-use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
 
 /// The QML entry point inside the compiled resource bundle.
 const MAIN_QML: &str = "qrc:/qt/qml/com/lognotes/app/qml/main.qml";
@@ -30,6 +30,9 @@ unsafe extern "C" {
 }
 
 fn main() {
+    // The app draws its own themed controls; the Windows native style does not support customizing them.
+    QQuickStyle::set_style(&QString::from("Basic"));
+
     // Web Engine must be initialised before the Qt application object exists.
     unsafe { lognotes_webengine_init() };
 

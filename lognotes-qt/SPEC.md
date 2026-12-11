@@ -324,7 +324,10 @@ the caret on the empty body line, because a fence is the only way the block can 
   go to `focus_row`; the caret is then put on the match by looking for the query in that row's text, since
   core returns where the block is, not where in the block the words are.
 - **One button style, one popup palette.** `QuietButton` is the window's only button: an outlined control in
-  the page's own colours. The date picker and the completion menus are cream panels with a hairline border
+  the page's own colours. `main` forces the Quick Controls style to `Basic` before the application object
+  exists, because `QuietButton` customizes `background` and `contentItem` and a native style (Windows)
+  rejects both, warning once per button and leaving the control undrawn as designed. The date picker and
+  the completion menus are cream panels with a hairline border
   and a tinted hover row, because the control style's default chrome is dark and the text drawn on it was
   `#242424` on `#2a2a2a` — a menu you could not read.
 - **Dialogs are skinned, not stock.** Every in-app modal dialog — rename, delete, import
