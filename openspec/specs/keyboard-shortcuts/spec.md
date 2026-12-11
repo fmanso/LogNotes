@@ -30,9 +30,11 @@ types where text is being typed. While the help is open, neither key SHALL stack
 The shortcuts help SHALL group its entries as Global, Editor, Search, and Menus. Global SHALL list
 `Ctrl+K`, `Ctrl+B`, `Ctrl+Z`, and `Ctrl+Shift+Z`. Editor SHALL list Enter splitting a block,
 Shift+Enter as a newline inside the block, `Ctrl+Enter` for the marker, `Ctrl+Shift+S` to schedule,
-`Ctrl+Shift+R` to toggle remote, Tab and Shift+Tab to indent and outdent, Backspace in an empty
-block deleting it, and Up/Down at a block edge crossing blocks. Search SHALL list `Ctrl+Enter` in
-the field opening all results. Menus SHALL list `/` and `[[` with Up/Down/Enter/Esc.
+`Ctrl+Shift+R` to toggle remote, `Ctrl+.` to fold or unfold the current block, Tab and Shift+Tab
+to indent and outdent, Backspace in an empty block deleting it, and Up/Down at a block edge
+crossing blocks. Search SHALL list `Ctrl+Enter` in the field opening all results. Menus SHALL list
+`/` including its `/fold`, `/delete`, `/indent`, and `/outdent` commands, and `[[`, with
+Up/Down/Enter/Esc.
 
 #### Scenario: Entries are grouped by context
 
@@ -67,3 +69,32 @@ current block row in view (Settings included) it SHALL open nothing and schedule
 
 - **WHEN** Settings is open and the user presses `Ctrl+Shift+S`
 - **THEN** no schedule picker opens
+
+### Requirement: The fold shortcut needs a current block
+
+`Ctrl+.` SHALL toggle the fold of a valid current block row — the live editing row, or the current
+row when no editor is focused — and SHALL NOT invent a target row. It SHALL stand down behind a
+modal dialog, and SHALL NOT fold in Settings, on the board, in the search results, or while a text
+field holds focus. With no valid row, or on a leaf, it SHALL change no data and refuse in the note
+line.
+
+#### Scenario: Fold without an editor
+
+- **WHEN** no editor is focused, a valid current block row with children exists outside Settings,
+  and the user presses `Ctrl+.`
+- **THEN** that block folds, and pressing it again unfolds it
+
+#### Scenario: Leaf refuses in the note line
+
+- **WHEN** the user presses `Ctrl+.` in a block with no children
+- **THEN** no data changes and the note line says the block cannot fold
+
+#### Scenario: No current block in Settings
+
+- **WHEN** Settings is open and the user presses `Ctrl+.`
+- **THEN** no block folds and the note line says so
+
+#### Scenario: No fold behind a modal
+
+- **WHEN** a modal dialog is open and the user presses `Ctrl+.`
+- **THEN** nothing folds and the dialog stays open

@@ -77,6 +77,8 @@ mod ffi {
         fn lognotes_run_web(script: &QString) -> bool;
         #[rust_name = "named_string"]
         fn lognotes_named_string(name: &QString, property: &QString) -> QString;
+        #[rust_name = "named_size"]
+        fn lognotes_named_size(name: &QString) -> QString;
         #[rust_name = "named_bool"]
         fn lognotes_named_bool(name: &QString, property: &QString) -> bool;
     }
@@ -101,6 +103,7 @@ pub mod key {
     pub const B: i32 = 0x42;
     pub const R: i32 = 0x52;
     pub const SLASH: i32 = 0x2F;
+    pub const PERIOD: i32 = 0x2E;
     pub const QUESTION: i32 = 0x3F;
     pub const ESCAPE: i32 = 0x0100_0000;
 }

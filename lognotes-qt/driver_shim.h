@@ -116,4 +116,9 @@ bool lognotes_set_agent_busy(bool busy);
 bool lognotes_close_settings();
 bool lognotes_run_web(const QString& script);
 QString lognotes_named_string(const QString& name, const QString& property);
+
+// Size ("<width>x<height>") of the first visible item with this objectName, or empty. Delegate
+// items are not QObject children findChild can reach, so a delegate's size is read through the
+// visual tree the way clicks are.
+QString lognotes_named_size(const QString& name);
 bool lognotes_named_bool(const QString& name, const QString& property);

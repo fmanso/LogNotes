@@ -253,6 +253,142 @@ pub fn run() -> ! {
         driver::row_count() == rows_before_fold,
         format!("{} -> {}", rows_before_fold, driver::row_count()),
     );
+
+    // Scenario: block-arrangement / A folded block shows that it hides something / At least a 24 DIP target
+    let fold_size = driver::named_size(&QString::from("foldButton")).to_string();
+    let (fold_w, fold_h) = fold_size
+        .split_once('x')
+        .map(|(w, h)| {
+            (
+                w.trim().parse::<f64>().unwrap_or(0.0),
+                h.trim().parse::<f64>().unwrap_or(0.0),
+            )
+        })
+        .unwrap_or((0.0, 0.0));
+    check(
+        "the fold target is at least 24x24 DIP",
+        fold_w >= 24.0 && fold_h >= 24.0,
+        format!("foldButton {fold_size}"),
+    );
+
+    // Scenario: block-arrangement / Folding by keyboard and slash / Fold and unfold by keyboard
+    // Ctrl+. on the parent folds it, flushing a character typed inside the debounce window, and
+    // the caret stays on the parent.
+    driver::click_block_at(row_with("hello world"), 0.25);
+    driver::settle();
+    driver::type_text(&QString::from("?"));
+    driver::press_key(key::PERIOD, modifier::CTRL);
+    driver::settle();
+    shot("05a-keyboard-fold");
+    let parent_folded = rows(&root)
+        .first()
+        .map(|row| row.collapsed)
+        .unwrap_or(false);
+    check(
+        "ctrl+. folds the current block and flushes the pending text",
+        parent_folded
+            && rows(&root)[0].content.contains('?')
+            && driver::row_count() < rows_before_fold,
+        format!(
+            "collapsed={parent_folded} rows={} blocks={:?}",
+            driver::row_count(),
+            blocks(&root)
+        ),
+    );
+    // Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold is not an edit
+    // The fold is not on the undo stack: Ctrl+Z takes back the flushed "?", and the parent
+    // stays folded. The "?" stays undone, which is where the text was before this section.
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    let still_folded = rows(&root)
+        .first()
+        .map(|row| row.collapsed)
+        .unwrap_or(false);
+    check(
+        "ctrl+z after a keyboard fold does not unfold",
+        still_folded && blocks(&root).first().map(String::as_str) == Some("hello world"),
+        format!("collapsed={still_folded} blocks={:?}", blocks(&root)),
+    );
+    driver::press_key(key::PERIOD, modifier::CTRL);
+    driver::settle();
+    check(
+        "ctrl+. again unfolds, from the parent the caret stayed on",
+        !rows(&root)[0].collapsed && driver::row_count() == rows_before_fold,
+        format!(
+            "collapsed={} rows={} blocks={:?}",
+            rows(&root)[0].collapsed,
+            driver::row_count(),
+            blocks(&root)
+        ),
+    );
+
+    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / Fold without an editor
+    // No editor focused (the sidebar toggle holds focus): the current row still folds.
+    let blurred_to_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    driver::press_key(key::PERIOD, modifier::CTRL);
+    driver::settle();
+    let folded_without_editor = rows(&root)[0].collapsed;
+    driver::press_key(key::PERIOD, modifier::CTRL);
+    driver::settle();
+    driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    check(
+        "ctrl+. without an editor folds and unfolds the current block",
+        blurred_to_toggle
+            && folded_without_editor
+            && !rows(&root)[0].collapsed
+            && driver::row_count() == rows_before_fold,
+        format!(
+            "blurred={blurred_to_toggle} folded={folded_without_editor} rows={} blocks={:?}",
+            driver::row_count(),
+            blocks(&root)
+        ),
+    );
+
+    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / No fold behind a modal
+    driver::click_block_at(row_with("hello world"), 0.25);
+    driver::settle();
+    driver::press_key(key::SLASH, modifier::CTRL);
+    driver::wait_ms(400);
+    let rows_at_help = driver::row_count();
+    driver::press_key(key::PERIOD, modifier::CTRL);
+    driver::wait_ms(300);
+    let help_open = driver::visible(&QString::from("shortcutsContent"));
+    let modal_no_fold =
+        help_open && driver::row_count() == rows_at_help && !rows(&root)[0].collapsed;
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(400);
+    check(
+        "ctrl+. behind a modal dialog folds nothing",
+        modal_no_fold,
+        format!(
+            "help={help_open} rows={rows_at_help} -> {} collapsed={}",
+            driver::row_count(),
+            rows(&root)[0].collapsed
+        ),
+    );
+
+    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / Leaf refuses in the note line
+    driver::click_block_at(row_with("second"), 0.25);
+    driver::settle();
+    let blocks_before_leaf = blocks(&root);
+    let rows_before_leaf = driver::row_count();
+    driver::press_key(key::PERIOD, modifier::CTRL);
+    driver::settle();
+    check(
+        "ctrl+. on a leaf changes nothing and leaves a note",
+        blocks(&root) == blocks_before_leaf
+            && driver::row_count() == rows_before_leaf
+            && driver::journal_property(&QString::from("note"))
+                .to_string()
+                .contains("could not fold"),
+        format!(
+            "note={:?} blocks={:?}",
+            driver::journal_property(&QString::from("note")).to_string(),
+            blocks(&root)
+        ),
+    );
     // The fold moved the caret to the parent; put it back in the child before outdenting.
     let child_row = row_with("second");
     driver::click_block_at(child_row, 0.25);
@@ -551,9 +687,13 @@ pub fn run() -> ! {
     let first_key = driver::named_text(&QString::from("shortcutsKey"), 0).to_string();
     let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 8).to_string();
     let schedule_text = driver::named_text(&QString::from("shortcutsText"), 8).to_string();
-    let search_key = driver::named_text(&QString::from("shortcutsKey"), 13).to_string();
-    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 14).to_string();
-    let link_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
+    let fold_key = driver::named_text(&QString::from("shortcutsKey"), 13).to_string();
+    let search_key = driver::named_text(&QString::from("shortcutsKey"), 14).to_string();
+    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
+    let link_key = driver::named_text(&QString::from("shortcutsKey"), 16).to_string();
+    let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 17).to_string();
+    let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
+    let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
     check(
         "ctrl+/ opens the grouped shortcuts help from a block",
         driver::visible(&QString::from("shortcutsContent"))
@@ -565,11 +705,15 @@ pub fn run() -> ! {
             && first_key == "Ctrl+K"
             && schedule_key == "Ctrl+Shift+S"
             && schedule_text.contains("current block")
+            && fold_key == "Ctrl+."
             && search_key == "Ctrl+Enter in the search field"
             && slash_key == "/"
-            && link_key == "[[",
+            && link_key == "[["
+            && fold_menu_key == "/fold"
+            && delete_menu_key == "/delete"
+            && indent_menu_key == "/indent /outdent",
         format!(
-            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} search={search_key:?} menus={slash_key:?}/{link_key:?}",
+            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} fold={fold_key:?} search={search_key:?} menus={slash_key:?}/{link_key:?}/{fold_menu_key:?}/{delete_menu_key:?}/{indent_menu_key:?}",
             driver::focus_name()
         ),
     );
@@ -1279,7 +1423,10 @@ pub fn run() -> ! {
     driver::press_key(key::A, modifier::CTRL);
     driver::type_text(&QString::from("Renamed Project"));
     driver::press_key(key::RETURN, modifier::NONE);
-    wait_until(|| action_note().starts_with("Renamed") || action_note().starts_with("could not"));
+    // Not a bare "could not": an earlier refusal (the fold leaf note) still sits in the note line.
+    wait_until(|| {
+        action_note().starts_with("Renamed") || action_note().starts_with("could not rename")
+    });
     // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
     check(
         "a page rename keeps the page and its block",
@@ -1603,6 +1750,289 @@ pub fn run() -> ! {
     driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
     driver::settle();
 
+    // ---- slash fold, delete, indent and outdent, on pages of their own -----------------------
+    // Each command gets a fresh named page, so its blocks are known exactly and nothing here can
+    // disturb the date-link step below, which reads today's blocks by index.
+    let page_all = |name: &str| -> Vec<BlockRow> {
+        let store = Store::open(root.join("lognotes.db")).expect("open a slash page");
+        let Some(page) = store.page_by_name(name).expect("read a slash page") else {
+            return Vec::new();
+        };
+        store
+            .page_blocks_all(page.id)
+            .expect("read a slash page's blocks")
+    };
+    let page_contents = |name: &str| -> Vec<String> {
+        page_all(name)
+            .into_iter()
+            .map(|block| block.content)
+            .collect()
+    };
+    let page_depths = |name: &str| -> Vec<u32> {
+        page_all(name)
+            .into_iter()
+            .map(|block| block.depth)
+            .collect()
+    };
+    let open_fold_page = |name: &str| {
+        driver::call_journal(&QString::from("open_page"), &QString::from(name));
+        wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == name);
+        driver::click_block(0);
+        driver::wait_ms(200);
+        driver::settle();
+    };
+
+    // /fold and /unfold on a parent, then /fold refused on its leaf child.
+    open_fold_page("Fold Slash Test");
+    driver::type_text(&QString::from("slice parent"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("slice child"));
+    driver::settle();
+    driver::press_key(key::TAB, modifier::NONE);
+    driver::settle();
+    driver::click_block_at(row_with("slice parent"), 0.25);
+    driver::settle();
+    driver::press_key(key::END, modifier::NONE);
+    driver::type_text(&QString::from(" /fold"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    shot("34a-slash-fold");
+    let fold_rows = page_all("Fold Slash Test");
+    // Scenario: block-arrangement / Folding by keyboard and slash / Fold and unfold by slash
+    check(
+        "slash fold folds the block and eats its token",
+        fold_rows.first().map(|row| row.collapsed).unwrap_or(false)
+            && fold_rows.iter().all(|row| !row.content.contains("/fold")),
+        format!("blocks={fold_rows:?}"),
+    );
+    driver::press_key(key::END, modifier::NONE);
+    driver::type_text(&QString::from(" /unfold"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let unfold_rows = page_all("Fold Slash Test");
+    check(
+        "slash unfold brings the children back and eats its token",
+        unfold_rows
+            .first()
+            .map(|row| !row.collapsed)
+            .unwrap_or(false)
+            && unfold_rows
+                .iter()
+                .all(|row| !row.content.contains("/unfold")),
+        format!("blocks={unfold_rows:?}"),
+    );
+    // Scenario: block-arrangement / Folding by keyboard and slash / Slash fold on a leaf
+    driver::click_block_at(row_with("slice child"), 0.25);
+    driver::settle();
+    driver::press_key(key::END, modifier::NONE);
+    driver::type_text(&QString::from(" /fold"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let leaf_rows = page_all("Fold Slash Test");
+    check(
+        "slash fold on a leaf keeps its text and leaves a note",
+        leaf_rows
+            .get(1)
+            .map(|row| row.content.contains("/fold") && !row.collapsed)
+            .unwrap_or(false)
+            && !leaf_rows[0].collapsed
+            && driver::journal_property(&QString::from("note"))
+                .to_string()
+                .contains("could not fold"),
+        format!(
+            "note={:?} blocks={:?}",
+            driver::journal_property(&QString::from("note")).to_string(),
+            page_contents("Fold Slash Test")
+        ),
+    );
+
+    // /delete takes a parent and its child with it, one Ctrl+Z brings both back. The parent is
+    // the page's first block, which is what makes the restore the first-block case too.
+    open_fold_page("Delete Slash Test");
+    driver::type_text(&QString::from("slice delete parent"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("slice delete child"));
+    driver::settle();
+    driver::press_key(key::TAB, modifier::NONE);
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::press_key(key::BACKTAB, modifier::SHIFT);
+    driver::settle();
+    driver::type_text(&QString::from("slice after"));
+    driver::settle();
+    driver::click_block_at(row_with("slice delete parent"), 0.25);
+    driver::settle();
+    driver::press_key(key::END, modifier::NONE);
+    driver::type_text(&QString::from(" /delete"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    shot("34b-slash-delete");
+    // Scenario: block-arrangement / Slash delete removes a block and its subtree / Delete a subtree in one undo step
+    check(
+        "slash delete removes the block, its child and its token",
+        page_contents("Delete Slash Test") == ["slice after"],
+        format!("blocks={:?}", page_contents("Delete Slash Test")),
+    );
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    // Scenario: block-arrangement / Slash delete removes a block and its subtree / First block delete undoes cleanly
+    check(
+        "one ctrl+z restores the deleted subtree and its text",
+        page_contents("Delete Slash Test")
+            == ["slice delete parent", "slice delete child", "slice after"]
+            && page_depths("Delete Slash Test") == [0, 1, 0],
+        format!(
+            "blocks={:?} depths={:?}",
+            page_contents("Delete Slash Test"),
+            page_depths("Delete Slash Test")
+        ),
+    );
+    // Scenario: block-arrangement / Slash delete removes a block and its subtree / Caret lands on a neighbour
+    // Deleting again and typing proves where the caret went: the keystroke lands at the start of
+    // the next editable block, not in the page's first block.
+    driver::click_block_at(row_with("slice delete parent"), 0.25);
+    driver::settle();
+    driver::press_key(key::END, modifier::NONE);
+    driver::type_text(&QString::from(" /delete"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("!"));
+    driver::settle();
+    let caret_probe = page_contents("Delete Slash Test") == ["!slice after"];
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    check(
+        "after slash delete the caret is in the next editable block",
+        caret_probe
+            && page_contents("Delete Slash Test")
+                == ["slice delete parent", "slice delete child", "slice after"],
+        format!("blocks={:?}", page_contents("Delete Slash Test")),
+    );
+
+    // /indent and /outdent move the block and strip the token, one undo step for both halves.
+    open_fold_page("Indent Slash Test");
+    driver::type_text(&QString::from("slice first"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("slice second"));
+    driver::settle();
+    let second_before = page_contents("Indent Slash Test")[1].clone();
+    driver::press_key(key::END, modifier::NONE);
+    driver::type_text(&QString::from(" /indent"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    shot("34c-slash-indent");
+    // Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash indent
+    check(
+        "slash indent deepens the block and eats its token",
+        page_depths("Indent Slash Test") == [0, 1]
+            && page_contents("Indent Slash Test")[1] == format!("{second_before} "),
+        format!(
+            "depths={:?} blocks={:?}",
+            page_depths("Indent Slash Test"),
+            page_contents("Indent Slash Test")
+        ),
+    );
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    check(
+        "one ctrl+z after slash indent restores the text and the level together",
+        page_depths("Indent Slash Test") == [0, 0]
+            && page_contents("Indent Slash Test")[1] == second_before,
+        format!(
+            "depths={:?} blocks={:?}",
+            page_depths("Indent Slash Test"),
+            page_contents("Indent Slash Test")
+        ),
+    );
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    driver::settle();
+    driver::type_text(&QString::from("?"));
+    driver::settle();
+    let caret_stayed = page_contents("Indent Slash Test")[0] == "slice first"
+        && page_contents("Indent Slash Test")[1].contains('?');
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    check(
+        "the caret stayed in the indented block",
+        caret_stayed && page_depths("Indent Slash Test") == [0, 1],
+        format!("blocks={:?}", page_contents("Indent Slash Test")),
+    );
+    let second_before_out = page_contents("Indent Slash Test")[1].clone();
+    driver::press_key(key::END, modifier::NONE);
+    driver::type_text(&QString::from(" /outdent"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash outdent
+    check(
+        "slash outdent shallows the block and eats its token",
+        page_depths("Indent Slash Test") == [0, 0]
+            && page_contents("Indent Slash Test")[1] == format!("{second_before_out} "),
+        format!(
+            "depths={:?} blocks={:?}",
+            page_depths("Indent Slash Test"),
+            page_contents("Indent Slash Test")
+        ),
+    );
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    check(
+        "one ctrl+z after slash outdent restores the text and the level together",
+        page_depths("Indent Slash Test") == [0, 1]
+            && page_contents("Indent Slash Test")[1] == second_before_out,
+        format!(
+            "depths={:?} blocks={:?}",
+            page_depths("Indent Slash Test"),
+            page_contents("Indent Slash Test")
+        ),
+    );
+
+    // /delete on an untouched page's placeholder refuses, and the typed token is kept as text.
+    open_fold_page("Empty Slash Test");
+    driver::type_text(&QString::from("/delete"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    // Scenario: block-arrangement / Slash delete removes a block and its subtree / Placeholder delete keeps its text
+    check(
+        "slash delete on the placeholder keeps its text and leaves a note",
+        page_contents("Empty Slash Test") == ["/delete"]
+            && driver::journal_property(&QString::from("note"))
+                .to_string()
+                .contains("could not delete")
+            && driver::journal_error().to_string().is_empty(),
+        format!(
+            "note={:?} error={:?} blocks={:?}",
+            driver::journal_property(&QString::from("note")).to_string(),
+            driver::journal_error().to_string(),
+            page_contents("Empty Slash Test")
+        ),
+    );
+
+    // Back to the journal with the caret at the end of the date-link block, where the next step
+    // expects it: its Down then leaves the block and renders it, link and all.
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    driver::click_block_at(target as i32, 0.25);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(200);
+
     // Scenario: journal-navigation / A written day opens as its page / Date link
     // A date link really is a link to the day: clicking it opens that day as a page, under the same day
     // heading the column uses and without the star a named page carries. Down leaves the block first,
@@ -1658,6 +2088,30 @@ pub fn run() -> ! {
         "ctrl+shift+s in settings opens no schedule picker",
         !driver::visible(&QString::from("datePopupContent")),
         format!("focus={}", driver::focus_name()),
+    );
+
+    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / No current block in Settings
+    let folds_before_settings = rows(&root)
+        .into_iter()
+        .map(|row| row.collapsed)
+        .collect::<Vec<bool>>();
+    driver::press_key(key::PERIOD, modifier::CTRL);
+    driver::wait_ms(400);
+    check(
+        "ctrl+. in settings folds nothing and says so in the note line",
+        rows(&root)
+            .into_iter()
+            .map(|row| row.collapsed)
+            .collect::<Vec<bool>>()
+            == folds_before_settings
+            && driver::named_text(&QString::from("settingsNote"), 0)
+                .to_string()
+                .contains("could not fold"),
+        format!(
+            "note={:?} focus={}",
+            driver::named_text(&QString::from("settingsNote"), 0).to_string(),
+            driver::focus_name()
+        ),
     );
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::wait_ms(300);
@@ -1860,7 +2314,7 @@ pub fn run() -> ! {
         &QString::from(export_dir.to_string_lossy().as_ref()),
     );
     // Wait for the export's own note, not the backup one still in the property.
-    wait_until(|| note().starts_with("Exported") || note().starts_with("could not"));
+    wait_until(|| note().starts_with("Exported") || note().starts_with("could not export"));
     // A day file with bullets in it, and one file per page.
     let markdown_in = |folder: &str| -> Vec<std::path::PathBuf> {
         std::fs::read_dir(export_dir.join(folder))
@@ -2153,7 +2607,7 @@ pub fn run() -> ! {
         &QString::from("import_replace_all"),
         &QString::from(replace_dir.to_string_lossy().as_ref()),
     );
-    wait_until(|| note().contains("logseq-replace") || note().starts_with("could not"));
+    wait_until(|| note().contains("logseq-replace") || note().starts_with("could not import"));
     let replaced = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
     let replaced_day = replaced
         .day("2026-11-06")
@@ -2189,7 +2643,7 @@ pub fn run() -> ! {
         &QString::from("restore_backup"),
         &QString::from(restore_source.to_string_lossy().as_ref()),
     );
-    wait_until(|| note().starts_with("Restored") || note().starts_with("could not"));
+    wait_until(|| note().starts_with("Restored") || note().starts_with("could not restore"));
     let restored =
         lognotes_core::Store::open(root.join("lognotes.db")).expect("the restored store");
     check(
