@@ -50,31 +50,11 @@ ApplicationWindow {
 
     // Every colour in the window, in one place and keyed by theme: a third theme would be another table
     // of these roles, not a sweep through the file.
-    QtObject {
+    Theme {
         id: theme
-        readonly property color page: root.darkTheme ? "#17181a" : "#faf9f7"
-        readonly property color panel: root.darkTheme ? "#1f2124" : "#f2efe9"
-        readonly property color rule: root.darkTheme ? "#2c2f33" : "#ece7de"
-        readonly property color border: root.darkTheme ? "#34383d" : "#ddd8ce"
-        readonly property color text: root.darkTheme ? "#e6e3dc" : "#242424"
-        readonly property color textMuted: root.darkTheme ? "#b8b2a6" : "#5b5b5b"
-        readonly property color textFaint: root.darkTheme ? "#a39c90" : "#8a857c"
-        readonly property color textGhost: root.darkTheme ? "#8f8a80" : "#a39c90"
-        readonly property color hover: root.darkTheme ? "#26292d" : "#ece7de"
-        readonly property color accent: root.darkTheme ? "#8fb6e8" : "#3a6ea5"
-        readonly property color accentBg: root.darkTheme ? "#253347" : "#e8eff7"
-        readonly property color danger: root.darkTheme ? "#e0948a" : "#a4443c"
-        readonly property color dangerBg: root.darkTheme ? "#3d2624" : "#f7e6e4"
-        readonly property color dangerText: root.darkTheme ? "#e8b0a8" : "#7a3a3a"
-        readonly property color success: root.darkTheme ? "#8fc79c" : "#4a7c59"
-        readonly property color successBg: root.darkTheme ? "#223829" : "#e4f0e7"
-        readonly property color warning: root.darkTheme ? "#d8b076" : "#b07d3a"
-        readonly property color warningBg: root.darkTheme ? "#3b3020" : "#f5ebd9"
-        readonly property color chipBg: root.darkTheme ? "#25282c" : "#eeeae2"
-        readonly property color markerIdle: root.darkTheme ? "#3a3f45" : "#e4e0d8"
-        readonly property color scrim: root.darkTheme ? "#000000" : "#3c3223"
-        readonly property color onMarker: "#ffffff"
+        darkTheme: root.darkTheme
     }
+    readonly property var appTheme: theme
     // The theme the store remembered, or light until it says otherwise.
     property bool darkTheme: journal.theme === "dark"
     // A property change cannot deliver the first value, so the reveal covers a store that answers
@@ -597,232 +577,29 @@ ApplicationWindow {
 
     // Every button in the window: an outlined, quiet control in the app's own palette, instead of the
     // control style's default dark chrome (which read as a different application on a cream page).
-    component QuietButton: Button {
-        id: control
-        property string variant: "default"
-        // Read by the driver in the focus-ring check: the ring is drawn only while this button holds
-        // keyboard focus, and from the same accent either theme uses.
-        readonly property color focusRing: control.activeFocus ? theme.accent : "transparent"
-        activeFocusOnTab: true
-        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
-        // Qt Quick's Button does not use Space for text? It activates on Space natively, but not on
-        // Enter, so both keys reach the same action here. Space is left to the control.
-        Keys.onPressed: (event) => {
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                control.clicked()
-                event.accepted = true
-            }
-        }
-        Accessible.name: control.text
-        opacity: enabled ? 1 : 0.45
-        leftPadding: 12
-        rightPadding: 12
-        topPadding: 6
-        bottomPadding: 6
-        implicitHeight: Math.max(28, contentItem.implicitHeight + topPadding + bottomPadding)
-        background: Rectangle {
-            color: control.variant === "primary"
-                   ? (control.hovered ? Qt.darker(theme.accent, 1.08) : theme.accent)
-                   : (control.variant === "danger"
-                      ? (control.hovered ? theme.danger : theme.dangerBg)
-                      : (control.variant === "active"
-                         ? theme.hover
-                         : (control.hovered ? theme.hover : "transparent")))
-            border.color: control.activeFocus
-                          ? theme.accent
-                          : (control.variant === "primary" || control.variant === "active"
-                             ? theme.accent
-                             : (control.variant === "danger" ? theme.danger : theme.border))
-            border.width: control.activeFocus ? 2 : 1
-            radius: 6
-        }
-        contentItem: Label {
-            text: control.text
-            color: control.variant === "primary"
-                   ? theme.page
-                   : (control.variant === "danger"
-                      ? (control.hovered ? theme.page : theme.danger)
-                      : theme.text)
-            font.pixelSize: 13
-            font.bold: control.variant === "primary" || control.variant === "danger" || control.variant === "active"
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
+    component QuietButton: QuietButtonBase {
+        window: root
+        theme: appTheme
     }
 
     // Every glyph is a rectangle: a font glyph can resolve through the colour emoji font and arrive in
     // someone else's colour.
-    component WindowControl: Item {
-        id: control
-        property string kind: "minimize"
-        property bool hovered: false
-        signal clicked()
-
-        width: 44
-        height: 48
-        activeFocusOnTab: true
-        readonly property color focusRing: activeFocus ? theme.accent : "transparent"
-        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
-        Accessible.role: Accessible.Button
-        Accessible.name: control.kind === "close" ? qsTr("Close")
-                        : (control.kind === "restore" ? qsTr("Restore")
-                        : (control.kind === "maximize" ? qsTr("Maximize") : qsTr("Minimize")))
-        Keys.onPressed: (event) => {
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                    || event.key === Qt.Key_Space) {
-                control.clicked()
-                event.accepted = true
-            }
-        }
-
-        Rectangle {
-            anchors.fill: parent
-            color: control.kind === "close" && control.hovered
-                   ? theme.danger
-                   : (control.hovered ? theme.hover : "transparent")
-        }
-
-        // The same 2 DIP accent ring the star and QuietButton paint, so Tab cannot land on a window
-        // control invisibly. Windows-only in practice; the ring is inside the control's bounds.
-        Rectangle {
-            anchors.fill: parent
-            color: "transparent"
-            border.width: control.activeFocus ? 2 : 0
-            border.color: theme.accent
-        }
-
-        Item {
-            id: glyph
-            anchors.centerIn: parent
-            width: 12
-            height: 12
-
-            readonly property color stroke: control.kind === "close" && control.hovered
-                                            ? theme.page : theme.text
-
-            Rectangle {
-                anchors.centerIn: parent
-                visible: control.kind === "minimize"
-                width: 10
-                height: 1
-                color: glyph.stroke
-            }
-
-            Rectangle {
-                anchors.centerIn: parent
-                visible: control.kind === "maximize"
-                width: 10
-                height: 10
-                color: "transparent"
-                border.color: glyph.stroke
-                border.width: 1
-            }
-
-            Rectangle {
-                x: 3
-                y: 0
-                visible: control.kind === "restore"
-                width: 9
-                height: 9
-                color: "transparent"
-                border.color: glyph.stroke
-                border.width: 1
-            }
-
-            // Filled, not transparent: the back square's corner would show through.
-            Rectangle {
-                x: 0
-                y: 3
-                visible: control.kind === "restore"
-                width: 9
-                height: 9
-                color: control.hovered ? theme.hover : theme.panel
-                border.color: glyph.stroke
-                border.width: 1
-            }
-
-            Rectangle {
-                anchors.centerIn: parent
-                visible: control.kind === "close"
-                width: 11
-                height: 1
-                color: glyph.stroke
-                rotation: 45
-            }
-
-            Rectangle {
-                anchors.centerIn: parent
-                visible: control.kind === "close"
-                width: 11
-                height: 1
-                color: glyph.stroke
-                rotation: -45
-            }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            onEntered: control.hovered = true
-            onExited: control.hovered = false
-            onClicked: control.clicked()
-        }
+    component WindowControl: WindowControlBase {
+        window: root
+        theme: appTheme
     }
 
     // Every in-app dialog: the app's page surface and hairline border, a themed title, and a dimming
     // overlay from the same palette. The control style's own dialog takes its panel and header from the
     // system palette, which is not the app theme, and its stock chrome read as a different application.
-    component ThemedDialog: Dialog {
-        id: control
-        anchors.centerIn: Overlay.overlay
-        modal: true
-        topPadding: 8
-        bottomPadding: 14
-        leftPadding: 14
-        rightPadding: 14
-
-        background: Rectangle {
-            color: theme.page
-            border.color: theme.border
-            radius: 8
-        }
-
-        header: Label {
-            visible: control.title !== ""
-            text: control.title
-            color: theme.text
-            font.pixelSize: 14
-            font.bold: true
-            topPadding: 12
-            bottomPadding: 4
-            leftPadding: 14
-            rightPadding: 14
-        }
-
-        Overlay.modal: Rectangle {
-            color: theme.scrim
-            opacity: 0.35
-        }
+    component ThemedDialog: ThemedDialogBase {
+        theme: appTheme
     }
 
     // A text field inside a dialog, drawn like the bar's search field: the page surface, a hairline
     // border that takes the accent on focus, and the theme's text and placeholder colours.
-    component QuietField: TextField {
-        id: control
-        color: theme.text
-        placeholderTextColor: theme.textGhost
-        selectionColor: theme.accent
-        selectedTextColor: theme.page
-        leftPadding: 10
-        rightPadding: 10
-        topPadding: 7
-        bottomPadding: 7
-
-        background: Rectangle {
-            color: theme.page
-            border.color: control.activeFocus ? theme.accent : theme.border
-            radius: 6
-        }
+    component QuietField: QuietFieldBase {
+        theme: appTheme
     }
 
     // If the store never answers, show the window anyway rather than leave nothing on screen.
