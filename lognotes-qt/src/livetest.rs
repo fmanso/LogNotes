@@ -2698,6 +2698,18 @@ pub fn run() -> ! {
     let preview_size = driver::named_font_size(&QString::from("fontPreview"), 0);
     let reached_dialog_button = tab_until("cancelFont", 6);
     let dialog_ring = driver::focus_property(&QString::from("focusRing")).to_string();
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
+    driver::settle();
+    if driver::focus_name().to_string() != "cancelFont" {
+        tab_until("cancelFont", 6);
+    }
+    let dialog_focus_dark = driver::focus_name().to_string() == "cancelFont";
+    let dialog_ring_dark = driver::focus_property(&QString::from("focusRing")).to_string();
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+    if driver::focus_name().to_string() != "cancelFont" {
+        tab_until("cancelFont", 6);
+    }
     driver::click_named(&QString::from("cancelFont"), 0);
     driver::settle();
     shot("30f-size-24");
@@ -2710,10 +2722,13 @@ pub fn run() -> ! {
     );
     // Scenario: dialog-presentation / Dialogs share the window's surface and controls / A focused control in a dialog
     check(
-        "a focused button in a dialog paints the theme ring",
-        reached_dialog_button && dialog_ring.contains("3a6ea5"),
+        "a focused button in a dialog paints the theme ring in both themes",
+        reached_dialog_button
+            && dialog_ring.contains("3a6ea5")
+            && dialog_focus_dark
+            && dialog_ring_dark.contains("8fb6e8"),
         format!(
-            "focus={} reached={reached_dialog_button} ring={dialog_ring:?}",
+            "focus={} reached={reached_dialog_button} light={dialog_ring:?} dark={dialog_ring_dark:?}/{dialog_focus_dark}",
             driver::focus_name()
         ),
     );

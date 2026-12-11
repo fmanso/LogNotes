@@ -661,6 +661,7 @@ ApplicationWindow {
         width: 44
         height: 48
         activeFocusOnTab: true
+        readonly property color focusRing: activeFocus ? theme.accent : "transparent"
         onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
         Accessible.role: Accessible.Button
         Accessible.name: control.kind === "close" ? qsTr("Close")
@@ -679,6 +680,15 @@ ApplicationWindow {
             color: control.kind === "close" && control.hovered
                    ? theme.danger
                    : (control.hovered ? theme.hover : "transparent")
+        }
+
+        // The same 2 DIP accent ring the star and QuietButton paint, so Tab cannot land on a window
+        // control invisibly. Windows-only in practice; the ring is inside the control's bounds.
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            border.width: control.activeFocus ? 2 : 0
+            border.color: theme.accent
         }
 
         Item {
@@ -3209,7 +3219,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             radius: 5
                             color: parent.isActive || parent.hovered ? theme.hover : "transparent"
-                            border.width: favouriteRow.activeFocus ? 1 : 0
+                            border.width: favouriteRow.activeFocus ? 2 : 0
                             border.color: theme.accent
                         }
 
@@ -3320,7 +3330,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             radius: 5
                             color: parent.isActive || parent.hovered ? theme.hover : "transparent"
-                            border.width: recentRow.activeFocus ? 1 : 0
+                            border.width: recentRow.activeFocus ? 2 : 0
                             border.color: theme.accent
                         }
 
