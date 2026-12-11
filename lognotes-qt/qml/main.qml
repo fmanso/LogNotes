@@ -255,7 +255,128 @@ ApplicationWindow {
                                                     && !root.isDateName(journal.page_name)
                                                     && !root.settingsOpen
 
-    function openPage(name) {
+    // ---- navigation history ----------------------------------------------------------------
+    // Session-only back and forward over column destinations. An entry is captured when a view is
+    // left, so it holds the caret and the journal scroll place the user last saw. The cap is 50.
+    readonly property int historyLimit: 50
+    property var backStack: []
+    property var forwardStack: []
+    readonly property bool canGoBack: root.backStack.length > 0
+    readonly property bool canGoForward: root.forwardStack.length > 0
+    // The entry the snapshot now arriving has to restore, or null.
+    property var pendingHistoryEntry: null
+    property bool leavingBoard: false
+    property var pendingLeaveAction: null
+
+    function destinationOfView() {
+        if (journal.view === "search") {
+            return { kind: "search", name: "", query: journal.view_query }
+        }
+        if (journal.view === "page" || journal.view === "board") {
+            return { kind: journal.view, name: journal.page_name, query: "" }
+        }
+        return { kind: "journal", name: "", query: "" }
+    }
+
+    // A page and its board are one destination: the view switch changes the mode, not the place.
+    function sameDestination(a, b) {
+        if (a.kind === b.kind) {
+            return a.name === b.name && a.query === b.query
+        }
+        const pageKinds = (a.kind === "page" || a.kind === "board")
+                          && (b.kind === "page" || b.kind === "board")
+        return pageKinds && a.name === b.name
+    }
+
+    function caretRow() {
+        const row = root.editingRow >= 0 ? root.editingRow : root.focusRow
+        return row >= 0 && row < list.count ? row : -1
+    }
+
+    function captureViewEntry() {
+        const entry = root.destinationOfView()
+        entry.blockId = -1
+        entry.cursor = 0
+        entry.loadedDays = journal.loaded_days
+        entry.firstRow = 0
+        const row = root.caretRow()
+        if (row >= 0) {
+            const item = list.itemAtIndex(row)
+            if (item && item.isBlock) {
+                entry.blockId = item.rowBlockId
+                entry.cursor = item.blockEditor && item.blockEditor.activeFocus
+                               ? item.blockEditor.cursorPosition : root.focusCursor
+            }
+        }
+        if (entry.kind === "journal" && list.count > 0) {
+            entry.firstRow = Math.max(0, list.indexAt(1, list.contentY + 1))
+            const last = list.indexAt(1, list.contentY + list.height - 1)
+            // A caret the user scrolled away from must not drag the column back on return: the visible
+            // place wins, and the caret goes to the first editable block in it.
+            if (entry.blockId >= 0 && (row < entry.firstRow || (last >= 0 && row > last))) {
+                entry.blockId = -1
+                entry.cursor = 0
+            }
+        }
+        return entry
+    }
+
+    function pushBack(entry) {
+        let stack = root.backStack.slice()
+        stack.push(entry)
+        while (stack.length > root.historyLimit) {
+            stack.shift()
+        }
+        root.backStack = stack
+        root.forwardStack = []
+    }
+
+    // Structural commands stop the debounce before writing; leaving a view does the same, then writes
+    // every pending row with the blocking save the close path uses.
+    function flushEditing() {
+        const row = root.caretRow()
+        if (row >= 0) {
+            const item = list.itemAtIndex(row)
+            if (item && item.stopPendingSave) {
+                item.stopPendingSave()
+            }
+        }
+        root.flushUnsaved()
+    }
+
+    // The canvas owns a debounced document save inside the web page. Leave it through the same drain
+    // the window close uses, so a shape drawn a moment before Back is not lost with the view.
+    function leaveView(action) {
+        if (journal.view === "board" && blockWeb.loaded) {
+            if (root.leavingBoard) {
+                return
+            }
+            root.leavingBoard = true
+            blockWeb.runJavaScript("window.lognotesFlush ? window.lognotesFlush() : null")
+            root.pendingLeaveAction = action
+            boardLeaveTimer.restart()
+            return
+        }
+        root.flushEditing()
+        action()
+    }
+
+    function navigateTo(target, action) {
+        // The board drain owns the next view change; a second click in that quarter second is dropped
+        // rather than replacing the action that is already queued.
+        if (root.leavingBoard) {
+            return
+        }
+        if (root.sameDestination(root.destinationOfView(), target)) {
+            action()
+            return
+        }
+        root.pushBack(root.captureViewEntry())
+        root.leaveView(action)
+    }
+
+    // The one place a destination change resets the transient parts of the shell.
+    function prepareViewChange() {
         root.settingsOpen = false
         root.closeSlash()
         root.closeLinkMenu()
@@ -266,24 +387,136 @@ ApplicationWindow {
         root.editingRow = -1
         root.unlinkedExpanded = false
         root.focusRow = -1
-        root.pendingViewFocus = true
+        root.pendingViewFocus = false
         root.rebuilding = true
+    }
+
+    function goBack() {
+        if (root.leavingBoard || root.backStack.length === 0) {
+            return
+        }
+        const entry = root.backStack[root.backStack.length - 1]
+        let forward = root.forwardStack.slice()
+        forward.push(root.captureViewEntry())
+        while (forward.length > root.historyLimit) {
+            forward.shift()
+        }
+        root.backStack = root.backStack.slice(0, -1)
+        root.forwardStack = forward
+        root.leaveView(function () { root.restoreEntry(entry) })
+    }
+
+    function goForward() {
+        if (root.leavingBoard || root.forwardStack.length === 0) {
+            return
+        }
+        const entry = root.forwardStack[root.forwardStack.length - 1]
+        let back = root.backStack.slice()
+        back.push(root.captureViewEntry())
+        while (back.length > root.historyLimit) {
+            back.shift()
+        }
+        root.forwardStack = root.forwardStack.slice(0, -1)
+        root.backStack = back
+        root.leaveView(function () { root.restoreEntry(entry) })
+    }
+
+    function navigateBack() {
+        if (root.modalDialogOpen() || root.settingsOpen || !root.claimShortcutAction()) {
+            return
+        }
+        root.goBack()
+    }
+
+    function navigateForward() {
+        if (root.modalDialogOpen() || root.settingsOpen || !root.claimShortcutAction()) {
+            return
+        }
+        root.goForward()
+    }
+
+    function restoreEntry(entry) {
+        root.prepareViewChange()
+        root.pendingHistoryEntry = entry
+        if (entry.kind === "board") {
+            journal.open_board(entry.name)
+        } else if (entry.kind === "page") {
+            journal.show_outline(entry.name)
+        } else if (entry.kind === "search") {
+            journal.open_search(entry.query)
+        } else {
+            journal.show_journal_days(entry.loadedDays)
+        }
+    }
+
+    // The snapshot this entry waits for, not an unrelated one that happened to land first.
+    function historyEntryMatches(entry) {
+        if (entry.kind === "journal") {
+            return journal.view === "journal"
+        }
+        if (entry.kind === "search") {
+            return journal.view === "search" && journal.view_query === entry.query
+        }
+        return journal.page_name === entry.name
+                && (entry.kind === "board" ? journal.view === "board" : journal.view === "page")
+    }
+
+    // Runs once the restored snapshot has landed: the block id resolves against the new rows, and a
+    // block that is gone or folded away falls back to the view's first editable block.
+    function restoreHistoryView(entry) {
+        root.pendingHistoryEntry = null
+        root.pendingViewFocus = false
+        if (entry.kind === "board" || entry.kind === "search") {
+            root.focusRow = 0
+            root.wantsFocus = false
+            if (entry.kind === "search") {
+                list.forceActiveFocus()
+            }
+            return
+        }
+        let row = entry.blockId >= 0 ? journal.row_for_block(entry.blockId) : -1
+        if (entry.kind === "journal" && entry.firstRow > 0) {
+            list.positionViewAtIndex(entry.firstRow, ListView.Beginning)
+        }
+        if (row < 0) {
+            row = entry.kind === "journal" && entry.firstRow > 0
+                  ? journal.first_editable_row_from(entry.firstRow)
+                  : journal.first_editable_row()
+        }
+        if (row < 0) {
+            return
+        }
+        root.focusRow = row
+        root.focusCursor = Math.max(0, entry.cursor)
+        root.editingRow = row
+        root.wantsFocus = true
+        root.rebuilding = true
+        if (!root.focusBlock(row)) {
+            Qt.callLater(root.focusBlock, row)
+        }
+    }
+
+    function openPage(name) {
+        root.navigateTo({ kind: "page", name: name, query: "" }, function () {
+            root.doOpenPage(name)
+        })
+    }
+
+    function doOpenPage(name) {
+        root.prepareViewChange()
+        root.pendingViewFocus = true
         journal.open_page(name)
     }
 
     function goJournal() {
-        root.settingsOpen = false
-        root.closeSlash()
-        root.closeLinkMenu()
-        root.pendingTerm = ""
-        root.searchOpen = false
-        searchField.text = ""
-        searchField.focus = false
-        root.editingRow = -1
-        root.unlinkedExpanded = false
-        root.focusRow = -1
+        root.navigateTo({ kind: "journal", name: "", query: "" }, function () {
+            root.doGoJournal()
+        })
+    }
+
+    function doGoJournal() {
+        root.prepareViewChange()
         root.pendingViewFocus = true
-        root.rebuilding = true
         journal.show_journal()
     }
     function flushUnsaved() {
@@ -312,6 +545,20 @@ ApplicationWindow {
         id: boardCloseTimer
         interval: 250
         onTriggered: root.close()
+    }
+
+    // The same drain, for leaving a board without closing the window.
+    Timer {
+        id: boardLeaveTimer
+        interval: 250
+        onTriggered: {
+            root.leavingBoard = false
+            const action = root.pendingLeaveAction
+            root.pendingLeaveAction = null
+            if (action) {
+                action()
+            }
+        }
     }
 
     // Every button in the window: an outlined, quiet control in the app's own palette, instead of the
@@ -674,6 +921,16 @@ ApplicationWindow {
                 }
             }
 
+            // A history restore owns the caret once its snapshot lands; the normal focus paths must
+            // not race it into the first row of the new view.
+            if (root.pendingHistoryEntry !== null) {
+                if (root.historyEntryMatches(root.pendingHistoryEntry)) {
+                    root.restoreHistoryView(root.pendingHistoryEntry)
+                    root.unsaved = ({})
+                    return
+                }
+            }
+
             // A search hit asked for the caret to be put in a block: this snapshot has the row, so put
             // the caret on the match rather than at the start of the block.
             if (journal.focus_row >= 0) {
@@ -907,6 +1164,18 @@ ApplicationWindow {
                 root.sidebarOpen = !root.sidebarOpen
             }
         }
+    }
+
+    Shortcut {
+        sequences: ["Alt+Left"]
+        context: Shortcut.WindowShortcut
+        onActivated: root.navigateBack()
+    }
+
+    Shortcut {
+        sequences: ["Alt+Right"]
+        context: Shortcut.WindowShortcut
+        onActivated: root.navigateForward()
     }
 
     Shortcut {
@@ -1633,8 +1902,7 @@ ApplicationWindow {
         if (hit.kind === "page") {
             root.openLink("page:" + hit.page)
         } else {
-            root.rebuilding = true
-            journal.open_block(hit.blockId, hit.page, hit.date)
+            root.openBlockFrom(hit.blockId, hit.page, hit.date)
         }
     }
 
@@ -1645,9 +1913,31 @@ ApplicationWindow {
         if (query === "") {
             return
         }
-        root.searchOpen = false
-        root.wantsFocus = false
-        journal.open_search(query)
+        root.navigateTo({ kind: "search", name: "", query: query }, function () {
+            root.searchOpen = false
+            root.wantsFocus = false
+            journal.open_search(query)
+        })
+    }
+
+    // A block hit, a "from …" jump, and a board card all land the caret in a block on its page or
+    // day; each is a destination change, so each records the view it leaves.
+    function openBlockFrom(blockId, pageName, journalDate) {
+        const destination = journalDate !== ""
+                ? { kind: "journal", name: "", query: "" }
+                : { kind: "page", name: pageName, query: "" }
+        root.navigateTo(destination, function () {
+            root.settingsOpen = false
+            root.closeSlash()
+            root.closeLinkMenu()
+            root.searchOpen = false
+            searchField.focus = false
+            root.editingRow = -1
+            root.focusRow = -1
+            root.pendingViewFocus = false
+            root.rebuilding = true
+            journal.open_block(blockId, pageName, journalDate)
+        })
     }
 
     function searchWhere(hit) {
@@ -1675,10 +1965,8 @@ ApplicationWindow {
     // in it — the same move a search hit makes.
     function openSource(blockId, source) {
         root.pendingTerm = ""
-        searchField.focus = false
         const isDate = /^\d{4}-\d{2}-\d{2}$/.test(source)
-        root.rebuilding = true
-        journal.open_block(blockId, isDate ? "" : source, isDate ? source : "")
+        root.openBlockFrom(blockId, isDate ? "" : source, isDate ? source : "")
     }
 
     // One place decides what following a link means: a page link opens that page, anything else leaves
@@ -2641,6 +2929,41 @@ ApplicationWindow {
                 onClicked: root.goJournal()
             }
 
+            Row {
+                id: historyButtons
+                width: parent.width
+                height: 28
+                spacing: 2
+
+                QuietButton {
+                    objectName: "backButton"
+                    width: (historyButtons.width - historyButtons.spacing) / 2
+                    height: 28
+                    leftPadding: 4
+                    rightPadding: 4
+                    text: qsTr("Back")
+                    enabled: root.canGoBack
+                    onClicked: root.goBack()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Alt+Left")
+                }
+
+                QuietButton {
+                    objectName: "forwardButton"
+                    width: (historyButtons.width - historyButtons.spacing) / 2
+                    height: 28
+                    leftPadding: 4
+                    rightPadding: 4
+                    text: qsTr("Forward")
+                    enabled: root.canGoForward
+                    onClicked: root.goForward()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Alt+Right")
+                }
+            }
+
             QuietButton {
                 objectName: "newBoardButton"
                 width: parent.width
@@ -3084,7 +3407,12 @@ ApplicationWindow {
                 height: 28
                 variant: journal.view === "board" ? "default" : "active"
                 onClicked: {
-                    if (journal.view !== "page") journal.show_outline(journal.page_name)
+                    if (journal.view !== "page") {
+                        root.leaveView(function () {
+                            root.rebuilding = true
+                            journal.show_outline(journal.page_name)
+                        })
+                    }
                 }
             }
 
@@ -3094,7 +3422,12 @@ ApplicationWindow {
                 height: 28
                 variant: journal.view === "board" ? "active" : "default"
                 onClicked: {
-                    if (journal.view !== "board") journal.open_board(journal.page_name)
+                    if (journal.view !== "board") {
+                        root.leaveView(function () {
+                            root.rebuilding = true
+                            journal.open_board(journal.page_name)
+                        })
+                    }
                 }
             }
 
@@ -3261,6 +3594,8 @@ ApplicationWindow {
             property bool rowCollapsed: model.collapsed
             property bool rowPlaceholder: model.placeholder
             property string rowText: model.text
+            // The stable id the history entry stores; a row index moves, a block id does not.
+            property int rowBlockId: model.blockId
 
             // The window-level fold flushes through here: the debounce belongs to the editor, and
             // a fold that left it running would save stale text over the folded snapshot.
@@ -3659,6 +3994,18 @@ ApplicationWindow {
                                 event.accepted = true
                                 return
                             }
+                        } else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right)
+                                   && (event.modifiers & Qt.AltModifier)
+                                   && (event.modifiers
+                                       & (Qt.ControlModifier | Qt.ShiftModifier)) === 0) {
+                            // TextEdit binds Alt+Left/Right to its own word movement. The browser-style
+                            // shell convention claims them here so exactly one Back/Forward happens.
+                            if (event.key === Qt.Key_Left) {
+                                root.navigateBack()
+                            } else {
+                                root.navigateForward()
+                            }
+                            event.accepted = true
                         } else if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down)
                                    && (event.modifiers
                                        & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier)) === 0
@@ -4018,6 +4365,25 @@ ApplicationWindow {
 
             function onBoard_pickChanged() {
                 root.openBlockPicker(journal.board_pick)
+            }
+
+            // A card click names a block to open. Rust publishes the request; the window records the
+            // board as the previous destination here, where the stacks live, then runs the real open.
+            function onBoard_openChanged() {
+                if (journal.board_open === "") {
+                    return
+                }
+                let request = null
+                try {
+                    request = JSON.parse(journal.board_open)
+                } catch (error) {
+                    request = null
+                }
+                journal.board_clear_open()
+                if (request !== null) {
+                    root.pendingTerm = ""
+                    root.openBlockFrom(request.blockId, request.page || "", request.date || "")
+                }
             }
         }
     }
@@ -5183,6 +5549,8 @@ ApplicationWindow {
                         ["Ctrl+B", qsTr("Show or hide the sidebar (bold is typed ** in a block)")],
                         ["Ctrl+Z", qsTr("Undo")],
                         ["Ctrl+Shift+Z", qsTr("Redo")],
+                        ["Alt+Left", qsTr("Back to the previous view")],
+                        ["Alt+Right", qsTr("Forward to the next view")],
                         ["Ctrl+/", qsTr("Show this help (also ? outside a text field)")]
                     ] },
                     { title: qsTr("Editor"), entries: [

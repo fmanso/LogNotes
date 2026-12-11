@@ -35,6 +35,7 @@ PATH_PREFIX =
 endif
 export CARGO_BUILD_JOBS = 6
 LIVETEST = QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver -- --livetest
+LIVETEST_NAVIGATION = QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver -- --livetest-navigation
 
 # Recursive, not `:=`: only `dist` needs them, and evaluating up front would run sed/uname on
 # every Windows invocation of every other target.
@@ -87,9 +88,9 @@ hooks:
 ## The whole window, driven: typing, links, search, themes. Screenshots land in $TMPDIR/lognotes-livetest.
 livetest:
 ifeq ($(OS),Windows_NT)
-	set "QSG_RENDER_LOOP=basic" && $(PATH_PREFIX) cargo run -p lognotes-qt --features driver -- --livetest
+	set "QSG_RENDER_LOOP=basic" && $(PATH_PREFIX) cargo run -p lognotes-qt --features driver -- --livetest && cargo run -p lognotes-qt --features driver -- --livetest-navigation
 else
-	$(SLICE) bash -c 'cd $(CURDIR) && $(LIVETEST)'
+	$(SLICE) bash -c 'cd $(CURDIR) && $(LIVETEST) && $(LIVETEST_NAVIGATION)'
 endif
 
 ## Build the local Excalidraw canvas bundle (Node 20+ and npm once; the packaged app needs neither).

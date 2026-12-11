@@ -285,11 +285,11 @@ the caret on the empty body line, because a fence is the only way the block can 
   snapshot arrives — `opacity`, not `visible`: a window hidden and then shown gets tiled by the
   compositor, which changes every layout assumption in the app.
 - **The bar and the sidebar are the shell.** The top bar holds the wordmark, sidebar toggle, and search;
-  Windows also has its window controls. The sidebar pins Journal, New board, Go to date, and Settings
-  above the scrolling Favourites and Recent collections, with the theme toggle pinned at the foot.
-  Typing in the search field opens results below it, and `Ctrl+K` focuses it. Named pages share a fixed
-  header in outline and board views with the title, star, page menu, and view buttons; the board view
-  also has Block +. Journal days keep their in-column date headings and Remote controls.
+  Windows also has its window controls. The sidebar pins Journal, Back, Forward, New board, Go to date,
+  and Settings above the scrolling Favourites and Recent collections, with the theme toggle pinned at the
+  foot. Typing in the search field opens results below it, and `Ctrl+K` focuses it. Named pages share a
+  fixed header in outline and board views with the title, star, page menu, and view buttons; the board
+  view also has Block +. Journal days keep their in-column date headings and Remote controls.
 - **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
@@ -318,16 +318,31 @@ the caret on the empty body line, because a fence is the only way the block can 
   (`Qt.callLater`) and the delegate that was destroyed reports its blur while the flag is still set.
   The search field hands focus back when a hit is activated — leaving it there meant the next keystroke
   landed in the search box instead of the page that had just opened.
-- **`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+S`, and `Ctrl+Shift+R` are window shortcuts, with claiming
-  delegates.** A window `Shortcut` does not consume the key for the focused item, and `TextEdit`
-  binds `Ctrl+K` to delete-to-end-of-line and `Ctrl+B` to bold — so delegate and shortcut acting
-  both would fire twice, and neither acting would let the editor eat the key. Both therefore go
-  through `claimShortcutAction()`, a one-turn flag cleared on the next frame: the first to see the
-  press acts (one toggle, one picker, never bold — bold is typed `**` text — and never a deleted
-  line), the second stands down. While a modal dialog is open the shortcuts stand down
-  (`modalDialogOpen()`), so they never act behind a dialog. The board canvas is the remaining gap:
-  with keyboard focus inside the embedded `WebEngineView`, its web content may take the key before
-  QML sees it, which no window shortcut can reach without changing the board.
+- **`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+S`, `Ctrl+Shift+R`, `Alt+Left`, and `Alt+Right` are window
+  shortcuts, with claiming delegates.** A window `Shortcut` does not consume the key for the focused item,
+  and `TextEdit` binds `Ctrl+K` to delete-to-end-of-line, `Ctrl+B` to bold, and `Alt+Left`/`Alt+Right` to
+  word movement — so delegate and shortcut acting both would fire twice, and neither acting would let the
+  editor eat the key. Both therefore go through `claimShortcutAction()`, a one-turn flag cleared on the
+  next frame: the first to see the press acts (one toggle, one picker, one Back, never bold — bold is
+  typed `**` text — and never a deleted line or a moved word), the second stands down. While a modal
+  dialog is open the shortcuts stand down (`modalDialogOpen()`), so they never act behind a dialog; Back
+  and Forward also stand down while Settings or the shortcuts help is open. The board canvas is the
+  remaining gap: with keyboard focus inside the embedded `WebEngineView`, its web content may take the
+  key before QML sees it, which no window shortcut can reach without changing the board.
+- **The column keeps a session history.** Back and forward stacks of destinations live in the window,
+  never in the store, settings, or app undo, so a restart starts empty. An entry names the destination
+  (journal, page outline or board, day page, full search results with their query) and stores the caret's
+  block id, the editor offset, and the journal's loaded days and first visible row; each stack holds 50.
+  Only a change to a different destination pushes and clears Forward: links, the sidebar, the search
+  field, the date picker, a board card, and the full-results step. Editing, folding, the theme, the
+  sidebar toggle, Settings, the help, and a page's own Outline/Board switch do not push; the switch
+  updates that page's remembered mode instead. Leaving flushes the pending editor text, and leaving a
+  board drains the canvas through the same `lognotesFlush`/250 ms path closing uses. On return the block
+  id resolves in the new snapshot and takes the caret at its offset; a block that is gone or folded away
+  falls back to the first editable block in the same view. Full search results reopen their query without
+  inventing a caret. The board card's `openBlock` is published as a view request (`board_open`) so QML,
+  where the stacks live, can record the board before opening the card's block. Mouse X1/X2 are left out:
+  QML has no window-level mouse filter that would not compete with the canvas for every press.
 - **The list keeps no off-screen delegates.** `cacheBuffer: 0` on the column, because every save rebuilds
   the model and a cached delegate from before the rebuild lingers in the tree — invisible on screen,
   but findable by anything that walks it, which is how the live test first clicked a stale star.

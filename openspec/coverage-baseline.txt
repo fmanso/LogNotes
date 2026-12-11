@@ -57,6 +57,9 @@ markdown-portability / Import mode is explicit / Cancel
 markdown-portability / Import and export report what moved / Success note
 markdown-portability / Remote days travel in the Markdown / Export a non-remote day
 
+# navigation-history
+navigation-history / History is session state with a fixed cap / The oldest entry falls off at the cap
+
 # project-digest
 project-digest / The digest separates a living brief from a timeline / A new day
 project-digest / The digest separates a living brief from a timeline / Existing history
