@@ -20,6 +20,11 @@ ApplicationWindow {
     title: qsTr("LogNotes")
     color: theme.page
 
+    // Since Qt 6.9 an ApplicationWindow insets its content by the window's safe-area margins, and on
+    // Windows `ExpandedClientAreaHint` reports the title bar height as one. The bar below *is* the title
+    // bar, so without this its 48 DIP start 31 DIP down and the window colour shows as an empty strip.
+    topPadding: 0
+
     readonly property bool customChrome: Qt.platform.os === "windows"
     flags: root.customChrome
            ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint

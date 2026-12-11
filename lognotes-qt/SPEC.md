@@ -281,7 +281,10 @@ the caret on the empty body line, because a fence is the only way the block can 
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
   double-click and system-menu hit tests. `CustomizeWindowHint` is load-bearing: without it Qt adds the
-  default title hints back and paints its own caption over ours. The bar is then the title bar, and minimize,
+  default title hints back and paints its own caption over ours. The expanded-client-area flag also makes
+  Qt report the title bar height as a safe-area margin, and since 6.9 an `ApplicationWindow` insets its
+  content by it; the window sets `topPadding: 0` so the bar starts at the top edge instead of leaving a
+  strip of window colour above itself. The bar is then the title bar, and minimize,
   maximize and close are QML rectangles in the theme palette, because Qt's title-bar overlay would draw
   system-coloured buttons in the top 31 DIP of a bar coloured from the app's own theme. The one affordance
   given up is the Snap Layouts flyout on hover; Win+Z still opens it. Linux keeps its own frame and no flag

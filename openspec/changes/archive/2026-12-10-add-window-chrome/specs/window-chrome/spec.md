@@ -10,7 +10,8 @@ window controls come from the active theme instead of the system palette.
 ### Requirement: The window draws its own frame on Windows
 
 On Windows the window SHALL NOT show the operating system's title bar, and the top bar SHALL start at the
-window's top edge. On other platforms the window SHALL keep the platform's own frame.
+window's top edge. The window SHALL NOT inset its content by the title bar height the platform reports as a
+safe-area margin. On other platforms the window SHALL keep the platform's own frame.
 
 #### Scenario: No title bar on Windows
 
