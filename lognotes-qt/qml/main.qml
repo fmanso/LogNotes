@@ -709,6 +709,163 @@ ApplicationWindow {
         }
     }
 
+    // Window-level shortcuts. Inside a block editor the delegate sees these keys too, because
+    // TextEdit binds Ctrl+K and Ctrl+B itself, and which of the two the key reaches first is
+    // not ours to rely on — so both call claimShortcutAction(): whichever arrives first does
+    // the thing, the other stands down within the same press. Outside an editor only the
+    // window shortcut is in reach. A modal dialog keeps its own keys instead.
+    property var shortcutsReturnItem: null
+    property int shortcutsReturnRow: -1
+    property bool shortcutActionDone: false
+
+    function claimShortcutAction() {
+        if (root.shortcutActionDone) {
+            return false
+        }
+        root.shortcutActionDone = true
+        Qt.callLater(function () { root.shortcutActionDone = false })
+        return true
+    }
+
+    function modalDialogOpen() {
+        return shortcutsHelpDialog.opened || dumpDialog.opened || fontDialog.opened
+               || renamePageDialog.opened || deletePageDialog.opened || newBoardDialog.opened
+               || importModeChooser.opened || confirmRestore.opened || confirmReplace.opened
+               || blockPicker.opened || datePopup.opened
+    }
+
+    function fieldFocused() {
+        return searchField.activeFocus || renamePageField.activeFocus
+               || boardNameField.activeFocus || pickerField.activeFocus
+               || fontFilter.activeFocus || dumpRaw.activeFocus
+    }
+
+    // The block a shortcut can act on without an editor: the live editing row, else the row
+    // that last held the caret. A heading or a read-only row is never a valid target.
+    function currentBlockRow() {
+        const candidate = root.editingRow >= 0 ? root.editingRow : root.focusRow
+        if (candidate < 0 || candidate >= list.count) {
+            return -1
+        }
+        const item = list.itemAtIndex(candidate)
+        return item && item.isBlock ? candidate : -1
+    }
+
+    function refuseRemoteDay() {
+        journal.show_note(qsTr("could not toggle remote: no journal day in view"))
+        if (root.settingsOpen) {
+            settingsScroll.contentY = Math.max(0, settingsScroll.contentHeight - settingsScroll.height)
+        }
+    }
+
+    function toggleRemoteDay() {
+        if (root.modalDialogOpen() || !root.claimShortcutAction()) {
+            return
+        }
+        if (root.settingsOpen) {
+            root.refuseRemoteDay()
+        } else if (journal.view === "journal") {
+            const row = root.currentBlockRow()
+            const item = row >= 0 ? list.itemAtIndex(row) : null
+            if (!item || item.rowDate === "") {
+                root.refuseRemoteDay()
+            } else {
+                root.rebuilding = true
+                journal.set_remote(item.rowDate, !item.rowRemote)
+            }
+        } else if (journal.view === "page" && root.isDateName(journal.page_name)) {
+            root.rebuilding = true
+            journal.set_remote(journal.page_name, !journal.page_remote)
+        } else {
+            root.refuseRemoteDay()
+        }
+    }
+
+    function scheduleCurrentBlock() {
+        if (root.modalDialogOpen() || root.settingsOpen || root.fieldFocused()) {
+            return
+        }
+        if (journal.view === "board" || journal.view === "search") {
+            return
+        }
+        const row = root.currentBlockRow()
+        if (row >= 0 && root.claimShortcutAction()) {
+            datePopup.openFor(row)
+        }
+    }
+
+    function openShortcutsHelp() {
+        if (shortcutsHelpDialog.opened || root.modalDialogOpen()) {
+            return
+        }
+        root.closeSlash()
+        root.closeLinkMenu()
+        root.shortcutsReturnItem = root.activeFocusItem ? root.activeFocusItem : null
+        root.shortcutsReturnRow = root.editingRow >= 0 ? root.editingRow : root.focusRow
+        shortcutsHelpDialog.open()
+        shortcutsHelpContent.forceActiveFocus()
+    }
+
+    function restoreShortcutsFocus() {
+        const item = root.shortcutsReturnItem
+        const row = root.shortcutsReturnRow
+        root.shortcutsReturnItem = null
+        root.shortcutsReturnRow = -1
+        if (item !== null && item !== undefined) {
+            try {
+                item.forceActiveFocus()
+                if (item.activeFocus) {
+                    return
+                }
+            } catch (error) {
+            }
+        }
+        if (row >= 0 && row < list.count) {
+            const target = list.itemAtIndex(row)
+            if (target && target.isBlock) {
+                root.focusBlock(row)
+            }
+        }
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+K"]
+        context: Shortcut.WindowShortcut
+        onActivated: {
+            if (!root.modalDialogOpen() && root.claimShortcutAction()) {
+                root.focusSearch()
+            }
+        }
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+B"]
+        context: Shortcut.WindowShortcut
+        onActivated: {
+            if (!root.modalDialogOpen() && root.claimShortcutAction()) {
+                root.sidebarOpen = !root.sidebarOpen
+            }
+        }
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+R"]
+        context: Shortcut.WindowShortcut
+        onActivated: root.toggleRemoteDay()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+S"]
+        context: Shortcut.WindowShortcut
+        onActivated: root.scheduleCurrentBlock()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+/"]
+        context: Shortcut.WindowShortcut
+        onActivated: root.openShortcutsHelp()
+    }
+
     function firstBlockRow() {
         for (let i = 0; i < list.count; i++) {
             const item = list.itemAtIndex(i)
@@ -3292,33 +3449,30 @@ ApplicationWindow {
                             event.accepted = true
                         } else if (event.key === Qt.Key_B
                                    && (event.modifiers & Qt.ControlModifier)) {
-                            // TextEdit binds Ctrl+B to bold: take the key and do the thing here, where
-                            // the key is certain to arrive, rather than relying on a window shortcut.
-                            root.sidebarOpen = !root.sidebarOpen
+                            // TextEdit binds Ctrl+B to bold, but bold here is typed ** text.
+                            // Claim the press so the delegate and the window shortcut together
+                            // toggle the sidebar exactly once, wherever the key lands first.
+                            if (root.claimShortcutAction()) {
+                                root.sidebarOpen = !root.sidebarOpen
+                            }
                             event.accepted = true
                         } else if (event.key === Qt.Key_K
                                    && (event.modifiers & Qt.ControlModifier)) {
-                            // TextEdit binds Ctrl+K to delete-to-end-of-line, which would delete the
-                            // block text instead of searching.
-                            root.focusSearch()
+                            // TextEdit binds Ctrl+K to delete-to-end-of-line: claim the press
+                            // the same way, so search is focused once and no text is deleted.
+                            if (root.claimShortcutAction()) {
+                                root.focusSearch()
+                            }
                             event.accepted = true
                         } else if (event.key === Qt.Key_S
                                    && (event.modifiers & Qt.ControlModifier)
                                    && (event.modifiers & Qt.ShiftModifier)) {
-                            datePopup.openFor(index)
+                            root.scheduleCurrentBlock()
                             event.accepted = true
                         } else if (event.key === Qt.Key_R
                                    && (event.modifiers & Qt.ControlModifier)
                                    && (event.modifiers & Qt.ShiftModifier)) {
-                            // The day of this block, or the day page it sits on. A board has no editor,
-                            // so this never reaches one there.
-                            root.rebuilding = true
-                            if (journal.view === "journal") {
-                                journal.set_remote(rowItem.rowDate, !rowItem.rowRemote)
-                            } else if (journal.view === "page"
-                                       && root.isDateName(journal.page_name)) {
-                                journal.set_remote(journal.page_name, !journal.page_remote)
-                            }
+                            root.toggleRemoteDay()
                             event.accepted = true
                         } else if (event.key === Qt.Key_Tab) {
                             debounce.stop()
@@ -3824,6 +3978,7 @@ ApplicationWindow {
         }
 
         Flickable {
+            id: settingsScroll
             anchors.fill: parent
             anchors.margins: 28
             contentHeight: settingsColumn.height
@@ -4712,6 +4867,138 @@ ApplicationWindow {
                             confirmReplace.close()
                             journal.export_to(root.pendingExport)
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // `?` opens the help only where it cannot be typed: while a text entry holds focus this
+    // shortcut is disabled outright, so the key reaches the entry and types as before. It sits
+    // here, after every field it names, so the enabled binding reads items that already exist.
+    Shortcut {
+        sequences: ["?", "Shift+?", "Shift+/"]
+        context: Shortcut.WindowShortcut
+        enabled: !searchField.activeFocus && !fontFilter.activeFocus
+                 && !renamePageField.activeFocus && !boardNameField.activeFocus
+                 && !pickerField.activeFocus && !dumpRaw.activeFocus
+                 && root.editingRow < 0
+        onActivated: root.openShortcutsHelp()
+    }
+
+    ThemedDialog {
+        id: shortcutsHelpDialog
+        objectName: "shortcutsDialog"
+        width: 560
+        title: qsTr("Keyboard shortcuts")
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        onOpened: shortcutsHelpContent.forceActiveFocus()
+        onClosed: root.restoreShortcutsFocus()
+
+        contentItem: Column {
+            id: shortcutsHelpContent
+            objectName: "shortcutsContent"
+            width: 532
+            spacing: 10
+            focus: true
+
+            Keys.onEscapePressed: shortcutsHelpDialog.close()
+
+            Label {
+                width: parent.width
+                text: qsTr("Esc closes this help and returns focus to where it was.")
+                color: theme.textMuted
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+
+            Repeater {
+                model: [
+                    { title: qsTr("Global"), entries: [
+                        ["Ctrl+K", qsTr("Focus search")],
+                        ["Ctrl+B", qsTr("Show or hide the sidebar (bold is typed ** in a block)")],
+                        ["Ctrl+Z", qsTr("Undo")],
+                        ["Ctrl+Shift+Z", qsTr("Redo")],
+                        ["Ctrl+/", qsTr("Show this help (also ? outside a text field)")]
+                    ] },
+                    { title: qsTr("Editor"), entries: [
+                        ["Enter", qsTr("Split the block")],
+                        ["Shift+Enter", qsTr("New line inside the block")],
+                        ["Ctrl+Enter", qsTr("Cycle the block marker")],
+                        ["Ctrl+Shift+S", qsTr("Schedule the current block (the block being edited, or the current block row)")],
+                        ["Ctrl+Shift+R", qsTr("Toggle remote for the day in view")],
+                        ["Tab / Shift+Tab", qsTr("Indent / outdent the block")],
+                        ["Backspace in an empty block", qsTr("Delete the empty block")],
+                        ["Up / Down at a block edge", qsTr("Move to the previous / next block")]
+                    ] },
+                    { title: qsTr("Search"), entries: [
+                        ["Ctrl+Enter in the search field", qsTr("Open all results")]
+                    ] },
+                    { title: qsTr("Menus"), entries: [
+                        ["/", qsTr("Block commands — Up/Down move, Enter runs, Esc dismisses")],
+                        ["[[", qsTr("Page completion — Up/Down move, Enter inserts, Esc dismisses")]
+                    ] }
+                ]
+
+                delegate: Column {
+                    width: shortcutsHelpContent.width
+                    spacing: 5
+
+                    Label {
+                        objectName: "shortcutsGroup"
+                        text: modelData.title
+                        color: theme.textGhost
+                        font.pixelSize: 10
+                        font.capitalization: Font.AllUppercase
+                        font.letterSpacing: 0.6
+                        font.bold: true
+                        topPadding: 6
+                    }
+
+                    Repeater {
+                        model: modelData.entries
+
+                        delegate: Row {
+                            width: shortcutsHelpContent.width
+                            spacing: 10
+
+                            Label {
+                                objectName: "shortcutsKey"
+                                width: 196
+                                text: modelData[0]
+                                color: theme.text
+                                font.pixelSize: 13
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+
+                            Label {
+                                objectName: "shortcutsText"
+                                width: shortcutsHelpContent.width - 206
+                                text: modelData[1]
+                                color: theme.textMuted
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+                }
+            }
+
+            Item {
+                width: parent.width
+                height: 32
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    QuietButton {
+                        objectName: "closeShortcutsHelp"
+                        text: qsTr("Close")
+                        onClicked: shortcutsHelpDialog.close()
                     }
                 }
             }

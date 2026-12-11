@@ -20,7 +20,7 @@ diagrams — and the block you are typing in stays plain text.
 - **Tasks and scheduling.** A marker cycled by `Ctrl+Enter`, a `SCHEDULED` date by `Ctrl+Shift+S`, and what
   is due in the next week listed under today's blocks.
 - **Remote work, counted.** Mark a journal day `Remote` from its heading or its page, or press
-  `Ctrl+Shift+R` in the day's block. A strip above the journal shows the current quarter's share of written
+  `Ctrl+Shift+R` with that day in view. A strip above the journal shows the current quarter's share of written
   days, with two decimals; Settings lists every quarter that has written days. The flag rides in the
   Markdown export as `remote-work:: true`.
 - **Markdown, rendered.** Bold, italic, code, headings, quotes, links, fenced code coloured by language and
@@ -36,8 +36,9 @@ diagrams — and the block you are typing in stays plain text.
 - **Dump and sort.** `/dump` sends one block to the chat-completions endpoint you configure and shows the
   proposed tree in a sheet. Accept writes it as ordinary blocks, with markers and dates, in one undo step.
   Nothing leaves the machine until you add `lognotes-ai.json`; [docs/ai.md](docs/ai.md) has the details.
-- **Search.** `Ctrl+K` puts the caret in the bar; typing searches page names and block text, `Ctrl+Enter`
-  opens every match in a full results view.
+- **Search.** `Ctrl+K` puts the caret in the bar from anywhere in the window; typing searches page names
+  and block text, `Ctrl+Enter` opens every match in a full results view. `Ctrl+/` (or `?` outside a text
+  field) lists the shortcuts.
 - **A shell you can work from.** The top bar keeps the wordmark, sidebar toggle, and search; Windows adds
   its window controls. The sidebar pins Journal, New board, Go to date, and Settings above scrollable
   Favourites and Recent, with the theme toggle at its foot. Named pages share a header with the title,

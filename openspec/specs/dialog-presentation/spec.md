@@ -27,12 +27,14 @@ palette and the app theme disagree.
 - **THEN** the dialog still follows the app theme, not the desktop palette
 
 ### Requirement: Dialogs share the window's surface and controls
+
 In-app dialogs SHALL use the same visual vocabulary as the window's other overlays: the themed page
 surface, a hairline border, rounded corners, themed hover states, and the window's quiet buttons for their
-actions. The rename, delete, import-mode, restore-confirmation, and export-confirmation
+actions. The rename, delete, import-mode, restore-confirmation, export-confirmation, and shortcuts-help
 dialogs SHALL all use that presentation.
 
 #### Scenario: One presentation across dialogs
+
 - **WHEN** any of the rename, delete, import-mode, restore, or export dialogs opens
 - **THEN** it shows the same themed panel, border, title treatment, and button style as the app's date
   picker and menus

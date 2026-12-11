@@ -129,8 +129,10 @@ count, and the two-decimal percentage. The list SHALL update when the graph chan
 
 ### Requirement: The keyboard toggles the day in view
 
-`Ctrl+Shift+R` SHALL toggle the day of the block that holds the caret. On a day page it SHALL toggle that day.
-It SHALL do nothing when no day is in view.
+`Ctrl+Shift+R` SHALL toggle the day in view: the day of the block that holds the caret, the day of
+the current block row in the journal when no editor is focused, or the open day on a day page.
+Where no day is in view (a board, a named page, Settings, or the search results) it SHALL change no
+flag and SHALL say so in the note line, without showing the error pane.
 
 #### Scenario: From a block in the journal
 
@@ -141,6 +143,17 @@ It SHALL do nothing when no day is in view.
 
 - **WHEN** the user presses `Ctrl+Shift+R` while a day page is open
 - **THEN** that day is toggled
+
+#### Scenario: From the journal without an editor
+
+- **WHEN** no editor is focused in the journal, the current block row belongs to a day, and the user
+  presses `Ctrl+Shift+R`
+- **THEN** that day is toggled
+
+#### Scenario: Refusal in Settings
+
+- **WHEN** Settings is open and the user presses `Ctrl+Shift+R`
+- **THEN** the note line says no journal day is in view, and no day flag changes
 
 #### Scenario: From a board
 

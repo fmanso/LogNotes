@@ -206,9 +206,12 @@ and it keeps the database path the only OS-specific location in the codebase.
   the placeholder row on a named page carries the page's *name* in its `date` field, and materialising it as
   a journal day failed — `Materialize` and `Submit` now carry a destination, day or page, chosen from the
   view's mode.
-- **Ctrl+K is claimed in the delegate.** `TextEdit` binds it to delete-to-end-of-line, so the window
-  shortcut alone would delete the block's text instead of opening the switcher whenever the caret is in a
-  block. The delegate's key handler takes it first, and the window shortcut covers the rest.
+- **Ctrl+K is a window shortcut, claimed in the delegate.** `TextEdit` binds it to delete-to-end-of-line,
+  so the delegate's key handler takes the key; the window-level `Shortcut` (`WindowShortcut`) calling
+  `focusSearch()` covers everywhere outside a block. Which of the two sees a press inside a block
+  first is not reliable (and the shortcut is not delivered at all while the window is inactive), so
+  both claim the press through `claimShortcutAction()` — one action per press, in either order. The
+  same split covers `Ctrl+B`, `Ctrl+Shift+S`, and `Ctrl+Shift+R`.
 - **Focus is taken in the same event, not on the next frame.** A keystroke typed the instant a block is
   clicked has to land in it, and a frame's delay silently eats it — this is what made starting a fence
   feel broken. `beginEdit` and the caret restore after a rebuild both call the focus path directly and
@@ -307,15 +310,16 @@ the caret on the empty body line, because a fence is the only way the block can 
   (`Qt.callLater`) and the delegate that was destroyed reports its blur while the flag is still set.
   The search field hands focus back when a hit is activated — leaving it there meant the next keystroke
   landed in the search box instead of the page that had just opened.
-- **`Ctrl+K` and `Ctrl+B` are handled in the delegate, not by a window shortcut.** A window shortcut runs
-  before the focused item but does not consume the key, so a delegate that acted as well fired twice, and one
-  that only consumed depended on the shortcut having been delivered — which it is not when the window is not
-  active. The delegate does the work and takes the key; `TextEdit` would otherwise bind them to
-  delete-to-end-of-line and bold. A window `Shortcut` runs before the
-  focused item sees the key but does not consume it, and `TextEdit` binds the same keys to
-  delete-to-end-of-line and bold — so a delegate that *acted* as well toggled twice, and one that did
-  nothing let the editor eat the key. The delegate now accepts the key without acting: one action, and
-  nothing for the editor to do with it.
+- **`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+S`, and `Ctrl+Shift+R` are window shortcuts, with claiming
+  delegates.** A window `Shortcut` does not consume the key for the focused item, and `TextEdit`
+  binds `Ctrl+K` to delete-to-end-of-line and `Ctrl+B` to bold — so delegate and shortcut acting
+  both would fire twice, and neither acting would let the editor eat the key. Both therefore go
+  through `claimShortcutAction()`, a one-turn flag cleared on the next frame: the first to see the
+  press acts (one toggle, one picker, never bold — bold is typed `**` text — and never a deleted
+  line), the second stands down. While a modal dialog is open the shortcuts stand down
+  (`modalDialogOpen()`), so they never act behind a dialog. The board canvas is the remaining gap:
+  with keyboard focus inside the embedded `WebEngineView`, its web content may take the key before
+  QML sees it, which no window shortcut can reach without changing the board.
 - **The list keeps no off-screen delegates.** `cacheBuffer: 0` on the column, because every save rebuilds
   the model and a cached delegate from before the rebuild lingers in the tree — invisible on screen,
   but findable by anything that walks it, which is how the live test first clicked a stale star.
@@ -376,9 +380,13 @@ agenda. The Journal button returns to the column with the same days loaded.
 ## Remote work
 
 A journal day is marked **Remote** from its heading in the column or from its day page's header; both write
-the same date-keyed flag, outside app undo. `Ctrl+Shift+R` toggles the day of the block that holds the caret
-(the delegate exposes `rowDate`/`rowRemote`), or, on a day page, the open date through `page_remote`; a board
-has no day, so the key does nothing there. Marking an empty day stores the flag and creates no page row.
+the same date-keyed flag, outside app undo. `Ctrl+Shift+R` is a window shortcut: it toggles the day of the
+block that holds the caret (the delegate exposes `rowDate`/`rowRemote`), the open date on a day page through
+`page_remote`, or — with no editor focused — the day of the current block row in the journal. Where no day
+is in view (a board, a named page, Settings, or the search results) it changes no flag and refuses in the
+note line (`show_note`, the surface a refused rename already uses), never in the error pane; in Settings
+the page scrolls to that note so the refusal is actually seen. Marking an empty day stores the flag and
+creates no page row.
 
 A slim strip above the journal column shows the current calendar quarter's label, the two-decimal remote
 share, and `N of M written days`; a quarter with no written days says so instead of showing `0.00%`. The
@@ -402,6 +410,23 @@ and Down on its last line moves it to the start of the next; within a multi-line
 text. Headings, agenda rows, references and result rows are skipped, and the first or last editable block
 leaves the key to the editor. Shift keeps its selection meaning, and an open slash or link menu owns Up and
 Down while it is up.
+
+## Keyboard shortcuts
+
+`Ctrl+K` focuses search and `Ctrl+B` toggles the sidebar from anywhere in the window (outside a modal
+dialog, and except where the board canvas's web content holds keyboard focus); `Ctrl+Z` /
+`Ctrl+Shift+Z` were already window shortcuts. `Ctrl+Shift+S` opens the schedule picker for the live
+`editingRow`, or — with no editor focused — for `focusRow`, provided that row exists on screen and is a
+block; it never invents a row, and in Settings (or on the board, or in the search results) it opens
+nothing. The help entry says exactly that.
+
+The shortcuts help is a `ThemedDialog` like the rename dialog. `Ctrl+/` opens it anywhere; `?` opens it
+only when focus is outside every text entry, because that shortcut is disabled — not merely guarded —
+while one holds focus, so `?` still types in a block or a field. Opening it remembers the focused item
+and row; `Esc` (or Close, or a press outside) closes it and `restoreShortcutsFocus()` puts focus back
+on that item, or on the remembered block row when the item is gone — the unsaved-text flush on blur can
+rebuild the model under the dialog, which is how the remembered editor disappears. Entries are grouped
+Global, Editor, Search, and Menus, and the dialog takes no action of its own.
 
 ## Folding
 
@@ -537,6 +562,10 @@ dependency; it is shipped beside the app because the MCP configuration points at
   rebuild can land the caret one row off.
 - `cursorPosition` from QML is a UTF-16 offset while the core splits at UTF-8 byte boundaries; they agree
   for BMP text and diverge for characters outside it (emoji), where a split lands on the nearest boundary.
+- While keyboard focus is inside the board canvas, the embedded web view's page may take the key event
+  before QML does, so the window shortcuts (`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+R`, `Ctrl+/`) may not reach
+  the shell until focus leaves the canvas. The canvas keeps its own keys and undo; reaching the shell
+  shortcuts from the canvas would mean teaching the bundle to forward them, which this change does not do.
 
 ## Live testing
 

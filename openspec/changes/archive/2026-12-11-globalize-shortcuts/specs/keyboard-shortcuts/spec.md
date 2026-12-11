@@ -1,0 +1,68 @@
+# keyboard-shortcuts Specification
+
+## Purpose
+
+Makes the window's keyboard shortcuts discoverable and safe to use outside a block editor: a themed
+help dialog lists them by context, and a shortcut that acts on a block only ever acts on a block
+that is actually current.
+
+## ADDED Requirements
+
+### Requirement: Shortcuts help opens from the keyboard
+
+`Ctrl+/` SHALL open the shortcuts help dialog from anywhere in the window, a block editor included.
+`?` SHALL also open it, but only when focus is not in a `TextEdit` or `TextInput`, so `?` still
+types where text is being typed. While the help is open, neither key SHALL stack a second copy of it.
+
+#### Scenario: Ctrl+/ opens help
+
+- **WHEN** the user presses `Ctrl+/` with the caret in a block
+- **THEN** the shortcuts help dialog opens
+
+#### Scenario: ? opens help outside a text entry
+
+- **WHEN** focus is outside every text entry and the user presses `?`
+- **THEN** the shortcuts help dialog opens
+
+### Requirement: Help entries are grouped by context
+
+The shortcuts help SHALL group its entries as Global, Editor, Search, and Menus. Global SHALL list
+`Ctrl+K`, `Ctrl+B`, `Ctrl+Z`, and `Ctrl+Shift+Z`. Editor SHALL list Enter splitting a block,
+Shift+Enter as a newline inside the block, `Ctrl+Enter` for the marker, `Ctrl+Shift+S` to schedule,
+`Ctrl+Shift+R` to toggle remote, Tab and Shift+Tab to indent and outdent, Backspace in an empty
+block deleting it, and Up/Down at a block edge crossing blocks. Search SHALL list `Ctrl+Enter` in
+the field opening all results. Menus SHALL list `/` and `[[` with Up/Down/Enter/Esc.
+
+#### Scenario: Entries are grouped by context
+
+- **WHEN** the shortcuts help opens
+- **THEN** Global, Editor, Search, and Menus groups appear with the shortcuts above, and the
+  `Ctrl+Shift+S` entry says it schedules the current block
+
+### Requirement: Escape closes help and returns focus
+
+Pressing Escape while the shortcuts help is open SHALL close it without performing any action the
+dialog lists, and focus SHALL return to the item that held it before the dialog opened — or to the
+block row that held the caret, when that item is gone.
+
+#### Scenario: Escape returns focus
+
+- **WHEN** the shortcuts help is open and the user presses Escape
+- **THEN** the dialog closes and focus is back where it was before the dialog opened
+
+### Requirement: The schedule shortcut needs a current block
+
+`Ctrl+Shift+S` SHALL open the schedule picker for a valid current block row — the live editing row,
+or the current row when no editor is focused — and SHALL NOT invent a target row. With no valid
+current block row in view (Settings included) it SHALL open nothing and schedule nothing.
+
+#### Scenario: Current block without an editor
+
+- **WHEN** no editor is focused, a valid current block row exists outside Settings, and the user
+  presses `Ctrl+Shift+S`
+- **THEN** the schedule picker opens for that block
+
+#### Scenario: No current block opens nothing
+
+- **WHEN** Settings is open and the user presses `Ctrl+Shift+S`
+- **THEN** no schedule picker opens

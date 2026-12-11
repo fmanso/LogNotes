@@ -461,6 +461,8 @@ fn a_card_to_another_page_exports_the_source_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Remote days travel in the Markdown / Export a remote day
+// Scenario: markdown-portability / Remote days travel in the Markdown / Import a remote day
 #[test]
 fn a_remote_day_exports_the_marker_and_comes_back_remote() {
     let dir = temp("lognotes-remote-round-trip");
@@ -490,6 +492,7 @@ fn a_remote_day_exports_the_marker_and_comes_back_remote() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is not remote
 #[test]
 fn a_journal_file_without_the_marker_imports_as_not_remote() {
     let dir = temp("lognotes-remote-absent");
@@ -507,6 +510,7 @@ fn a_journal_file_without_the_marker_imports_as_not_remote() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: markdown-portability / Remote days travel in the Markdown / One undo
 #[test]
 fn one_undo_restores_the_flags_and_blocks_together() {
     let dir = temp("lognotes-remote-undo");

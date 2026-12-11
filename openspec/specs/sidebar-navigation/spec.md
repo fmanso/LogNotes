@@ -60,12 +60,13 @@ SHALL switch and remember the theme exactly as the top-bar button did.
 
 ### Requirement: The sidebar collapses and returns
 
-The sidebar SHALL be hideable and returnable from the top bar's toggle beside the wordmark and, while
-the caret is in a block editor, with `Ctrl+B`; hiding it SHALL give the content the full width.
+The sidebar SHALL be hideable and returnable from the top bar's toggle beside the wordmark and, from
+anywhere in the window, with `Ctrl+B`; hiding it SHALL give the content the full width. `Ctrl+B`
+SHALL NOT mean bold: bold is typed `**` in plain text.
 
 #### Scenario: Hide and show with Ctrl+B
 
-- **WHEN** the user presses `Ctrl+B` in a block editor
+- **WHEN** the user presses `Ctrl+B` in a block editor or with focus elsewhere in the window
 - **THEN** the sidebar disappears, and pressing it again brings it back in place
 
 #### Scenario: Hide and show with the toggle
