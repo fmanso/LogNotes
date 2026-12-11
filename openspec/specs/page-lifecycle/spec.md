@@ -67,11 +67,15 @@ Deleting a named page SHALL remove the page row and all of its blocks as one und
 - **THEN** no delete action is offered
 
 ### Requirement: Page actions live on the page they change
-A named page's header SHALL offer rename and delete. Rename SHALL ask for the new name and show the result, including leftover mentions. Delete SHALL ask for confirmation and show why it was refused. A successful rename SHALL keep the page in view under its new name; a successful delete SHALL return to the journal. A refusal SHALL leave the page open.
+A named page's header SHALL sit above its content, the same header in the outline view and on the board canvas, showing the page's name and offering its favourite star and rename and delete. Rename SHALL ask for the new name and show the result, including leftover mentions. Delete SHALL ask for confirmation and show why it was refused. A successful rename SHALL keep the page in view under its new name; a successful delete SHALL return to the journal. A refusal SHALL leave the page open.
 
 #### Scenario: Header actions
-- **WHEN** a named page is in view
+- **WHEN** a named page is in view, in either its outline or its board view
 - **THEN** rename and delete are available from its header, and a journal day shows neither
+
+#### Scenario: Star from the board header
+- **WHEN** a board is open and the user activates the star in its header
+- **THEN** the board page is starred and appears under Favourites, as from the outline header
 
 #### Scenario: Successful rename
 - **WHEN** a rename succeeds
@@ -87,9 +91,10 @@ A named page's header SHALL offer rename and delete. Rename SHALL ask for the ne
 
 ### Requirement: A board page is renamed and deleted like a named page
 
-A board SHALL be a named page. Renaming it SHALL rewrite the `[[links]]` and `#tags` that resolve to it and
-SHALL keep its document. Deleting it SHALL remove the page and its document as one undoable action, and
-SHALL be refused while another block links to the page.
+A board SHALL be a named page. Its header on the canvas SHALL offer rename and delete as the outline
+header does. Renaming it SHALL rewrite the `[[links]]` and `#tags` that resolve to it and SHALL keep
+its document. Deleting it SHALL remove the page and its document as one undoable action, and SHALL be
+refused while another block links to the page.
 
 #### Scenario: Rename a board
 

@@ -121,7 +121,7 @@ pub fn run() -> ! {
     check(
         "caret is in today's block on launch",
         driver::focus_name().to_string() == "blockEditor",
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
     check(
         "the column loaded",
@@ -135,6 +135,21 @@ pub fn run() -> ! {
         "linux keeps its own window frame",
         !driver::window_expands_client_area(),
         "flags expand client area".to_string(),
+    );
+    // Scenario: window-chrome / The top bar holds search and chrome only / Search reaches the window controls
+    // Scenario: window-chrome / The top bar holds search and chrome only / Search keeps its placeholder
+    let placeholder = driver::named_text(&QString::from("searchPlaceholder"), 0).to_string();
+    let search_width =
+        driver::named_string(&QString::from("searchFieldBox"), &QString::from("width"))
+            .to_string()
+            .parse::<f64>()
+            .unwrap_or(0.0);
+    check(
+        "the top bar search keeps its full placeholder",
+        driver::visible(&QString::from("searchPlaceholder"))
+            && placeholder == "Search pages and notes…"
+            && search_width >= 200.0,
+        format!("placeholder={placeholder:?} width={search_width}"),
     );
 
     driver::type_text(&QString::from("hello world"));
@@ -158,7 +173,7 @@ pub fn run() -> ! {
     check(
         "the caret followed into the new block",
         driver::focus_name().to_string() == "blockEditor",
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
 
     driver::type_text(&QString::from("second"));
@@ -252,8 +267,8 @@ pub fn run() -> ! {
         format!(
             "depths={:?} focus={} rebuilding={}",
             depths(&root),
-            driver::focus_name().to_string(),
-            driver::journal_property(&QString::from("ready")).to_string()
+            driver::focus_name(),
+            driver::journal_property(&QString::from("ready"))
         ),
     );
 
@@ -395,6 +410,22 @@ pub fn run() -> ! {
         driver::visible(&QString::from("favouriteStar")),
         format!("rows={}", driver::row_count()),
     );
+    check(
+        "named pages show the shared header in outline view",
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project"
+            && driver::visible(&QString::from("pageMenuButton"))
+            && driver::visible(&QString::from("outlineButton"))
+            && driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "heading={:?} menu={} outline={} board={} add={}",
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("pageMenuButton")),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
 
     // Its reference panel: one linked reference, and the plain mention behind a collapsed group.
     let page_open = driver::row_count();
@@ -425,10 +456,11 @@ pub fn run() -> ! {
             && sidebar.contains("\"favourites\":[\"My Project\"]"),
         format!(
             "starred={starred} page_favourite={} sidebar={sidebar}",
-            driver::journal_property(&QString::from("page_favourite")).to_string()
+            driver::journal_property(&QString::from("page_favourite"))
         ),
     );
 
+    // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with Ctrl+B
     // Ctrl+B hides the sidebar and brings it back.
     driver::press_key(key::B, modifier::CTRL);
     driver::wait_ms(400);
@@ -445,17 +477,44 @@ pub fn run() -> ! {
         driver::visible(&QString::from("sidebar")) && driver::visible(&QString::from("sidebarRow")),
         "sidebar rows are back".to_string(),
     );
+    // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with the toggle
+    let hidden_by_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    let hidden = hidden_by_toggle
+        && !driver::visible(&QString::from("sidebar"))
+        && !driver::visible(&QString::from("sidebarRow"));
+    let shown_by_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    check(
+        "the top-bar toggle hides and restores the sidebar",
+        hidden
+            && shown_by_toggle
+            && driver::visible(&QString::from("sidebar"))
+            && driver::visible(&QString::from("sidebarRow")),
+        format!(
+            "hidden={hidden} shown={shown_by_toggle} sidebar={} rows={}",
+            driver::visible(&QString::from("sidebar")),
+            driver::visible(&QString::from("sidebarRow"))
+        ),
+    );
 
     // The theme button switches the whole window, and remembers it.
+    // Scenario: sidebar-navigation / The theme control is pinned at the foot / Switch the theme
     let toggled = driver::click_named(&QString::from("themeButton"), 0);
     driver::settle();
     shot("16b-dark-theme");
+    let stored_theme = Store::open(root.join("lognotes.db"))
+        .expect("open the theme setting")
+        .setting("theme")
+        .expect("read the theme setting");
     check(
         "the theme button switches to dark",
-        toggled && driver::journal_property(&QString::from("theme")).to_string() == "dark",
+        toggled
+            && driver::journal_property(&QString::from("theme")).to_string() == "dark"
+            && stored_theme.as_deref() == Some("dark"),
         format!(
-            "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            "theme={} stored={stored_theme:?}",
+            driver::journal_property(&QString::from("theme")),
         ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
@@ -465,9 +524,25 @@ pub fn run() -> ! {
         driver::journal_property(&QString::from("theme")).to_string() == "light",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
+
+    // A named source page gives the reference jump a destination outside the page already open.
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from("Project Source"),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Project Source"
+    });
+    driver::click_block(0);
+    driver::wait_ms(100);
+    driver::type_text(&QString::from("LivetestSourceAnchor note [[My Project]]"));
+    driver::settle();
+    driver::call_journal(&QString::from("open_page"), &QString::from("My Project"));
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
 
     let expanded = driver::click_named(&QString::from("unlinkedToggle"), 0);
     driver::wait_ms(500);
@@ -486,29 +561,156 @@ pub fn run() -> ! {
         format!("html={summary:?}"),
     );
 
-    let followed = driver::click_named(&QString::from("sourceLabel"), 0);
+    let source_label = (0..4)
+        .find(|index| {
+            driver::named_text(&QString::from("sourceLabel"), *index)
+                .to_string()
+                .contains("Project Source")
+        })
+        .unwrap_or(0);
+    let followed = driver::click_named(&QString::from("sourceLabel"), source_label);
     driver::settle();
     shot("17a-from-label");
     check(
-        "the from-label goes to the block it names",
-        followed && !driver::visible(&QString::from("favouriteStar")),
-        format!("rows={}", driver::row_count()),
+        "the from-label opens its named source under the shared header",
+        followed
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Project Source"
+            && driver::visible(&QString::from("favouriteStar"))
+            && driver::visible(&QString::from("activeSidebarRow")),
+        format!(
+            "heading={:?} active={} rows={}",
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("activeSidebarRow")),
+            driver::row_count()
+        ),
     );
     driver::type_text(&QString::from("Z"));
     driver::settle();
     check(
         "and the caret lands in that block",
-        blocks(&root).iter().any(|block| block.contains('Z')),
-        format!("blocks={:?}", blocks(&root)),
+        page_blocks(&root, "Project Source")
+            .iter()
+            .any(|block| block.contains('Z')),
+        format!("blocks={:?}", page_blocks(&root, "Project Source")),
     );
 
+    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions
+    driver::call_journal(&QString::from("open_page"), &QString::from("My Project"));
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
+    driver::press_key(key::K, modifier::CTRL);
+    driver::wait_ms(300);
+    driver::type_text(&QString::from("ZLivetestSourceAnchor"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    wait_until(|| {
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Project Source"
+    });
+    shot("17aa-search-named-block");
+    check(
+        "a search block hit shows its named header and active sidebar row",
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Project Source"
+            && driver::visible(&QString::from("activeSidebarRow")),
+        format!(
+            "heading={:?} active={}",
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("activeSidebarRow"))
+        ),
+    );
+
+    let mut sidebar_fixtures =
+        Store::open(root.join("lognotes.db")).expect("open the sidebar fixture store");
+    let mut sidebar_fixture_ids = Vec::new();
+    for index in 0..60 {
+        let name = format!("Sidebar page {index}");
+        let page_id = sidebar_fixtures
+            .ensure_page(&name)
+            .expect("create a sidebar fixture page");
+        sidebar_fixtures
+            .set_favourite(page_id, true)
+            .expect("star a sidebar fixture page");
+        sidebar_fixture_ids.push(page_id);
+    }
+    drop(sidebar_fixtures);
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from("Project Source"),
+    );
+    driver::settle();
+    let collection_height = driver::named_string(
+        &QString::from("sidebarCollections"),
+        &QString::from("height"),
+    )
+    .to_string()
+    .parse::<f64>()
+    .unwrap_or(0.0);
+    let collection_content_height = driver::named_string(
+        &QString::from("sidebarCollections"),
+        &QString::from("contentHeight"),
+    )
+    .to_string()
+    .parse::<f64>()
+    .unwrap_or(0.0);
+    let scrolled = driver::click_named(&QString::from("sidebarScrollBar"), 0);
+    driver::wait_ms(100);
+    let collection_y = driver::scroll_y(&QString::from("sidebarCollections"));
+    shot("17b-sidebar-scroll");
+    // Scenario: sidebar-navigation / The collections scroll beneath the destinations / Long collections
+    // Scenario: sidebar-navigation / The theme control is pinned at the foot / Switch the theme
+    check(
+        "sidebar destinations and theme stay pinned while collections scroll",
+        collection_content_height > collection_height
+            && scrolled
+            && collection_y > 0.0
+            && driver::visible(&QString::from("journalButton"))
+            && driver::visible(&QString::from("newBoardButton"))
+            && driver::visible(&QString::from("dateButton"))
+            && driver::visible(&QString::from("settingsButton"))
+            && driver::visible(&QString::from("themeButton"))
+            && driver::visible(&QString::from("sidebarScrollBar")),
+        format!(
+            "collections={collection_content_height}/{collection_height} scroll={collection_y} moved={scrolled} journal={} board={} date={} settings={} theme={} scrollbar={}",
+            driver::visible(&QString::from("journalButton")),
+            driver::visible(&QString::from("newBoardButton")),
+            driver::visible(&QString::from("dateButton")),
+            driver::visible(&QString::from("settingsButton")),
+            driver::visible(&QString::from("themeButton")),
+            driver::visible(&QString::from("sidebarScrollBar"))
+        ),
+    );
+
+    // The fixtures existed only to make the collections scroll; leaving them would inflate every
+    // later export, import, and rebuild in the run.
+    let mut sidebar_fixtures =
+        Store::open(root.join("lognotes.db")).expect("open the sidebar fixture store");
+    for id in sidebar_fixture_ids {
+        sidebar_fixtures
+            .delete_page(id)
+            .expect("delete a sidebar fixture page");
+    }
+    drop(sidebar_fixtures);
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from("Project Source"),
+    );
+    driver::settle();
+
+    // Scenario: sidebar-navigation / Primary destinations sit above the collections / Journal from the sidebar
     // Scenario: journal-navigation / The journal is one step away / Back to the journal
     let switched_back = driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
     check(
-        "the Journal button returns to the column",
-        switched_back,
-        "clicked Journal".to_string(),
+        "the Journal destination opens and shows its active state",
+        switched_back
+            && driver::journal_property(&QString::from("view")).to_string() == "journal"
+            && driver::named_string(&QString::from("journalButton"), &QString::from("variant"))
+                .to_string()
+                == "active",
+        format!(
+            "clicked={switched_back} view={} active={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_string(&QString::from("journalButton"), &QString::from("variant"),)
+        ),
     );
 
     // ---- markdown -------------------------------------------------------------------------
@@ -617,10 +819,7 @@ pub fn run() -> ! {
     check(
         "typing ``` in a new block keeps the caret in it",
         driver::focus_name().to_string() == "blockEditor" && started == "```",
-        format!(
-            "focus={} text={started:?}",
-            driver::focus_name().to_string()
-        ),
+        format!("focus={} text={started:?}", driver::focus_name()),
     );
 
     // ---- a fence that spans lines, and the diagram it draws ---------------------------------
@@ -745,7 +944,7 @@ pub fn run() -> ! {
     check(
         "ctrl+k opens the search field",
         driver::focus_name().to_string() == "searchField",
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
 
     driver::type_text(&QString::from("Project"));
@@ -800,7 +999,7 @@ pub fn run() -> ! {
         driver::journal_property(&QString::from("view")).to_string() == "search",
         format!(
             "view={} rows={}",
-            driver::journal_property(&QString::from("view")).to_string(),
+            driver::journal_property(&QString::from("view")),
             driver::row_count()
         ),
     );
@@ -825,10 +1024,7 @@ pub fn run() -> ! {
     check(
         "escape leaves the results and returns to the column",
         driver::journal_property(&QString::from("view")).to_string() == "journal",
-        format!(
-            "view={}",
-            driver::journal_property(&QString::from("view")).to_string()
-        ),
+        format!("view={}", driver::journal_property(&QString::from("view"))),
     );
 
     // ---- a link in a block at rest opens its page --------------------------------------------
@@ -861,7 +1057,7 @@ pub fn run() -> ! {
         format!(
             "page blocks={on_page:?} journal={:?} focus={}",
             blocks(&root),
-            driver::focus_name().to_string()
+            driver::focus_name()
         ),
     );
 
@@ -873,7 +1069,7 @@ pub fn run() -> ! {
     check(
         "a named page opens its own header menu",
         driver::visible(&QString::from("renamePageMenuItem")),
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
     driver::click_named(&QString::from("renamePageMenuItem"), 0);
     driver::settle();
@@ -885,7 +1081,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("theme")).to_string() == "light",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     // Scenario: dialog-presentation / Dialogs follow the active theme / Dark theme
@@ -899,7 +1095,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("theme")).to_string() == "dark",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
@@ -940,7 +1136,7 @@ pub fn run() -> ! {
             .iter()
             .any(|block| block.contains("[[My Project]]"))
     });
-    let after_undo = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    let after_undo = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
     check(
         "one undo restores the old page and the link text",
         blocks(&root)
@@ -975,7 +1171,7 @@ pub fn run() -> ! {
     driver::settle();
     driver::click_named(&QString::from("confirmDeletePage"), 0);
     driver::settle();
-    let still_there = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    let still_there = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
     check(
         "a linked page is not deleted",
         still_there
@@ -996,7 +1192,7 @@ pub fn run() -> ! {
     driver::settle();
     driver::click_named(&QString::from("confirmDeletePage"), 0);
     wait_until(|| action_note().starts_with("Deleted"));
-    let after_delete = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    let after_delete = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
     // Scenario: page-lifecycle / Page actions live on the page they change / Successful delete
     check(
         "an unlinked page is deleted and the journal returns",
@@ -1009,12 +1205,9 @@ pub fn run() -> ! {
     );
     shot("29b-page-deleted");
 
-    driver::click_named(&QString::from("overflowButton"), 0);
-    driver::settle();
-    shot("29c-bar-menu");
-    // Scenario: window-chrome / The top bar keeps the search and the primary commands / Secondary commands in the menu
+    shot("29c-sidebar-destinations");
     check(
-        "the top bar menu offers a board and a date",
+        "the sidebar offers board and date destinations",
         driver::visible(&QString::from("newBoardButton"))
             && driver::visible(&QString::from("dateButton")),
         format!(
@@ -1023,6 +1216,16 @@ pub fn run() -> ! {
             driver::visible(&QString::from("dateButton"))
         ),
     );
+    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / New board from the sidebar
+    driver::click_named(&QString::from("newBoardButton"), 0);
+    driver::settle();
+    check(
+        "the sidebar's new-board destination opens its dialog",
+        driver::visible(&QString::from("boardNameField")),
+        format!("focus={}", driver::focus_name()),
+    );
+    driver::click_named(&QString::from("cancelNewBoard"), 0);
+    driver::settle();
     // Date navigation: the control opens, and an unwritten day is a page without a database row
     // until the first keystroke.
     driver::click_named(&QString::from("dateButton"), 0);
@@ -1030,15 +1233,34 @@ pub fn run() -> ! {
     check(
         "the journal has a date control",
         driver::visible(&QString::from("datePopupContent")),
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
     driver::click_named(&QString::from("dateCancel"), 0);
     driver::settle();
     check(
         "the date control closes without opening a day",
         !driver::visible(&QString::from("datePopupContent")),
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
+    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / Go to date from the sidebar
+    driver::click_named(&QString::from("dateButton"), 0);
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let selected_day = chrono::Local::now().format("%A, %B %-d, %Y").to_string();
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == selected_day);
+    check(
+        "the sidebar's Go to date opens the selected day",
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == selected_day,
+        format!(
+            "view={} heading={:?}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string()
+        ),
+    );
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
 
     // Scenario: journal-navigation / A date can be opened from the journal / Today and the future
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
@@ -1047,7 +1269,7 @@ pub fn run() -> ! {
             .to_string()
             .contains("2027")
     });
-    let unwritten = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    let unwritten = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
     check(
         "an unwritten day opens without a row",
         unwritten
@@ -1056,7 +1278,7 @@ pub fn run() -> ! {
             .is_none(),
         format!(
             "heading={}",
-            driver::named_text(&QString::from("pageHeading"), 0).to_string()
+            driver::named_text(&QString::from("pageHeading"), 0)
         ),
     );
     driver::click_block_at(0, 0.25);
@@ -1064,7 +1286,7 @@ pub fn run() -> ! {
     // Scenario: journal-navigation / An unwritten day opens without creating a row / First keystroke
     driver::type_text(&QString::from("future day"));
     driver::settle();
-    let written = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    let written = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
     check(
         "the first keystroke creates the day and its block",
         written
@@ -1103,7 +1325,7 @@ pub fn run() -> ! {
     check(
         "typing a slash opens the command menu",
         driver::visible(&QString::from("slashMenu")),
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
@@ -1129,7 +1351,7 @@ pub fn run() -> ! {
     check(
         "the menu follows what is typed after the slash",
         driver::visible(&QString::from("slashMenu")),
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
     driver::press_key(key::DOWN, modifier::NONE);
     driver::wait_ms(200);
@@ -1230,13 +1452,17 @@ pub fn run() -> ! {
     );
 
     // ---- the settings page: what it shows, and the three things it does ----------------------
+    // Scenario: sidebar-navigation / Primary destinations sit above the collections / Settings from the sidebar
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::settle();
     shot("30-settings");
     check(
         "the gear opens the settings page",
-        driver::visible(&QString::from("settingsPage")),
-        format!("focus={}", driver::focus_name().to_string()),
+        driver::visible(&QString::from("settingsPage"))
+            && driver::named_string(&QString::from("settingsButton"), &QString::from("variant"))
+                .to_string()
+                == "active",
+        format!("focus={}", driver::focus_name()),
     );
 
     let data_path = driver::journal_property(&QString::from("data_path")).to_string();
@@ -1277,7 +1503,7 @@ pub fn run() -> ! {
         "the font picker opens with the filter focused",
         driver::visible(&QString::from("fontFilter"))
             && driver::focus_name().to_string() == "fontFilter",
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
 
     driver::type_text(&QString::from("mono"));
@@ -1299,7 +1525,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("theme")).to_string() == "dark",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
@@ -1321,7 +1547,7 @@ pub fn run() -> ! {
     );
     driver::click_named(&QString::from("applyFont"), 0);
     driver::settle();
-    let stored = Store::open(&root.join("lognotes.db"))
+    let stored = Store::open(root.join("lognotes.db"))
         .expect("the store")
         .setting("font_family")
         .expect("read the font setting");
@@ -1377,7 +1603,7 @@ pub fn run() -> ! {
     );
     driver::settle();
     let missing_row = driver::named_text(&QString::from("noteFontLabel"), 0).to_string();
-    let missing_stored = Store::open(&root.join("lognotes.db"))
+    let missing_stored = Store::open(root.join("lognotes.db"))
         .expect("the store")
         .setting("font_family")
         .expect("read the font setting");
@@ -1476,7 +1702,7 @@ pub fn run() -> ! {
         driver::visible(&QString::from("settingsPage")),
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
@@ -1495,7 +1721,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("theme")).to_string() == "light",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
@@ -1508,7 +1734,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("theme")).to_string() == "dark",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     driver::click_named(&QString::from("importCancel"), 0);
@@ -1526,7 +1752,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("theme")).to_string() == "light",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
@@ -1539,7 +1765,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("theme")).to_string() == "dark",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     driver::click_named(&QString::from("cancelExport"), 0);
@@ -1702,7 +1928,7 @@ pub fn run() -> ! {
         &QString::from(logseq.to_string_lossy().as_ref()),
     );
     wait_until(|| note().starts_with("Imported"));
-    let imported = lognotes_core::Store::open(&root.join("lognotes.db"))
+    let imported = lognotes_core::Store::open(root.join("lognotes.db"))
         .expect("the store")
         .day("2026-11-05")
         .expect("the imported day")
@@ -1731,7 +1957,7 @@ pub fn run() -> ! {
         &QString::from(replace_dir.to_string_lossy().as_ref()),
     );
     wait_until(|| note().contains("logseq-replace") || note().starts_with("could not"));
-    let replaced = lognotes_core::Store::open(&root.join("lognotes.db")).expect("the store");
+    let replaced = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
     let replaced_day = replaced
         .day("2026-11-06")
         .expect("the replacement day")
@@ -1768,7 +1994,7 @@ pub fn run() -> ! {
     );
     wait_until(|| note().starts_with("Restored") || note().starts_with("could not"));
     let restored =
-        lognotes_core::Store::open(&root.join("lognotes.db")).expect("the restored store");
+        lognotes_core::Store::open(root.join("lognotes.db")).expect("the restored store");
     check(
         "restore swaps in the chosen graph",
         restored
@@ -1802,7 +2028,7 @@ pub fn run() -> ! {
     check(
         "typing [[ offers the pages in the graph",
         driver::visible(&QString::from("linkRow")),
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
@@ -1824,7 +2050,7 @@ pub fn run() -> ! {
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
     wait_until(|| {
-        lognotes_core::Store::open(&root.join("lognotes.db"))
+        lognotes_core::Store::open(root.join("lognotes.db"))
             .ok()
             .and_then(|store| store.page_by_name("fresh").ok().flatten())
             .is_some()
@@ -1832,7 +2058,7 @@ pub fn run() -> ! {
     // Scenario: link-authoring / Committing inserts a complete link / A new name
     check(
         "a new name commits and creates its page",
-        lognotes_core::Store::open(&root.join("lognotes.db"))
+        lognotes_core::Store::open(root.join("lognotes.db"))
             .expect("the store")
             .page_by_name("fresh")
             .expect("a lookup")
@@ -1910,10 +2136,7 @@ pub fn run() -> ! {
     check(
         "an empty fence can be clicked open again",
         driver::focus_name().to_string() == "blockEditor" && reopened == "```\n\n```",
-        format!(
-            "focus={} text={reopened:?}",
-            driver::focus_name().to_string()
-        ),
+        format!("focus={} text={reopened:?}", driver::focus_name()),
     );
 
     let dump_source = "dentist monday milk eggs ";
@@ -1932,7 +2155,7 @@ pub fn run() -> ! {
     check(
         "the sheet owns the keyboard",
         driver::focus_name().to_string() != "blockEditor",
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
 
     driver::press_key(key::DOWN, modifier::NONE);
@@ -2033,7 +2256,7 @@ pub fn run() -> ! {
     check(
         "the sheet opens again for the accept pass",
         driver::visible(&QString::from("dumpList")),
-        format!("focus={}", driver::focus_name().to_string()),
+        format!("focus={}", driver::focus_name()),
     );
 
     driver::press_key(key::RETURN, modifier::NONE);
@@ -2099,37 +2322,67 @@ pub fn run() -> ! {
     // Scenario: whiteboard-canvas / A named page can become a board / Create a board
     // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
     // Scenario: whiteboard-canvas / The canvas is embedded offline / Bridge
-    driver::call_journal(&QString::from("create_board"), &QString::from("Board Test"));
+    driver::call_journal(&QString::from("open_page"), &QString::from("Canvas Source"));
+    wait_until(|| {
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Canvas Source"
+    });
+    driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::type_text(&QString::from("Canvas source block"));
+    driver::settle();
+    driver::click_named(&QString::from("newBoardButton"), 0);
+    wait_until(|| driver::visible(&QString::from("boardNameField")));
+    driver::type_text(&QString::from("Board Test"));
+    driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
     wait_until(|| {
-        driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
-            == "LogNotes board"
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+            && driver::named_string(&QString::from("boardView"), &QString::from("title"))
+                .to_string()
+                == "LogNotes board"
     });
     driver::wait_ms(300);
     shot("34a-board-empty");
     let document = board_value();
     check(
-        "a named page opens as an empty Excalidraw canvas",
+        "a board opens under its shared page header",
         driver::visible(&QString::from("boardView"))
+            && driver::visible(&QString::from("pageHeading"))
+            && driver::visible(&QString::from("outlineButton"))
+            && driver::visible(&QString::from("boardButton"))
+            && driver::visible(&QString::from("boardBlockButton"))
             && document["type"] == "excalidraw"
             && document["elements"]
                 .as_array()
                 .is_some_and(|elements| elements.is_empty()),
-        format!("document={document}"),
+        format!(
+            "heading={:?} view={} document={document}",
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::journal_property(&QString::from("view"))
+        ),
     );
 
     // Scenario: whiteboard-canvas / A board opens on its canvas / Back to the outline
-    driver::call_journal(&QString::from("show_outline"), &QString::from("Board Test"));
+    driver::click_named(&QString::from("outlineButton"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    shot("34a-board-outline");
     check(
-        "the outline control returns to the page's blocks",
-        driver::journal_property(&QString::from("view")).to_string() == "page",
+        "the outline keeps the shared header and hides the board command",
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+            && driver::visible(&QString::from("outlineButton"))
+            && driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("boardBlockButton")),
         format!(
-            "view={}",
-            driver::journal_property(&QString::from("view")).to_string()
+            "view={} heading={:?} outline={} board={} add={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
         ),
     );
-    driver::call_journal(&QString::from("open_board"), &QString::from("Board Test"));
+    driver::click_named(&QString::from("boardButton"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
     wait_until(|| {
         driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
@@ -2137,8 +2390,18 @@ pub fn run() -> ! {
     });
     driver::wait_ms(300);
 
-    // A block from today's journal, asked for as a card. The canvas gets a projection, not a copy.
-    let source = rows(&root).last().map(|block| block.id).unwrap_or(0);
+    // A block from another named page makes the WebChannel card path exercise the shared header.
+    let source_store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
+    let source_page = source_store
+        .page_by_name("Canvas Source")
+        .expect("find the card's source page")
+        .expect("the source page exists");
+    let source = source_store
+        .page_blocks(source_page.id)
+        .expect("read the card's source blocks")
+        .first()
+        .map(|block| block.id)
+        .expect("the source page has a block");
     driver::call_journal(
         &QString::from("blocks"),
         &QString::from(format!("[{source}]")),
@@ -2179,9 +2442,9 @@ pub fn run() -> ! {
 
     // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
     // The native picker searches the graph and asks the canvas to add a second, independent card.
-    // Scenario: window-chrome / The top bar keeps the search and the primary commands / Add a card stays in the bar
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Add a block from the header
     check(
-        "the board keeps its add-card command in the bar",
+        "the board keeps its add-card command in the page header",
         driver::visible(&QString::from("boardBlockButton")),
         format!(
             "visible={}",
@@ -2191,7 +2454,7 @@ pub fn run() -> ! {
     driver::click_named(&QString::from("boardBlockButton"), 0);
     wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
     driver::click_named(&QString::from("pickerField"), 0);
-    driver::type_text(&QString::from("restored"));
+    driver::type_text(&QString::from("Canvas source block"));
     wait_until(|| driver::visible(&QString::from("pickerHit")));
     driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| {
@@ -2227,20 +2490,29 @@ pub fn run() -> ! {
         stored_board_document(&root),
     );
 
-    // Scenario: whiteboard-cards / A block card opens its block / Journal day
-    // A card is a link to its block: clicking it leaves the canvas for the block's day.
+    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions
+    // Scenario: whiteboard-cards / A block card opens its block / Named page
+    // The card opens a named page through WebChannel's bridge.openBlock path to journal.open_block.
     driver::run_web(&QString::from(
         "document.querySelectorAll('.ln-card')[1]?.click()",
     ));
-    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    wait_until(|| {
+        driver::focus_name().to_string() == "blockEditor"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Canvas Source"
+            && driver::visible(&QString::from("activeSidebarRow"))
+    });
     check(
-        "clicking a card opens the block's day with the caret in it",
-        driver::journal_property(&QString::from("view")).to_string() == "journal"
+        "clicking a card opens its named page under the shared header",
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Canvas Source"
+            && driver::visible(&QString::from("activeSidebarRow"))
             && driver::focus_name().to_string() == "blockEditor",
         format!(
-            "view={} focus={}",
-            driver::journal_property(&QString::from("view")).to_string(),
-            driver::focus_name().to_string()
+            "view={} heading={:?} active={} focus={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("activeSidebarRow")),
+            driver::focus_name()
         ),
     );
     // Scenario: whiteboard-cards / A card's text comes from a block / Edit on the page
@@ -2249,8 +2521,15 @@ pub fn run() -> ! {
     driver::type_text(&QString::from(" edited"));
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    driver::call_journal(&QString::from("open_board"), &QString::from("Board Test"));
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
+    driver::press_key(key::K, modifier::CTRL);
+    driver::wait_ms(300);
+    driver::type_text(&QString::from("Board Test"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+    });
     wait_until(|| {
         driver::journal_property(&QString::from("board_blocks"))
             .to_string()
@@ -2265,6 +2544,68 @@ pub fn run() -> ! {
             .contains("edited"),
         driver::journal_property(&QString::from("board_blocks")).to_string(),
     );
+
+    // Scenario: whiteboard-cards / A block card opens its block / Journal day
+    let journal_source = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open the card source store");
+        let day = store
+            .ensure_journal_page("2026-12-09")
+            .expect("create the card source day");
+        store
+            .insert_block(day, None, "Journal card source")
+            .expect("create the card source block")
+    };
+    driver::call_journal(
+        &QString::from("blocks"),
+        &QString::from(format!("[{journal_source}]")),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("board_blocks"))
+            .to_string()
+            .contains(&format!("\"blockId\":{journal_source}"))
+    });
+    driver::run_web(&QString::from(format!(
+        "window.lognotesAddBlock({journal_source})"
+    )));
+    wait_until(|| {
+        stored_board_document(&root).contains(&format!("lognotes://block/{journal_source}"))
+    });
+    driver::run_web(&QString::from(format!(
+        "document.querySelector('.ln-card[data-block-id=\"{journal_source}\"]')?.click()"
+    )));
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "journal"
+            && driver::focus_name().to_string() == "blockEditor"
+    });
+    driver::type_text(&QString::from(" opened"));
+    driver::settle();
+    let journal_blocks = Store::open(root.join("lognotes.db"))
+        .expect("read the card source store")
+        .day("2026-12-09")
+        .expect("read the card source day")
+        .blocks;
+    check(
+        "clicking a card opens its journal day with the caret in the block",
+        driver::journal_property(&QString::from("view")).to_string() == "journal"
+            && driver::focus_name().to_string() == "blockEditor"
+            && journal_blocks.iter().any(|block| {
+                block.content.contains("Journal card source") && block.content.contains("opened")
+            }),
+        format!(
+            "view={} focus={} blocks={:?}",
+            driver::journal_property(&QString::from("view")),
+            driver::focus_name(),
+            journal_blocks
+                .iter()
+                .map(|block| &block.content)
+                .collect::<Vec<_>>()
+        ),
+    );
+    driver::call_journal(&QString::from("open_page"), &QString::from("Board Test"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+    });
 
     // Scenario: whiteboard-canvas / The board is one Excalidraw document / Save and reopen
     // Scenario: whiteboard-portability / A board document round-trips within LogNotes / Same graph round trip
@@ -2309,11 +2650,58 @@ pub fn run() -> ! {
         driver::journal_property(&QString::from("theme")).to_string() == "dark",
         format!(
             "theme={}",
-            driver::journal_property(&QString::from("theme")).to_string()
+            driver::journal_property(&QString::from("theme"))
         ),
     );
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
+
+    // Scenario: page-lifecycle / Page actions live on the page they change / Star from the board header
+    // Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Rename a board
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    let starred = driver::click_named(&QString::from("favouriteStar"), 0);
+    driver::settle();
+    let sidebar = driver::journal_property(&QString::from("sidebar")).to_string();
+    check(
+        "the board can be starred from its canvas header",
+        starred
+            && driver::journal_property(&QString::from("page_favourite")).to_string() == "true"
+            && sidebar.contains("\"favourites\":[\"Board Test\""),
+        format!(
+            "favourite={} sidebar={sidebar}",
+            driver::journal_property(&QString::from("page_favourite"))
+        ),
+    );
+    // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
+    driver::click_named(&QString::from("pageMenuButton"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("renamePageMenuItem"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("renamePageField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("Board Header Test"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string()
+                == "Board Header Test"
+    });
+    shot("34e-board-renamed");
+    check(
+        "renaming a board from its canvas header keeps the canvas open",
+        driver::visible(&QString::from("boardView"))
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string()
+                == "Board Header Test"
+            && driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::journal_property(&QString::from("page_favourite")).to_string() == "true"
+            && driver::visible(&QString::from("activeSidebarRow")),
+        format!(
+            "view={} heading={:?} canvas={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("boardView"))
+        ),
+    );
 
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
@@ -2323,7 +2711,7 @@ pub fn run() -> ! {
     let (year, quarter) = lognotes_core::quarter_of(&today).expect("today's quarter");
     let quarter_label = format!("Q{quarter} {year}");
     let remote_today = || {
-        lognotes_core::Store::open(&root.join("lognotes.db"))
+        lognotes_core::Store::open(root.join("lognotes.db"))
             .ok()
             .and_then(|store| store.remote_on(&today).ok())
             .unwrap_or(false)
@@ -2380,7 +2768,7 @@ pub fn run() -> ! {
             && driver::journal_property(&QString::from("page_remote")).to_string() == "true",
         format!(
             "page_remote={} stored={}",
-            driver::journal_property(&QString::from("page_remote")).to_string(),
+            driver::journal_property(&QString::from("page_remote")),
             empty_marked
         ),
     );
@@ -2432,6 +2820,12 @@ pub fn run() -> ! {
     );
     shot("35d-remote-round-trip");
 
+    // The card click above left the journal scrolled to its day, and `blocks` below reads today's
+    // row. Open today so the first visible editor is the block the check reads back.
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    driver::settle();
+
     // The close test below types into row 0, so leave the caret there.
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
@@ -2443,6 +2837,8 @@ pub fn run() -> ! {
     driver::press_key(key::END, modifier::CTRL);
     driver::wait_ms(100);
     driver::type_text(&QString::from(" now"));
+    let typed = driver::editor_text(0);
+    let focus = driver::focus_name();
     driver::close_window();
     driver::wait_ms(400);
     let after_flush = blocks(&root);
@@ -2451,7 +2847,7 @@ pub fn run() -> ! {
         !before_flush.is_empty()
             && after_flush.len() == before_flush.len()
             && after_flush[0] == format!("{} now", before_flush[0]),
-        format!("{before_flush:?} -> {after_flush:?}"),
+        format!("{before_flush:?} -> {after_flush:?} editor={typed:?} focus={focus}"),
     );
 
     println!(
@@ -2561,7 +2957,7 @@ pub fn run_scroll() -> ! {
         );
     };
 
-    wait_until(|| driver::journal_ready());
+    wait_until(driver::journal_ready);
     driver::settle();
     shot("scroll-01-open");
     let rows = driver::row_count();

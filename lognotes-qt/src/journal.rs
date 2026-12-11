@@ -170,6 +170,9 @@ pub mod qobject {
         /// The note font's family, from the store's settings; empty means the app default.
         #[qproperty(QString, font_family)]
         #[qproperty(QString, view)]
+        /// The page or board in view, so the shell can title it and act on it; empty in the journal
+        /// and in search.
+        #[qproperty(QString, page_name)]
         /// The board's Excalidraw document; empty outside a board.
         #[qproperty(QString, board)]
         /// The block cards on the board as JSON, keyed by block id; empty outside a board.
@@ -596,6 +599,9 @@ pub struct JournalRust {
     sidebar: QString,
     /// Whether the page in view is starred, for the star in its header.
     page_favourite: bool,
+    /// The page or board in view, so the shell can title it and act on it; empty in the journal
+    /// and in search.
+    page_name: QString,
     /// How many blocks explicitly link to the page in view.
     page_linked: i32,
     /// The page/day names as JSON, for the move picker and link completion.
@@ -1772,6 +1778,12 @@ impl qobject::Journal {
         ));
         self.as_mut()
             .set_page_remote(outcome.page.as_ref().is_some_and(|page| page.remote));
+        self.as_mut().set_page_name(match &outcome.mode {
+            Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => {
+                QString::from(name.as_str())
+            }
+            Mode::Journal | Mode::Search(_) => QString::from(""),
+        });
 
         if outcome.ready {
             self.as_mut().start_bridge();

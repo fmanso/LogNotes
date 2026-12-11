@@ -250,9 +250,10 @@ ApplicationWindow {
     // The window waits for the store, because the theme lives there and appearing light and then
     // turning dark is worse than appearing a few milliseconds later.
     property bool revealed: false
-
-    // Reaching a page, wherever the click came from: the sidebar, a link, a search hit.
-    property string activePage: ""
+    readonly property bool namedPageHeaderVisible: (journal.view === "page" || journal.view === "board")
+                                                    && journal.page_name !== ""
+                                                    && !root.isDateName(journal.page_name)
+                                                    && !root.settingsOpen
 
     function openPage(name) {
         root.settingsOpen = false
@@ -262,7 +263,6 @@ ApplicationWindow {
         root.searchOpen = false
         searchField.text = ""
         searchField.focus = false
-        root.activePage = name
         root.editingRow = -1
         root.unlinkedExpanded = false
         root.focusRow = -1
@@ -279,7 +279,6 @@ ApplicationWindow {
         root.searchOpen = false
         searchField.text = ""
         searchField.focus = false
-        root.activePage = ""
         root.editingRow = -1
         root.unlinkedExpanded = false
         root.focusRow = -1
@@ -792,6 +791,11 @@ ApplicationWindow {
 
     function isDateName(name) {
         return /^\d{4}-\d{2}-\d{2}$/.test(name)
+    }
+
+    function isCurrentPage(name) {
+        return root.namedPageHeaderVisible
+                && journal.page_name.toLowerCase() === name.toLowerCase()
     }
 
     function offersDayRemote(kind, date) {
@@ -2078,81 +2082,29 @@ ApplicationWindow {
             color: theme.rule
         }
 
+        QuietButton {
+            id: sidebarButton
+            objectName: "sidebarButton"
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.sidebarOpen ? qsTr("\u2039") : qsTr("\u203a")
+            width: 28
+            height: 28
+            leftPadding: 0
+            rightPadding: 0
+            onClicked: root.sidebarOpen = !root.sidebarOpen
+        }
+
         Label {
             id: brand
-            anchors.left: parent.left
-            anchors.leftMargin: 20
+            anchors.left: sidebarButton.right
+            anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("LogNotes")
             color: theme.text
             font.pixelSize: 14
             font.bold: true
-        }
-
-        Row {
-            id: barButtons
-            anchors.right: overflowButton.left
-            anchors.rightMargin: 6
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-
-            QuietButton {
-                objectName: "journalButton"
-                text: qsTr("Journal")
-                height: 28
-                variant: (journal.view === "journal" && !root.settingsOpen) ? "active" : "default"
-                onClicked: root.goJournal()
-            }
-
-            QuietButton {
-                objectName: "boardButton"
-                text: journal.view === "board" ? qsTr("Outline") : qsTr("Board")
-                height: 28
-                visible: journal.view === "page" || journal.view === "board"
-                variant: journal.view === "board" ? "active" : "default"
-                onClicked: {
-                    if (journal.view === "board") journal.show_outline(root.activePage)
-                    else journal.open_board(root.activePage)
-                }
-            }
-
-            QuietButton {
-                objectName: "boardBlockButton"
-                text: qsTr("Block +")
-                height: 28
-                visible: journal.view === "board"
-                onClicked: journal.board_begin_pick()
-            }
-
-            QuietButton {
-                objectName: "sidebarButton"
-                text: root.sidebarOpen ? qsTr("\u2039") : qsTr("\u203a")
-                width: 28
-                height: 28
-                leftPadding: 0
-                rightPadding: 0
-                onClicked: root.sidebarOpen = !root.sidebarOpen
-            }
-
-            // A word, not a gear: the gear glyph comes from the colour emoji font here, so it would be
-            // drawn in someone else's blue. "Journal" beside it is a word too.
-            QuietButton {
-                objectName: "settingsButton"
-                text: qsTr("Settings")
-                height: 28
-                variant: root.settingsOpen ? "active" : "default"
-                onClicked: root.openSettings()
-            }
-
-            QuietButton {
-                objectName: "themeButton"
-                text: root.darkTheme ? qsTr("\u2600") : qsTr("\u263e")
-                width: 28
-                height: 28
-                leftPadding: 0
-                rightPadding: 0
-                onClicked: journal.apply_theme(root.darkTheme ? "light" : "dark")
-            }
         }
 
         Row {
@@ -2181,66 +2133,13 @@ ApplicationWindow {
             }
         }
 
-        QuietButton {
-            id: overflowButton
-            objectName: "overflowButton"
-            anchors.right: parent.right
-            anchors.rightMargin: root.customChrome ? windowControls.width + 4 : 14
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("…")
-            onClicked: barMenu.open()
-        }
-
-        Popup {
-            id: barMenu
-            parent: overflowButton
-            x: -width + overflowButton.width
-            y: overflowButton.height + 4
-            width: 180
-            modal: true
-            focus: true
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-            padding: 6
-
-            background: Rectangle {
-                color: theme.page
-                border.color: theme.border
-                radius: 6
-            }
-
-            contentItem: Column {
-                width: 168
-                spacing: 2
-
-                QuietButton {
-                    objectName: "newBoardButton"
-                    width: parent.width
-                    text: qsTr("New board")
-                    onClicked: {
-                        barMenu.close()
-                        boardNameField.text = ""
-                        newBoardDialog.open()
-                    }
-                }
-
-                QuietButton {
-                    objectName: "dateButton"
-                    width: parent.width
-                    text: qsTr("Go to date")
-                    onClicked: {
-                        barMenu.close()
-                        datePopup.openFor(-1, "open")
-                    }
-                }
-            }
-        }
-
         // The search field: typing in it opens the results just below.
         Rectangle {
             id: searchFieldBox
+            objectName: "searchFieldBox"
             anchors.left: brand.right
             anchors.leftMargin: 18
-            anchors.right: barButtons.left
+            anchors.right: root.customChrome ? windowControls.left : parent.right
             anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             height: 28
@@ -2291,6 +2190,7 @@ ApplicationWindow {
 
             // A plain TextInput has no placeholder, so the hint is its own label underneath it.
             Label {
+                objectName: "searchPlaceholder"
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
@@ -2302,7 +2202,7 @@ ApplicationWindow {
         }
     }
 
-    // The sidebar: favourites, then what was opened most recently.
+    // The sidebar: pinned destinations and theme around scrolling collections.
     Rectangle {
         id: sidebar
         objectName: "sidebar"
@@ -2320,11 +2220,81 @@ ApplicationWindow {
             color: theme.rule
         }
 
+        Column {
+            id: sidebarNavigation
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.topMargin: 10
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: 2
+
+            QuietButton {
+                objectName: "journalButton"
+                width: parent.width
+                height: 28
+                text: qsTr("Journal")
+                variant: (journal.view === "journal" && !root.settingsOpen) ? "active" : "default"
+                onClicked: root.goJournal()
+            }
+
+            QuietButton {
+                objectName: "newBoardButton"
+                width: parent.width
+                height: 28
+                text: qsTr("New board")
+                onClicked: {
+                    boardNameField.text = ""
+                    newBoardDialog.open()
+                }
+            }
+
+            QuietButton {
+                objectName: "dateButton"
+                width: parent.width
+                height: 28
+                text: qsTr("Go to date")
+                onClicked: datePopup.openFor(-1, "open")
+            }
+
+            QuietButton {
+                objectName: "settingsButton"
+                width: parent.width
+                height: 28
+                text: qsTr("Settings")
+                variant: root.settingsOpen ? "active" : "default"
+                onClicked: root.openSettings()
+            }
+        }
+
+        Rectangle {
+            id: sidebarNavigationRule
+            anchors.top: sidebarNavigation.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.topMargin: 8
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            height: 1
+            color: theme.rule
+        }
+
         Flickable {
-            anchors.fill: parent
+            id: sidebarCollections
+            objectName: "sidebarCollections"
+            anchors.top: sidebarNavigationRule.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: sidebarFooter.top
             anchors.margins: 10
             contentHeight: sidebarColumn.height
             clip: true
+
+            ScrollBar.vertical: ScrollBar {
+                objectName: "sidebarScrollBar"
+                policy: ScrollBar.AsNeeded
+            }
 
             Column {
                 id: sidebarColumn
@@ -2362,8 +2332,7 @@ ApplicationWindow {
                         width: sidebarColumn.width
                         height: 26
                         property bool hovered: false
-                        property bool isActive: journal.view === "page" && !root.settingsOpen
-                                                && root.activePage.toLowerCase() === modelData.toLowerCase()
+                        property bool isActive: root.isCurrentPage(modelData)
 
                         Rectangle {
                             anchors.fill: parent
@@ -2372,6 +2341,7 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            objectName: parent.isActive ? "activeSidebarRow" : ""
                             visible: parent.isActive
                             width: 2
                             height: 14
@@ -2434,8 +2404,7 @@ ApplicationWindow {
                         width: sidebarColumn.width
                         height: 26
                         property bool hovered: false
-                        property bool isActive: journal.view === "page" && !root.settingsOpen
-                                                && root.activePage.toLowerCase() === modelData.toLowerCase()
+                        property bool isActive: root.isCurrentPage(modelData)
 
                         Rectangle {
                             anchors.fill: parent
@@ -2444,6 +2413,7 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            objectName: parent.isActive ? "activeSidebarRow" : ""
                             visible: parent.isActive
                             width: 2
                             height: 14
@@ -2476,6 +2446,35 @@ ApplicationWindow {
                         }
                     }
                 }
+            }
+        }
+
+        Item {
+            id: sidebarFooter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 44
+
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                height: 1
+                color: theme.rule
+            }
+
+            QuietButton {
+                objectName: "themeButton"
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                width: 28
+                height: 28
+                text: root.darkTheme ? qsTr("\u2600") : qsTr("\u263e")
+                onClicked: journal.apply_theme(root.darkTheme ? "light" : "dark")
             }
         }
     }
@@ -2610,6 +2609,147 @@ ApplicationWindow {
     }
 
     Rectangle {
+        id: pageHeader
+        objectName: "pageHeader"
+        visible: root.namedPageHeaderVisible
+        anchors.top: topBar.bottom
+        anchors.left: root.sidebarOpen ? sidebar.right : parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 28
+        anchors.rightMargin: 28
+        height: 44
+        color: "transparent"
+
+        Label {
+            id: pageHeading
+            objectName: "pageHeading"
+            anchors.left: parent.left
+            anchors.right: favouriteStar.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: journal.page_name
+            color: theme.text
+            font.family: root.noteFont
+            font.pixelSize: 22
+            font.bold: true
+            elide: Text.ElideRight
+        }
+
+        Item {
+            id: favouriteStar
+            objectName: "favouriteStar"
+            width: 32
+            height: 32
+            anchors.right: pageMenuButton.left
+            anchors.verticalCenter: parent.verticalCenter
+
+            Label {
+                anchors.centerIn: parent
+                text: journal.page_favourite ? "\u2605" : "\u2606"
+                color: journal.page_favourite ? theme.warning : theme.textGhost
+                font.pixelSize: 18
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: journal.toggle_favourite(journal.page_name, !journal.page_favourite)
+            }
+        }
+
+        QuietButton {
+            id: pageMenuButton
+            objectName: "pageMenuButton"
+            text: qsTr("…")
+            height: 28
+            anchors.right: viewSwitch.left
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            onClicked: {
+                root.pageActionName = journal.page_name
+                pageMenu.open()
+            }
+        }
+
+        Row {
+            id: viewSwitch
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            QuietButton {
+                objectName: "outlineButton"
+                text: qsTr("Outline")
+                height: 28
+                variant: journal.view === "board" ? "default" : "active"
+                onClicked: {
+                    if (journal.view !== "page") journal.show_outline(journal.page_name)
+                }
+            }
+
+            QuietButton {
+                objectName: "boardButton"
+                text: qsTr("Board")
+                height: 28
+                variant: journal.view === "board" ? "active" : "default"
+                onClicked: {
+                    if (journal.view !== "board") journal.open_board(journal.page_name)
+                }
+            }
+
+            QuietButton {
+                objectName: "boardBlockButton"
+                text: qsTr("Block +")
+                height: 28
+                visible: journal.view === "board"
+                onClicked: journal.board_begin_pick()
+            }
+        }
+    }
+
+    Popup {
+        id: pageMenu
+        parent: pageMenuButton
+        x: -width + pageMenuButton.width
+        y: pageMenuButton.height + 4
+        width: 160
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        padding: 6
+
+        background: Rectangle {
+            color: theme.page
+            border.color: theme.border
+            radius: 6
+        }
+
+        contentItem: Column {
+            width: 148
+            spacing: 2
+
+            QuietButton {
+                objectName: "renamePageMenuItem"
+                width: parent.width
+                text: qsTr("Rename")
+                onClicked: {
+                    pageMenu.close()
+                    renamePageDialog.open()
+                }
+            }
+
+            QuietButton {
+                objectName: "deletePageMenuItem"
+                width: parent.width
+                text: qsTr("Delete")
+                onClicked: {
+                    pageMenu.close()
+                    deletePageDialog.open()
+                }
+            }
+        }
+    }
+
+    Rectangle {
         id: remoteStrip
         objectName: "remoteStrip"
         visible: journal.ready && journal.error === "" && journal.view === "journal"
@@ -2665,8 +2805,9 @@ ApplicationWindow {
     ListView {
         id: list
         objectName: "column"
-        anchors.top: (journal.view === "journal" && journal.ready && journal.error === ""
-                      && !root.settingsOpen) ? remoteStrip.bottom : topBar.bottom
+        anchors.top: root.namedPageHeaderVisible ? pageHeader.bottom
+                      : (remoteStrip.visible ? remoteStrip.bottom : topBar.bottom)
+        anchors.topMargin: root.namedPageHeaderVisible ? 10 : 28
         anchors.bottom: parent.bottom
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
         anchors.right: parent.right
@@ -2703,6 +2844,7 @@ ApplicationWindow {
             objectName: "blockRow"
             width: list.width
             height: rowItem.isCollapsedMention
+                    || (root.namedPageHeaderVisible && kind === "page-header" && model.date === "")
                     ? 0
                     : (rowItem.isHeading
                        ? sectionHeading.implicitHeight + 22
@@ -2743,22 +2885,17 @@ ApplicationWindow {
 
             Label {
                 id: sectionHeading
-                objectName: model.kind === "page-header" ? "pageHeading"
+                objectName: model.kind === "page-header" && model.date !== "" ? "pageHeading"
                            : (model.kind === "unlinked-header" ? "unlinkedToggle" : "")
                 visible: rowItem.isHeading
+                         && !(root.namedPageHeaderVisible && model.kind === "page-header"
+                              && model.date === "")
                 anchors.left: parent.left
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 4
-                anchors.right: {
-                    if (journal.view === "page" && model.kind === "page-header" && model.date === "")
-                        return pageMenuButton.left
-                    if (root.offersDayRemote(model.kind, model.date))
-                        return remoteToggle.left
-                    return parent.right
-                }
-                anchors.rightMargin: (root.offersDayRemote(model.kind, model.date)
-                                      || (journal.view === "page" && model.kind === "page-header"
-                                          && model.date === "")) ? 8 : 0
+                anchors.right: root.offersDayRemote(model.kind, model.date)
+                               ? remoteToggle.left : parent.right
+                anchors.rightMargin: root.offersDayRemote(model.kind, model.date) ? 8 : 0
                 text: (model.kind === "heading" || (model.kind === "page-header" && model.date !== ""))
                       ? Qt.formatDate(new Date(model.date + "T12:00:00"), "dddd, MMMM d, yyyy")
                       : (model.kind === "unlinked-header"
@@ -2770,17 +2907,6 @@ ApplicationWindow {
                 font.bold: true
                 font.capitalization: (model.kind === "heading" || model.kind === "page-header")
                                      ? Font.MixedCase : Font.AllUppercase
-
-                Component.onCompleted: {
-                    if (journal.view === "page" && model.kind === "page-header") {
-                        root.activePage = model.text
-                    }
-                }
-                onTextChanged: {
-                    if (journal.view === "page" && model.kind === "page-header") {
-                        root.activePage = model.text
-                    }
-                }
 
                 // The mentions group is the one heading you can click.
                 MouseArea {
@@ -2808,92 +2934,6 @@ ApplicationWindow {
                 onClicked: {
                     root.rebuilding = true
                     journal.set_remote(model.date, !model.remote)
-                }
-            }
-
-            // A page is starred from its own header: the place you are looking at when you decide. An
-            // item of its own, so the target is a comfortable square rather than the glyph.
-            Item {
-                id: favouriteStar
-                objectName: "favouriteStar"
-                // A journal day carries a date in that role, and never takes a star: the sidebar lists
-                // named pages, so a star there would lead nowhere.
-                visible: journal.view === "page" && model.kind === "page-header" && model.date === ""
-                width: 32
-                height: 32
-                anchors.right: parent.right
-                anchors.bottom: sectionHeading.bottom
-                anchors.bottomMargin: -6
-
-                Label {
-                    anchors.centerIn: parent
-                    text: journal.page_favourite ? "\u2605" : "\u2606"
-                    color: journal.page_favourite ? theme.warning : theme.textGhost
-                    font.pixelSize: 18
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: journal.toggle_favourite(model.text, !journal.page_favourite)
-                }
-            }
-
-            QuietButton {
-                id: pageMenuButton
-                objectName: "pageMenuButton"
-                visible: journal.view === "page" && model.kind === "page-header" && model.date === ""
-                text: qsTr("…")
-                height: 28
-                anchors.right: favouriteStar.left
-                anchors.bottom: sectionHeading.bottom
-                anchors.bottomMargin: -4
-                onClicked: {
-                    root.pageActionName = model.text
-                    pageMenu.open()
-                }
-            }
-
-            Popup {
-                id: pageMenu
-                parent: pageMenuButton
-                x: -width + pageMenuButton.width
-                y: pageMenuButton.height + 4
-                width: 160
-                modal: true
-                focus: true
-                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                padding: 6
-
-                background: Rectangle {
-                    color: theme.page
-                    border.color: theme.border
-                    radius: 6
-                }
-
-                contentItem: Column {
-                    width: 148
-                    spacing: 2
-
-                    QuietButton {
-                        objectName: "renamePageMenuItem"
-                        width: parent.width
-                        text: qsTr("Rename")
-                        onClicked: {
-                            pageMenu.close()
-                            renamePageDialog.open()
-                        }
-                    }
-
-                    QuietButton {
-                        objectName: "deletePageMenuItem"
-                        width: parent.width
-                        text: qsTr("Delete")
-                        onClicked: {
-                            pageMenu.close()
-                            deletePageDialog.open()
-                        }
-                    }
                 }
             }
 
@@ -3276,8 +3316,8 @@ ApplicationWindow {
                             if (journal.view === "journal") {
                                 journal.set_remote(rowItem.rowDate, !rowItem.rowRemote)
                             } else if (journal.view === "page"
-                                       && root.isDateName(root.activePage)) {
-                                journal.set_remote(root.activePage, !journal.page_remote)
+                                       && root.isDateName(journal.page_name)) {
+                                journal.set_remote(journal.page_name, !journal.page_remote)
                             }
                             event.accepted = true
                         } else if (event.key === Qt.Key_Tab) {
@@ -3513,7 +3553,7 @@ ApplicationWindow {
     WebEngineView {
         id: blockWeb
         objectName: "boardView"
-        anchors.top: topBar.bottom
+        anchors.top: root.namedPageHeaderVisible ? pageHeader.bottom : topBar.bottom
         anchors.bottom: parent.bottom
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
         anchors.right: parent.right
@@ -3652,6 +3692,7 @@ ApplicationWindow {
 
     ThemedDialog {
         id: newBoardDialog
+        objectName: "newBoardDialog"
         title: qsTr("New board")
         modal: true
         width: 400
@@ -3670,12 +3711,12 @@ ApplicationWindow {
 
             QuietField {
                 id: boardNameField
+                objectName: "boardNameField"
                 width: parent.width
                 placeholderText: qsTr("Board name")
                 onAccepted: {
                     if (text.trim() !== "") {
-                        root.activePage = text.trim()
-                        journal.create_board(root.activePage)
+                        journal.create_board(text.trim())
                         newBoardDialog.close()
                     }
                 }
@@ -3686,6 +3727,7 @@ ApplicationWindow {
                 anchors.right: parent.right
 
                 QuietButton {
+                    objectName: "cancelNewBoard"
                     text: qsTr("Cancel")
                     onClicked: newBoardDialog.close()
                 }
@@ -3695,8 +3737,7 @@ ApplicationWindow {
                     variant: "primary"
                     onClicked: {
                         if (boardNameField.text.trim() !== "") {
-                            root.activePage = boardNameField.text.trim()
-                            journal.create_board(root.activePage)
+                            journal.create_board(boardNameField.text.trim())
                             newBoardDialog.close()
                         }
                     }
@@ -4450,7 +4491,7 @@ ApplicationWindow {
 
         function submit() {
             close()
-            journal.rename_page(renamePageField.text)
+            journal.rename_page(renamePageField.text.trim())
         }
 
         onOpened: {

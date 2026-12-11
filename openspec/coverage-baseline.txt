@@ -82,7 +82,6 @@ whiteboard-canvas / The board follows the window theme and keyboard / No pointer
 # whiteboard-cards
 whiteboard-cards / A card's text comes from a block / Edit on the canvas
 whiteboard-cards / A block card is a read-only canvas reference / Arrow target
-whiteboard-cards / A block card opens its block / Named page
 whiteboard-cards / A block card opens its block / Inner link
 whiteboard-cards / A block card updates without a document save / Relink
 whiteboard-cards / A block card updates without a document save / Remove
@@ -102,4 +101,3 @@ window-chrome / The window controls are part of the app's chrome / Controls in t
 window-chrome / The window controls are part of the app's chrome / Controls in the dark theme
 window-chrome / The window controls are part of the app's chrome / Close warns on hover
 window-chrome / The window controls are part of the app's chrome / Maximize becomes restore
-window-chrome / The top bar keeps the search and the primary commands / Search keeps its placeholder

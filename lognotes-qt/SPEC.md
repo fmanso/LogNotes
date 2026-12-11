@@ -273,10 +273,12 @@ the caret on the empty body line, because a fence is the only way the block can 
   not a sweep through the file. The theme is read from the store, so the window fades in once the first
   snapshot arrives — `opacity`, not `visible`: a window hidden and then shown gets tiled by the
   compositor, which changes every layout assumption in the app.
-- **The bar and the sidebar are the shell.** The bar holds the wordmark, the search field, a Journal
-  button, a sidebar toggle and the theme toggle; typing in the field opens the results just under it, and
-  `Ctrl+K` only puts the caret there. The sidebar lists Favourites then Recent (eight), and the Pages
-  popup is gone — one way to reach a page, not two. A page is starred from the star in its own header.
+- **The bar and the sidebar are the shell.** The top bar holds the wordmark, sidebar toggle, and search;
+  Windows also has its window controls. The sidebar pins Journal, New board, Go to date, and Settings
+  above the scrolling Favourites and Recent collections, with the theme toggle pinned at the foot.
+  Typing in the search field opens results below it, and `Ctrl+K` focuses it. Named pages share a fixed
+  header in outline and board views with the title, star, page menu, and view buttons; the board view
+  also has Block +. Journal days keep their in-column date headings and Remote controls.
 - **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
@@ -366,7 +368,7 @@ the caret on the empty body line, because a fence is the only way the block can 
 
 ## Reaching a day
 
-The bar's **Date** control opens the calendar and opens the chosen day as a page, past or future. A day that
+The sidebar's **Go to date** control opens the calendar and opens the chosen day as a page, past or future. A day that
 was never written shows its heading and an empty block without creating a page row; the first keystroke
 creates the row and the block together. A written day shows its blocks and linked references, and never the
 agenda. The Journal button returns to the column with the same days loaded.

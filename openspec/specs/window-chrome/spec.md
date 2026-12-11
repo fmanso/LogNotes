@@ -77,21 +77,18 @@ while the window is maximized.
 - **WHEN** the window is maximized
 - **THEN** the middle control offers restore, and clicking it returns the window to its previous size
 
-### Requirement: The top bar keeps the search and the primary commands
+### Requirement: The top bar holds search and chrome only
 
-The window controls SHALL NOT push the search field below the width its placeholder needs at the default
-window size. The commands that no longer fit in the bar SHALL remain reachable from one menu in the bar,
-and the board's add-block command SHALL stay in the bar while a board is open.
+The top bar SHALL hold the wordmark, the sidebar toggle, the search field, and - on Windows - the
+window controls, and no other commands. The search field SHALL extend from the wordmark to the
+window controls, and the window controls SHALL NOT push it below the width its placeholder needs at
+the default window size.
 
-#### Scenario: Secondary commands in the menu
+#### Scenario: Search reaches the window controls
 
-- **WHEN** the user opens the top bar's menu
-- **THEN** creating a board and opening a date are offered, and each opens what it opened before
-
-#### Scenario: Add a card stays in the bar
-
-- **WHEN** a board is open
-- **THEN** the add-block command is in the top bar and opens the block picker
+- **WHEN** the window is open at any size
+- **THEN** the search field runs from beside the wordmark to the window controls, with no command
+  buttons between it and them
 
 #### Scenario: Search keeps its placeholder
 
