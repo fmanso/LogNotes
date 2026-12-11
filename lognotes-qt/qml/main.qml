@@ -109,6 +109,36 @@ ApplicationWindow {
         list.forceActiveFocus()
     }
 
+    // A shell control took the caret: the remembered block stays the place Back returns to, but a
+    // snapshot landing now must not pull focus back into an editor the user just left.
+    function shellFocusTaken() {
+        root.wantsFocus = false
+    }
+
+    // The collections are one Tab station; Up and Down move through both lists in visual order.
+    function sidebarRowItems() {
+        let rows = []
+        for (let index = 0; index < favouritesRepeater.count; index++) {
+            rows.push(favouritesRepeater.itemAt(index))
+        }
+        for (let index = 0; index < recentRepeater.count; index++) {
+            rows.push(recentRepeater.itemAt(index))
+        }
+        return rows
+    }
+
+    function focusSidebarRow(from, step) {
+        const rows = root.sidebarRowItems()
+        const at = rows.indexOf(from)
+        if (at < 0) {
+            return
+        }
+        const next = Math.max(0, Math.min(rows.length - 1, at + step))
+        if (next !== at) {
+            rows[next].forceActiveFocus()
+        }
+    }
+
     // A selected folder as a plain path: Qt hands it over as a file:// URL.
     function localPath(url) {
         const text = url.toString()
@@ -570,6 +600,20 @@ ApplicationWindow {
     component QuietButton: Button {
         id: control
         property string variant: "default"
+        // Read by the driver in the focus-ring check: the ring is drawn only while this button holds
+        // keyboard focus, and from the same accent either theme uses.
+        readonly property color focusRing: control.activeFocus ? theme.accent : "transparent"
+        activeFocusOnTab: true
+        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
+        // Qt Quick's Button does not use Space for text? It activates on Space natively, but not on
+        // Enter, so both keys reach the same action here. Space is left to the control.
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                control.clicked()
+                event.accepted = true
+            }
+        }
+        Accessible.name: control.text
         opacity: enabled ? 1 : 0.45
         leftPadding: 12
         rightPadding: 12
@@ -584,9 +628,12 @@ ApplicationWindow {
                       : (control.variant === "active"
                          ? theme.hover
                          : (control.hovered ? theme.hover : "transparent")))
-            border.color: control.variant === "primary" || control.variant === "active"
+            border.color: control.activeFocus
                           ? theme.accent
-                          : (control.variant === "danger" ? theme.danger : theme.border)
+                          : (control.variant === "primary" || control.variant === "active"
+                             ? theme.accent
+                             : (control.variant === "danger" ? theme.danger : theme.border))
+            border.width: control.activeFocus ? 2 : 1
             radius: 6
         }
         contentItem: Label {
@@ -613,12 +660,35 @@ ApplicationWindow {
 
         width: 44
         height: 48
+        activeFocusOnTab: true
+        readonly property color focusRing: activeFocus ? theme.accent : "transparent"
+        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
+        Accessible.role: Accessible.Button
+        Accessible.name: control.kind === "close" ? qsTr("Close")
+                        : (control.kind === "restore" ? qsTr("Restore")
+                        : (control.kind === "maximize" ? qsTr("Maximize") : qsTr("Minimize")))
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                    || event.key === Qt.Key_Space) {
+                control.clicked()
+                event.accepted = true
+            }
+        }
 
         Rectangle {
             anchors.fill: parent
             color: control.kind === "close" && control.hovered
                    ? theme.danger
                    : (control.hovered ? theme.hover : "transparent")
+        }
+
+        // The same 2 DIP accent ring the star and QuietButton paint, so Tab cannot land on a window
+        // control invisibly. Windows-only in practice; the ring is inside the control's bounds.
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            border.width: control.activeFocus ? 2 : 0
+            border.color: theme.accent
         }
 
         Item {
@@ -2031,6 +2101,10 @@ ApplicationWindow {
                     radius: 6
                     color: index === root.slashSelected ? theme.hover : "transparent"
 
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: modelData.name
+                    Accessible.selected: index === root.slashSelected
+
                     Label {
                         text: modelData.name
                         color: theme.text
@@ -2119,6 +2193,10 @@ ApplicationWindow {
                     height: 27
                     radius: 6
                     color: index === root.linkSelected ? theme.hover : "transparent"
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: root.linkKind === "tag" ? "#" + modelData : modelData
+                    Accessible.selected: index === root.linkSelected
 
                     Label {
                         objectName: "linkName"
@@ -2301,6 +2379,7 @@ ApplicationWindow {
                     height: 28
                     leftPadding: 0
                     rightPadding: 0
+                    Accessible.name: qsTr("Previous month")
                     onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
                                                               datePopup.monthAnchor.getMonth() - 1, 1)
                 }
@@ -2321,6 +2400,7 @@ ApplicationWindow {
                     height: 28
                     leftPadding: 0
                     rightPadding: 0
+                    Accessible.name: qsTr("Next month")
                     onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
                                                               datePopup.monthAnchor.getMonth() + 1, 1)
                 }
@@ -2351,6 +2431,7 @@ ApplicationWindow {
                     model: 42
                     delegate: Rectangle {
                         id: dayCell
+                        objectName: "dateCell"
                         width: 36
                         height: 32
                         radius: 6
@@ -2359,6 +2440,11 @@ ApplicationWindow {
                         property bool isPicked: datePopup.sameDay(day, datePopup.picked)
                         property bool isToday: datePopup.sameDay(day, new Date())
                         property bool hovered: false
+
+                        Accessible.role: Accessible.Cell
+                        Accessible.name: Qt.formatDate(dayCell.day, "ddd, MMM d, yyyy")
+                        Accessible.selected: dayCell.isPicked
+                        Accessible.description: dayCell.isToday ? qsTr("Today") : ""
 
                         color: isPicked ? theme.accent : (hovered ? theme.hover : "transparent")
                         border.color: isToday && !isPicked ? theme.accent : "transparent"
@@ -2602,11 +2688,18 @@ ApplicationWindow {
                     }
 
                     delegate: Item {
+                        id: dumpRow
                         width: dumpList.width
                         height: 30
 
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: model.text
+                        Accessible.selectable: true
+                        Accessible.selected: root.dumpChecked[index] === true
+
                         Rectangle {
                             id: dumpCheck
+                            objectName: "dumpCheck"
                             x: 4 + model.depth * 18
                             anchors.verticalCenter: parent.verticalCenter
                             width: 16
@@ -2615,6 +2708,11 @@ ApplicationWindow {
                             color: root.dumpChecked[index] ? theme.accent : "transparent"
                             border.color: root.dumpChecked[index] ? theme.accent : theme.border
 
+                            Accessible.role: Accessible.CheckBox
+                            Accessible.name: qsTr("Select %1").arg(model.text)
+                            Accessible.checkable: true
+                            Accessible.checked: root.dumpChecked[index] === true
+
                             Label {
                                 anchors.centerIn: parent
                                 visible: root.dumpChecked[index]
@@ -2622,6 +2720,15 @@ ApplicationWindow {
                                 color: theme.page
                                 font.pixelSize: 11
                             }
+                        }
+
+                        // The 24x24 target around the 16x16 box. It ends 4 DIP before the row's text,
+                        // so growing it does not take the press that belongs to the label.
+                        Item {
+                            objectName: "dumpCheckHit"
+                            anchors.centerIn: dumpCheck
+                            width: 24
+                            height: 24
 
                             TapHandler {
                                 onTapped: dumpDialog.toggle(index)
@@ -2787,6 +2894,7 @@ ApplicationWindow {
             height: 28
             leftPadding: 0
             rightPadding: 0
+            Accessible.name: root.sidebarOpen ? qsTr("Hide sidebar") : qsTr("Show sidebar")
             onClicked: root.sidebarOpen = !root.sidebarOpen
         }
 
@@ -2852,6 +2960,10 @@ ApplicationWindow {
                 color: theme.text
                 font.pixelSize: 13
                 selectByMouse: true
+                activeFocusOnTab: true
+                Accessible.role: Accessible.EditableText
+                Accessible.name: qsTr("Search pages and notes")
+                Accessible.description: qsTr("Type to search pages and blocks")
                 onTextChanged: searchDebounce.restart()
                 onActiveFocusChanged: {
                     if (!activeFocus) {
@@ -2928,6 +3040,7 @@ ApplicationWindow {
                 objectName: "journalButton"
                 width: parent.width
                 height: 28
+                activeFocusOnTab: true
                 text: qsTr("Journal")
                 variant: (journal.view === "journal" && !root.settingsOpen) ? "active" : "default"
                 onClicked: root.goJournal()
@@ -2945,6 +3058,7 @@ ApplicationWindow {
                     height: 28
                     leftPadding: 4
                     rightPadding: 4
+                    activeFocusOnTab: true
                     text: qsTr("Back")
                     enabled: root.canGoBack
                     onClicked: root.goBack()
@@ -2959,6 +3073,7 @@ ApplicationWindow {
                     height: 28
                     leftPadding: 4
                     rightPadding: 4
+                    activeFocusOnTab: true
                     text: qsTr("Forward")
                     enabled: root.canGoForward
                     onClicked: root.goForward()
@@ -2972,6 +3087,7 @@ ApplicationWindow {
                 objectName: "newBoardButton"
                 width: parent.width
                 height: 28
+                activeFocusOnTab: true
                 text: qsTr("New board")
                 onClicked: {
                     boardNameField.text = ""
@@ -2983,6 +3099,7 @@ ApplicationWindow {
                 objectName: "dateButton"
                 width: parent.width
                 height: 28
+                activeFocusOnTab: true
                 text: qsTr("Go to date")
                 onClicked: datePopup.openFor(-1, "open")
             }
@@ -2991,6 +3108,7 @@ ApplicationWindow {
                 objectName: "settingsButton"
                 width: parent.width
                 height: 28
+                activeFocusOnTab: true
                 text: qsTr("Settings")
                 variant: root.settingsOpen ? "active" : "default"
                 onClicked: root.openSettings()
@@ -3054,19 +3172,55 @@ ApplicationWindow {
                 }
 
                 Repeater {
+                    id: favouritesRepeater
                     model: root.sidebarFavourites
 
                     delegate: Item {
+                        id: favouriteRow
                         objectName: "sidebarRow"
                         width: sidebarColumn.width
                         height: 26
                         property bool hovered: false
                         property bool isActive: root.isCurrentPage(modelData)
+                        // One Tab station for both collections: the first favourite, or the first
+                        // recent when Favourites is empty. Up/Down walk the rows; a row reached by
+                        // arrow joins the chain while it holds focus so Tab leaves forward.
+                        property string rowPage: modelData
+                        activeFocusOnTab: activeFocus || index === 0
+                        readonly property color focusRing: activeFocus ? theme.accent : "transparent"
+                        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
+
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: modelData
+                        Accessible.focusable: true
+                        Accessible.selected: isActive
+
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                    || event.key === Qt.Key_Space) {
+                                root.openPage(modelData)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Up) {
+                                root.focusSidebarRow(favouriteRow, -1)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Down) {
+                                root.focusSidebarRow(favouriteRow, 1)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Tab) {
+                                themeButton.forceActiveFocus()
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Backtab) {
+                                settingsButton.forceActiveFocus()
+                                event.accepted = true
+                            }
+                        }
 
                         Rectangle {
                             anchors.fill: parent
                             radius: 5
                             color: parent.isActive || parent.hovered ? theme.hover : "transparent"
+                            border.width: favouriteRow.activeFocus ? 2 : 0
+                            border.color: theme.accent
                         }
 
                         Rectangle {
@@ -3108,7 +3262,10 @@ ApplicationWindow {
                             cursorShape: Qt.PointingHandCursor
                             onEntered: parent.hovered = true
                             onExited: parent.hovered = false
-                            onClicked: root.openPage(modelData)
+                            onClicked: {
+                                favouriteRow.forceActiveFocus()
+                                root.openPage(modelData)
+                            }
                         }
                     }
                 }
@@ -3126,19 +3283,55 @@ ApplicationWindow {
                 }
 
                 Repeater {
+                    id: recentRepeater
                     model: root.sidebarRecent
 
                     delegate: Item {
+                        id: recentRow
                         objectName: "sidebarRow"
                         width: sidebarColumn.width
                         height: 26
                         property bool hovered: false
                         property bool isActive: root.isCurrentPage(modelData)
+                        // The recent list is the station only when Favourites has no rows; a row
+                        // reached by arrow joins the chain while it holds focus.
+                        property string rowPage: modelData
+                        activeFocusOnTab: activeFocus
+                                           || (index === 0 && root.sidebarFavourites.length === 0)
+                        readonly property color focusRing: activeFocus ? theme.accent : "transparent"
+                        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
+
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: modelData
+                        Accessible.focusable: true
+                        Accessible.selected: isActive
+
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                    || event.key === Qt.Key_Space) {
+                                root.openPage(modelData)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Up) {
+                                root.focusSidebarRow(recentRow, -1)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Down) {
+                                root.focusSidebarRow(recentRow, 1)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Tab) {
+                                themeButton.forceActiveFocus()
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Backtab) {
+                                settingsButton.forceActiveFocus()
+                                event.accepted = true
+                            }
+                        }
 
                         Rectangle {
                             anchors.fill: parent
                             radius: 5
                             color: parent.isActive || parent.hovered ? theme.hover : "transparent"
+                            border.width: recentRow.activeFocus ? 2 : 0
+                            border.color: theme.accent
                         }
 
                         Rectangle {
@@ -3171,7 +3364,10 @@ ApplicationWindow {
                             cursorShape: Qt.PointingHandCursor
                             onEntered: parent.hovered = true
                             onExited: parent.hovered = false
-                            onClicked: root.openPage(modelData)
+                            onClicked: {
+                                recentRow.forceActiveFocus()
+                                root.openPage(modelData)
+                            }
                         }
                     }
                 }
@@ -3202,7 +3398,10 @@ ApplicationWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 28
                 height: 28
+                activeFocusOnTab: true
                 text: root.darkTheme ? qsTr("\u2600") : qsTr("\u263e")
+                Accessible.name: root.darkTheme ? qsTr("Switch to light theme")
+                                                : qsTr("Switch to dark theme")
                 onClicked: journal.apply_theme(root.darkTheme ? "light" : "dark")
             }
         }
@@ -3252,6 +3451,10 @@ ApplicationWindow {
                     width: searchList.width
                     height: 30 + (labelsGroup ? 20 : 0)
                     property bool labelsGroup: index === 0 || index === root.searchFirstBlock
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: model.title
+                    Accessible.selected: root.searchOpen && index === root.searchSelected
 
                     Label {
                         id: groupLabel
@@ -3370,6 +3573,34 @@ ApplicationWindow {
             height: 32
             anchors.right: pageMenuButton.left
             anchors.verticalCenter: parent.verticalCenter
+            activeFocusOnTab: true
+            readonly property color focusRing: activeFocus ? theme.accent : "transparent"
+            onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
+
+            Accessible.role: Accessible.Button
+            Accessible.name: journal.page_favourite
+                             ? qsTr("Unstar %1").arg(journal.page_name)
+                             : qsTr("Star %1").arg(journal.page_name)
+
+            function activate() {
+                journal.toggle_favourite(journal.page_name, !journal.page_favourite)
+            }
+
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                        || event.key === Qt.Key_Space) {
+                    favouriteStar.activate()
+                    event.accepted = true
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 6
+                color: "transparent"
+                border.width: favouriteStar.activeFocus ? 2 : 0
+                border.color: theme.accent
+            }
 
             Label {
                 anchors.centerIn: parent
@@ -3381,7 +3612,10 @@ ApplicationWindow {
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: journal.toggle_favourite(journal.page_name, !journal.page_favourite)
+                onClicked: {
+                    favouriteStar.forceActiveFocus()
+                    favouriteStar.activate()
+                }
             }
         }
 
@@ -3390,6 +3624,8 @@ ApplicationWindow {
             objectName: "pageMenuButton"
             text: qsTr("…")
             height: 28
+            activeFocusOnTab: true
+            Accessible.name: qsTr("Page actions")
             anchors.right: viewSwitch.left
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
@@ -3409,6 +3645,8 @@ ApplicationWindow {
                 objectName: "outlineButton"
                 text: qsTr("Outline")
                 height: 28
+                activeFocusOnTab: true
+                Accessible.name: qsTr("Outline view")
                 variant: journal.view === "board" ? "default" : "active"
                 onClicked: {
                     if (journal.view !== "page") {
@@ -3424,6 +3662,8 @@ ApplicationWindow {
                 objectName: "boardButton"
                 text: qsTr("Board")
                 height: 28
+                activeFocusOnTab: true
+                Accessible.name: qsTr("Board view")
                 variant: journal.view === "board" ? "active" : "default"
                 onClicked: {
                     if (journal.view !== "board") {
@@ -3439,6 +3679,7 @@ ApplicationWindow {
                 objectName: "boardBlockButton"
                 text: qsTr("Block +")
                 height: 28
+                activeFocusOnTab: true
                 visible: journal.view === "board"
                 onClicked: journal.board_begin_pick()
             }
@@ -3456,6 +3697,8 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         padding: 6
 
+        onOpened: renamePageMenuItem.forceActiveFocus()
+
         background: Rectangle {
             color: theme.page
             border.color: theme.border
@@ -3465,6 +3708,12 @@ ApplicationWindow {
         contentItem: Column {
             width: 148
             spacing: 2
+
+            Keys.onEscapePressed: (event) => {
+                pageMenu.close()
+                pageMenuButton.forceActiveFocus()
+                event.accepted = true
+            }
 
             QuietButton {
                 objectName: "renamePageMenuItem"
@@ -3660,10 +3909,19 @@ ApplicationWindow {
                 font.bold: true
                 font.capitalization: (model.kind === "heading" || model.kind === "page-header")
                                      ? Font.MixedCase : Font.AllUppercase
+                Accessible.role: model.kind === "unlinked-header"
+                                 ? Accessible.Button : Accessible.StaticText
+                Accessible.name: model.kind === "unlinked-header"
+                                 ? (root.unlinkedExpanded
+                                    ? qsTr("Collapse unlinked mentions")
+                                    : qsTr("Expand unlinked mentions"))
+                                 : sectionHeading.text
 
                 // The mentions group is the one heading you can click.
                 MouseArea {
                     anchors.fill: parent
+                    anchors.topMargin: -4
+                    anchors.bottomMargin: -4
                     enabled: model.kind === "unlinked-header"
                     cursorShape: model.kind === "unlinked-header" ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.unlinkedExpanded = !root.unlinkedExpanded
@@ -3728,6 +3986,9 @@ ApplicationWindow {
                     height: 24
                     anchors.verticalCenter: parent.verticalCenter
 
+                    Accessible.role: Accessible.Button
+                    Accessible.name: model.collapsed ? qsTr("Unfold block") : qsTr("Fold block")
+
                     Label {
                         anchors.centerIn: parent
                         text: model.collapsed ? "▸" : "▾"
@@ -3767,6 +4028,15 @@ ApplicationWindow {
                     border.color: root.markerColour(model.marker)
                     border.width: 1
 
+                    Accessible.role: rowItem.isAgenda ? Accessible.CheckBox : Accessible.Button
+                    Accessible.name: rowItem.isAgenda
+                                     ? (model.marker === "DONE" ? qsTr("Done") : qsTr("Mark done"))
+                                     : (model.marker === ""
+                                        ? qsTr("Set block marker")
+                                        : qsTr("Block marker: %1").arg(model.marker))
+                    Accessible.checkable: rowItem.isAgenda
+                    Accessible.checked: rowItem.isAgenda && model.marker === "DONE"
+
                     Label {
                         anchors.centerIn: parent
                         visible: model.marker === "DONE"
@@ -3777,7 +4047,11 @@ ApplicationWindow {
                     }
 
                     MouseArea {
+                        // 24x24 around the 14x14 box: 5 DIP each way still leaves 3 DIP before the
+                        // editor's left edge, so the press that starts the text is not swallowed.
+                        objectName: rowItem.isAgenda ? "agendaCheckHit" : "blockCheckHit"
                         anchors.fill: parent
+                        anchors.margins: -5
                         acceptedButtons: Qt.LeftButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
@@ -3845,7 +4119,7 @@ ApplicationWindow {
                     text: model.text
                     color: model.marker === "DONE" ? theme.textFaint : theme.text
                     font.family: root.noteFont
-                    font.pixelSize: 16
+                    font.pixelSize: journal.note_size
                     font.strikeout: model.marker === "DONE"
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
@@ -4154,7 +4428,7 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     color: model.marker === "DONE" ? theme.textFaint : theme.text
                     font.family: root.noteFont
-                    font.pixelSize: 16
+                    font.pixelSize: journal.note_size
                     font.strikeout: model.marker === "DONE"
                     wrapMode: TextEdit.Wrap
 
@@ -4198,8 +4472,10 @@ ApplicationWindow {
                     onLinkActivated: (link) => root.openLink(link)
                     color: model.overdue ? theme.danger : theme.text
                     font.family: root.noteFont
-                    font.pixelSize: 16
+                    font.pixelSize: journal.note_size
                     elide: Text.ElideRight
+                    Accessible.role: rowItem.isResultPage ? Accessible.ListItem : Accessible.StaticText
+                    Accessible.name: model.text
                 }
 
                 // A page found by name opens with one click: this row is a result, not an editor.
@@ -4241,6 +4517,9 @@ ApplicationWindow {
                     }
                     color: model.overdue ? theme.danger : theme.textFaint
                     font.pixelSize: 11
+                    Accessible.role: rowItem.isReference ? Accessible.Button : Accessible.StaticText
+                    Accessible.name: rowItem.isReference
+                                     ? qsTr("Open the block this came from") : sourceLabel.text
 
                 }
 
@@ -4670,7 +4949,59 @@ ApplicationWindow {
                             rightPadding: 14
                             topPadding: 7
                             bottomPadding: 7
+                            Accessible.name: qsTr("Change the note font")
                             onClicked: fontDialog.open()
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 8
+
+                        Label {
+                            width: parent.width - 108
+                            text: qsTr("Note text size")
+                            color: theme.text
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                        }
+
+                        QuietButton {
+                            id: noteSizeDown
+                            objectName: "noteSizeDown"
+                            width: 28
+                            height: 28
+                            leftPadding: 0
+                            rightPadding: 0
+                            text: "\u2212"
+                            enabled: journal.note_size > 12
+                            Accessible.name: qsTr("Smaller note text")
+                            onClicked: journal.apply_note_size(journal.note_size - 1)
+                        }
+
+                        Label {
+                            id: noteSizeValue
+                            objectName: "noteSizeValue"
+                            width: 28
+                            text: journal.note_size
+                            color: theme.text
+                            font.pixelSize: 13
+                            horizontalAlignment: Text.AlignHCenter
+                            anchors.verticalCenter: noteSizeDown.verticalCenter
+                            Accessible.name: qsTr("Note text size: %1").arg(journal.note_size)
+                        }
+
+                        QuietButton {
+                            id: noteSizeUp
+                            objectName: "noteSizeUp"
+                            width: 28
+                            height: 28
+                            leftPadding: 0
+                            rightPadding: 0
+                            text: "+"
+                            enabled: journal.note_size < 24
+                            Accessible.name: qsTr("Larger note text")
+                            onClicked: journal.apply_note_size(journal.note_size + 1)
                         }
                     }
 
@@ -5124,7 +5455,7 @@ ApplicationWindow {
                         text: qsTr("The quick brown fox jumps over the lazy dog.")
                         color: theme.text
                         font.family: fontDialog.previewFamily
-                        font.pixelSize: 18
+                        font.pixelSize: journal.note_size
                         elide: Text.ElideRight
                     }
 
@@ -5168,6 +5499,10 @@ ApplicationWindow {
                         width: fontList.width
                         height: model.detail === "" ? 34 : 42
                         property bool hovered: false
+
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: model.label
+                        Accessible.selected: fontDialog.selectedFamily === model.name
 
                         HoverHandler {
                             onHoveredChanged: parent.hovered = hovered
@@ -5276,6 +5611,7 @@ ApplicationWindow {
 
     ThemedDialog {
         id: renamePageDialog
+        objectName: "renamePageDialog"
         width: 408
         title: qsTr("Rename page")
 
@@ -5557,7 +5893,9 @@ ApplicationWindow {
                         ["Ctrl+Shift+Z", qsTr("Redo")],
                         ["Alt+Left", qsTr("Back to the previous view")],
                         ["Alt+Right", qsTr("Forward to the next view")],
-                        ["Ctrl+/", qsTr("Show this help (also ? outside a text field)")]
+                        ["Ctrl+/", qsTr("Show this help (also ? outside a text field)")],
+                        ["Tab / Shift+Tab", qsTr("Move between the sidebar, header and collections when focus is outside a block")],
+                        ["Enter / Space", qsTr("Activate the focused control")]
                     ] },
                     { title: qsTr("Editor"), entries: [
                         ["Enter", qsTr("Split the block")],

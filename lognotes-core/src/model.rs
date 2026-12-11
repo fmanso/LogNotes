@@ -192,6 +192,20 @@ pub struct NewBlock {
     pub children: Vec<NewBlock>,
 }
 
+/// The note text size in device-independent pixels, as Settings offers it.
+pub const NOTE_SIZE_MIN: u32 = 12;
+pub const NOTE_SIZE_MAX: u32 = 24;
+pub const NOTE_SIZE_DEFAULT: u32 = 16;
+
+/// The size a stored `note_size` value means: bounded to what Settings offers, and the default when the
+/// value is missing or unreadable.
+pub fn note_size_from_setting(value: Option<&str>) -> u32 {
+    value
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .map(|size| size.clamp(NOTE_SIZE_MIN, NOTE_SIZE_MAX))
+        .unwrap_or(NOTE_SIZE_DEFAULT)
+}
+
 /// A block exactly as stored, used to restore a deleted subtree.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BlockRecord {

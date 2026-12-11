@@ -65,6 +65,8 @@ mod ffi {
         fn lognotes_window_expands_client_area() -> bool;
         #[rust_name = "journal_ready"]
         fn lognotes_journal_ready() -> bool;
+        #[rust_name = "apply_note_size"]
+        fn lognotes_apply_note_size(size: i32) -> bool;
         #[rust_name = "call_journal"]
         fn lognotes_call_journal(method: &QString, argument: &QString) -> bool;
         #[rust_name = "open_named"]
@@ -81,6 +83,20 @@ mod ffi {
         fn lognotes_named_size(name: &QString) -> QString;
         #[rust_name = "named_bool"]
         fn lognotes_named_bool(name: &QString, property: &QString) -> bool;
+        #[rust_name = "focus_property"]
+        fn lognotes_focus_property(property: &QString) -> QString;
+        #[rust_name = "named_property"]
+        fn lognotes_named_property(name: &QString, property: &QString) -> QString;
+        #[rust_name = "accessible"]
+        fn lognotes_accessible(name: &QString, index: i32, what: &QString) -> QString;
+        #[rust_name = "focus_accessible"]
+        fn lognotes_focus_accessible(what: &QString) -> QString;
+        #[rust_name = "block_font_size"]
+        fn lognotes_block_font_size(index: i32) -> i32;
+        #[rust_name = "rendered_font_size"]
+        fn lognotes_rendered_font_size(index: i32) -> i32;
+        #[rust_name = "named_font_size"]
+        fn lognotes_named_font_size(name: &QString, index: i32) -> i32;
     }
 }
 
@@ -106,6 +122,7 @@ pub mod key {
     pub const SLASH: i32 = 0x2F;
     pub const PERIOD: i32 = 0x2E;
     pub const QUESTION: i32 = 0x3F;
+    pub const SPACE: i32 = 0x20;
     pub const ESCAPE: i32 = 0x0100_0000;
 }
 

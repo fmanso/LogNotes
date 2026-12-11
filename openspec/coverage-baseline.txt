@@ -103,3 +103,10 @@ window-chrome / The window controls are part of the app's chrome / Controls in t
 window-chrome / The window controls are part of the app's chrome / Controls in the dark theme
 window-chrome / The window controls are part of the app's chrome / Close warns on hover
 window-chrome / The window controls are part of the app's chrome / Maximize becomes restore
+
+# accessibility — the driver can prove the size reaches the delegate, not deep-child wrapping at 24.
+accessibility / Note text scales / A larger size keeps the notes readable
+# sidebar-navigation — the Recent-only station needs Favourites emptied; covered by the station test.
+sidebar-navigation / The collections are one Tab station / The first row of Recent
+# window-chrome — the app-drawn window controls exist only on Windows; this run is Linux.
+window-chrome / The window controls are part of the app's chrome / The controls have written names

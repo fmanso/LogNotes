@@ -28,7 +28,9 @@ types where text is being typed. While the help is open, neither key SHALL stack
 ### Requirement: Help entries are grouped by context
 
 The shortcuts help SHALL group its entries as Global, Editor, Search, and Menus. Global SHALL list
-`Ctrl+K`, `Ctrl+B`, `Ctrl+Z`, `Ctrl+Shift+Z`, `Alt+Left`, and `Alt+Right`. Editor SHALL list Enter splitting a block,
+`Ctrl+K`, `Ctrl+B`, `Ctrl+Z`, `Ctrl+Shift+Z`, `Alt+Left`, and `Alt+Right`, and SHALL name the focus route:
+Tab and Shift+Tab move between the window's controls when focus is outside a block, and Enter and Space
+activate the focused control. Editor SHALL list Enter splitting a block,
 Shift+Enter as a newline inside the block, `Ctrl+Enter` for the marker, `Ctrl+Shift+S` to schedule,
 `Ctrl+Shift+R` to toggle remote, `Ctrl+.` to fold or unfold the current block, Tab and Shift+Tab
 to indent and outdent, Backspace in an empty block deleting it, and Up/Down at a block edge
@@ -41,6 +43,12 @@ Up/Down/Enter/Esc.
 - **WHEN** the shortcuts help opens
 - **THEN** Global, Editor, Search, and Menus groups appear with the shortcuts above, and the
   `Ctrl+Shift+S` entry says it schedules the current block
+
+#### Scenario: The focus route is documented
+
+- **WHEN** the shortcuts help opens
+- **THEN** Global names Tab and Shift+Tab as the route between controls outside a block and Enter and
+  Space as the way to activate one
 
 ### Requirement: Escape closes help and returns focus
 
@@ -132,3 +140,36 @@ before QML sees it, which is the documented board-canvas limitation; the board S
 
 - **WHEN** Settings is open and the user presses `Alt+Left` or `Alt+Right`
 - **THEN** the view does not move and Settings stays open
+
+### Requirement: Enter and Space activate the focused control
+
+When a shell control has focus, Enter and Space SHALL run the same action as clicking it. In a block
+editor, Enter SHALL keep splitting the block and Space SHALL keep typing; neither key SHALL be taken by
+the shell.
+
+#### Scenario: Enter activates a focused shell control
+
+- **WHEN** the favourite star has focus and the user presses Enter
+- **THEN** the page is starred, exactly as a click does
+
+#### Scenario: Space activates a focused shell control
+
+- **WHEN** a shell control has focus and the user presses Space
+- **THEN** it opens the destination it names
+
+### Requirement: Tab keeps indenting inside a block editor
+
+Tab and Shift+Tab inside a block editor SHALL keep indenting and outdenting the block. The window's Tab
+traversal SHALL reach the shell controls only when focus is outside every block editor: after Ctrl+K puts
+focus in the search field, in the sidebar, in the page header, or in a dialog. Backtab SHALL keep
+outdenting.
+
+#### Scenario: Tab in a block indents
+
+- **WHEN** the caret is in a block editor and the user presses Tab, then Shift+Tab
+- **THEN** the block indents and then outdents, and the caret stays in the editor
+
+#### Scenario: The shell is reached from search
+
+- **WHEN** Ctrl+K focuses the search field and the user presses Tab
+- **THEN** focus moves through the shell controls in their visual order, and the star is reachable

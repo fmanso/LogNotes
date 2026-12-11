@@ -84,7 +84,7 @@ CREATE VIRTUAL TABLE block_fts USING fts5 (content, content = 'block', content_r
 **v3** adds `page.favourite`, `page.visit_order` and a `setting` table. A page can be starred for the
 sidebar; it remembers the order it was opened in as a *counter*, not a clock — two pages opened in the
 same millisecond still have a definite order, and a clock that jumps backwards cannot reshuffle the
-list; and the app keeps its own settings (the theme) in the same file as the notes, so the notes and the
+list; and the app keeps its own settings (the theme, the note font, and the note size) in the same file as the notes, so the notes and the
 app's settings share one file. Starring and visiting stay outside the undo history: a star is
 not an edit to a note, and neither is opening one.
 
@@ -173,7 +173,7 @@ mentions do not block. Journal days are never renamed or deleted.
 | `recent_pages(limit)` | Named pages ordered by `visit_order`, newest first — the sidebar's Recent. Ordering is exact because it is a counter, not a timestamp. |
 | `completion_candidates(query, kind, limit)` | `CompletionMatches { names, total }` for the `[[`/`#` menus: exact case-insensitive, then prefix, then substring matches; inside a level, `visit_order` newest first (never opened last, the same counter as `recent_pages`), then name. An empty query is one prefix level, so recency leads. Tag completions only return names `tag_representable` accepts; written journal days are candidates either way. `names` is capped at `limit`; `total` counts every match. |
 | `is_favourite(page)` | Whether a page is starred, for the star in its header. |
-| `setting(key)` / `set_setting(key, value)` | The app's own settings, `theme` today. A missing key is `None`, not an error. |
+| `setting(key)` / `set_setting(key, value)` | The app's own settings: `theme`, `font_family`, and `note_size` today. A missing key is `None`, not an error. `note_size` is a whole number of DIP from 12 to 24; a missing or unreadable value means 16, and a value outside the range is clamped when read. |
 | `board_of_page(page)` / `board_by_name(name)` | The board row — page id, document, background, timestamps — or none. A page without a board is not a board. |
 | `board_blocks(ids, ink)` | One `CardBlock` or `None` per id, in the order asked. |
 

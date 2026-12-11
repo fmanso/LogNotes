@@ -218,6 +218,8 @@ pub fn run() -> ! {
     );
 
     // Put the caret back in the second block for the indent step.
+    // Scenario: accessibility / The shell controls are in the Tab chain / Tab still indents in a block
+    // Scenario: keyboard-shortcuts / Tab keeps indenting inside a block editor / Tab in a block indents
     driver::click_block_at(row_with("second"), 0.25);
     driver::settle();
 
@@ -269,6 +271,26 @@ pub fn run() -> ! {
         "the fold target is at least 24x24 DIP",
         fold_w >= 24.0 && fold_h >= 24.0,
         format!("foldButton {fold_size}"),
+    );
+    // Scenario: accessibility / Custom controls announce a name and a role / Block controls
+    let fold_name =
+        driver::accessible(&QString::from("foldButton"), 0, &QString::from("name")).to_string();
+    let fold_role =
+        driver::accessible(&QString::from("foldButton"), 0, &QString::from("role")).to_string();
+    check(
+        "the fold control announces Fold block and the Button role",
+        fold_name == "Fold block" && fold_role == "43",
+        format!("name={fold_name:?} role={fold_role}"),
+    );
+    // Scenario: accessibility / Every custom target is at least 24 DIP / The marker box
+    let marker_hit = driver::named_size(&QString::from("blockCheckHit")).to_string();
+    let marker_ok = marker_hit.split_once('x').is_some_and(|(w, h)| {
+        w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
+    });
+    check(
+        "the marker box target is at least 24x24 DIP",
+        marker_ok,
+        format!("blockCheckHit {marker_hit}"),
     );
 
     // Scenario: block-arrangement / Folding by keyboard and slash / Fold and unfold by keyboard
@@ -481,6 +503,41 @@ pub fn run() -> ! {
     driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
     shot("11-date-picker");
+    // The calendar cells carry the same formatted date the Pick label uses, and report the picked day.
+    let date_name = {
+        use chrono::Datelike;
+        let now = chrono::Local::now().date_naive();
+        let first = now.with_day(1).expect("the first of the month");
+        let index = (now.day() - 1 + first.weekday().num_days_from_sunday()) as i32;
+        let name = driver::accessible(&QString::from("dateCell"), index, &QString::from("name"))
+            .to_string();
+        let role = driver::accessible(&QString::from("dateCell"), index, &QString::from("role"))
+            .to_string();
+        let selected = driver::accessible(
+            &QString::from("dateCell"),
+            index,
+            &QString::from("selected"),
+        )
+        .to_string();
+        // Scenario: accessibility / Custom controls announce a name and a role / Date cells report the picked day
+        check(
+            "the date cells announce the formatted date and the picked day",
+            !name.is_empty() && name.contains(", ") && role == "29" && selected == "true",
+            format!("name={name:?} role={role} selected={selected}"),
+        );
+        let cell_size = driver::named_size(&QString::from("dateCell")).to_string();
+        let cell_ok = cell_size.split_once('x').is_some_and(|(w, h)| {
+            w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
+        });
+        // Scenario: accessibility / Every custom target is at least 24 DIP / The other targets
+        check(
+            "a date cell is at least 24 DIP in both directions",
+            cell_ok,
+            format!("dateCell {cell_size}"),
+        );
+        name
+    };
+    let _ = date_name;
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
     shot("12-agenda");
@@ -494,6 +551,19 @@ pub fn run() -> ! {
         driver::row_count() > rows_before_agenda,
         format!("rows {} -> {}", rows_before_agenda, driver::row_count()),
     );
+
+    // The agenda row is note text too: it follows the size without a restart.
+    driver::apply_note_size(24);
+    driver::settle();
+    let agenda_size = driver::named_font_size(&QString::from("summaryRow"), 0);
+    shot("12a-agenda-size-24");
+    check(
+        "the agenda row follows the note text size",
+        agenda_size == 24,
+        format!("summaryRow pixelSize={agenda_size}"),
+    );
+    driver::apply_note_size(16);
+    driver::settle();
 
     // Checking it off from the agenda marks the block DONE, and the row leaves.
     let rows_with_agenda = driver::row_count();
@@ -596,6 +666,282 @@ pub fn run() -> ! {
         ),
     );
 
+    // ---- accessibility: names, the keyboard route and the focus ring -------------------------
+    // Tab inside a block indents, so the keyboard reaches the shell from Ctrl+K and then Tab. The
+    // sidebar's Favourites and Recent are one station; the theme control and the page header follow.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    // The pinned section is walked in visual order, and a disabled Forward is skipped.
+    driver::press_key(key::TAB, modifier::NONE);
+    driver::wait_ms(100);
+    let first_pinned = driver::focus_name().to_string() == "journalButton";
+    driver::press_key(key::TAB, modifier::NONE);
+    driver::wait_ms(100);
+    let second_pinned = driver::focus_name().to_string() == "backButton";
+    driver::press_key(key::TAB, modifier::NONE);
+    driver::wait_ms(100);
+    let third_pinned = driver::focus_name().to_string() == "newBoardButton";
+    // Scenario: sidebar-navigation / The pinned section is keyboard reachable / Tab walks the pinned section
+    check(
+        "tab walks the pinned section in order and skips the disabled Forward",
+        first_pinned && second_pinned && third_pinned,
+        format!(
+            "focus={} order={first_pinned}/{second_pinned}/{third_pinned}",
+            driver::focus_name()
+        ),
+    );
+    let reached_star = tab_until("favouriteStar", 16);
+    driver::wait_ms(200);
+    let star_focused = driver::focus_property(&QString::from("activeFocus")).to_string() == "true";
+    let light_ring = driver::focus_property(&QString::from("focusRing")).to_string();
+    shot("16b-star-focus");
+    // Scenario: accessibility / The focused control has a visible ring / A visible focus ring
+    // Scenario: keyboard-shortcuts / Tab keeps indenting inside a block editor / The shell is reached from search
+    check(
+        "tab from the search field reaches the star with the light theme's ring",
+        reached_star && star_focused && light_ring.contains("3a6ea5"),
+        format!(
+            "focus={} reached={reached_star} ring={light_ring:?}",
+            driver::focus_name()
+        ),
+    );
+
+    let star_name =
+        driver::accessible(&QString::from("favouriteStar"), 0, &QString::from("name")).to_string();
+    let star_role =
+        driver::accessible(&QString::from("favouriteStar"), 0, &QString::from("role")).to_string();
+    let back_name =
+        driver::accessible(&QString::from("backButton"), 0, &QString::from("name")).to_string();
+    let back_disabled =
+        driver::accessible(&QString::from("backButton"), 0, &QString::from("disabled")).to_string();
+    let forward_disabled = driver::accessible(
+        &QString::from("forwardButton"),
+        0,
+        &QString::from("disabled"),
+    )
+    .to_string();
+    let can_back = driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoBack"));
+    let can_forward =
+        driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoForward"));
+    // Scenario: accessibility / Custom controls announce a name and a role / Page and shell controls
+    // Scenario: accessibility / Custom controls announce a name and a role / A disabled history control is not an action
+    check(
+        "the star and Back announce their names, roles and real enabled state",
+        star_name == "Unstar My Project"
+            && star_role == "43"
+            && back_name == "Back"
+            && back_disabled == (!can_back).to_string()
+            && forward_disabled == (!can_forward).to_string(),
+        format!(
+            "star={star_name:?}/{star_role} back={back_name:?} disabled={back_disabled}/{forward_disabled} stacks={can_back}/{can_forward}"
+        ),
+    );
+
+    let row_name =
+        driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
+    let search_name =
+        driver::accessible(&QString::from("searchField"), 0, &QString::from("name")).to_string();
+    let theme_name =
+        driver::accessible(&QString::from("themeButton"), 0, &QString::from("name")).to_string();
+    let toggle_name =
+        driver::accessible(&QString::from("sidebarButton"), 0, &QString::from("name")).to_string();
+    // Scenario: accessibility / Custom controls announce a name and a role / Collections, fields and dialogs
+    // Scenario: accessibility / Custom controls announce a name and a role / Glyphs carry written names
+    check(
+        "the sidebar row, search field, theme and toggle carry written names",
+        row_name == "My Project"
+            && search_name == "Search pages and notes"
+            && theme_name == "Switch to dark theme"
+            && toggle_name == "Hide sidebar",
+        format!(
+            "row={row_name:?} search={search_name:?} theme={theme_name:?} toggle={toggle_name:?}"
+        ),
+    );
+
+    let target_size = |name: &str| {
+        let size = driver::named_size(&QString::from(name)).to_string();
+        size.split_once('x').is_some_and(|(w, h)| {
+            w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
+        })
+    };
+    // Scenario: accessibility / Every custom target is at least 24 DIP / The other targets
+    check(
+        "the star and a sidebar row are at least 24 DIP tall",
+        target_size("favouriteStar") && target_size("sidebarRow"),
+        "favouriteStar / sidebarRow".to_string(),
+    );
+
+    // Space unstars, Enter stars, both with the same action as the click.
+    driver::press_key(key::SPACE, modifier::NONE);
+    driver::settle();
+    let after_unstar = driver::journal_property(&QString::from("sidebar")).to_string();
+    let unstarred = driver::journal_property(&QString::from("page_favourite")).to_string()
+        == "false"
+        && after_unstar.contains("\"favourites\":[]");
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let after_star = driver::journal_property(&QString::from("sidebar")).to_string();
+    shot("16c-star-keyboard");
+    // Scenario: accessibility / The shell controls are in the Tab chain / Star from the keyboard
+    // Scenario: keyboard-shortcuts / Enter and Space activate the focused control / Enter activates a focused shell control
+    // Scenario: keyboard-shortcuts / Enter and Space activate the focused control / Space activates a focused shell control
+    check(
+        "space unstars and enter stars the page from the keyboard",
+        unstarred
+            && driver::journal_property(&QString::from("page_favourite")).to_string() == "true"
+            && after_star.contains("\"favourites\":[\"My Project\"]"),
+        format!(
+            "page_favourite={} sidebar={after_star}",
+            driver::journal_property(&QString::from("page_favourite"))
+        ),
+    );
+
+    // The ring follows the theme while the same control keeps focus.
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
+    driver::settle();
+    if driver::focus_name().to_string() != "favouriteStar" {
+        driver::press_key(key::K, modifier::CTRL);
+        wait_until(|| driver::focus_name().to_string() == "searchField");
+        tab_until("favouriteStar", 16);
+    }
+    let dark_ring = driver::focus_property(&QString::from("focusRing")).to_string();
+    // Scenario: accessibility / The focused control has a visible ring / A visible focus ring
+    check(
+        "the focused star paints the dark theme's accent ring",
+        dark_ring.contains("8fb6e8"),
+        format!("focus={} ring={dark_ring:?}", driver::focus_name()),
+    );
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+    if driver::focus_name().to_string() != "favouriteStar" {
+        driver::press_key(key::K, modifier::CTRL);
+        wait_until(|| driver::focus_name().to_string() == "searchField");
+        tab_until("favouriteStar", 16);
+    }
+
+    // The page menu opens from the keyboard, Escape backs out with no action, and focus returns.
+    driver::press_key(key::TAB, modifier::NONE);
+    driver::wait_ms(120);
+    let on_page_menu = driver::focus_name().to_string() == "pageMenuButton";
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::wait_ms(300);
+    let menu_open = driver::visible(&QString::from("renamePageMenuItem"))
+        && driver::visible(&QString::from("deletePageMenuItem"));
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    // Scenario: accessibility / The shell controls are in the Tab chain / Page menu from the keyboard
+    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions from the keyboard
+    check(
+        "the page menu opens from the keyboard and escape closes it with focus back on its button",
+        on_page_menu
+            && menu_open
+            && !driver::visible(&QString::from("renamePageDialog"))
+            && driver::focus_name().to_string() == "pageMenuButton"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project",
+        format!(
+            "on_menu={on_page_menu} open={menu_open} focus={} heading={:?}",
+            driver::focus_name(),
+            driver::named_text(&QString::from("pageHeading"), 0)
+        ),
+    );
+
+    // The Outline/Board switch from the keyboard, both directions. A dedicated page keeps the
+    // board this creates from changing how My Project opens for the rest of the run.
+    {
+        let mut store =
+            Store::open(root.join("lognotes.db")).expect("open the keyboard page store");
+        let page = store
+            .ensure_page("Keyboard View")
+            .expect("create the keyboard page");
+        store
+            .insert_block(page, None, "keyboard view block")
+            .expect("a keyboard view block");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("Keyboard View"));
+    wait_until(|| {
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Keyboard View"
+    });
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    tab_until("boardButton", 18);
+    driver::wait_ms(120);
+    let on_board_button = driver::focus_name().to_string() == "boardButton";
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
+    let board_view = driver::journal_property(&QString::from("view")).to_string() == "board";
+    shot("16d-board-keyboard");
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    if driver::focus_name().to_string() == "searchField" {
+        tab_until("outlineButton", 18);
+    }
+    let on_outline_button = driver::focus_name().to_string() == "outlineButton";
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    // Scenario: accessibility / The shell controls are in the Tab chain / View switch from the keyboard
+    check(
+        "the outline/board switch works from the keyboard in both directions",
+        on_board_button
+            && board_view
+            && on_outline_button
+            && driver::journal_property(&QString::from("view")).to_string() == "page",
+        format!(
+            "board_button={on_board_button} board={board_view} outline_button={on_outline_button} view={}",
+            driver::journal_property(&QString::from("view"))
+        ),
+    );
+
+    // Back to the page the rest of the run expects.
+    driver::call_journal(&QString::from("open_page"), &QString::from("My Project"));
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
+
+    // A pinned destination opens with Enter, and the collection is one station with Up/Down.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    let on_journal = tab_until("journalButton", 1);
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    let journal_opened = driver::journal_property(&QString::from("view")).to_string() == "journal";
+    driver::click_named(&QString::from("backButton"), 0);
+    wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
+    let back_to_page =
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project";
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    let in_collection = tab_until("sidebarRow", 20);
+    let station_page = driver::focus_property(&QString::from("rowPage")).to_string();
+    driver::press_key(key::DOWN, modifier::NONE);
+    driver::wait_ms(80);
+    driver::press_key(key::DOWN, modifier::NONE);
+    driver::wait_ms(80);
+    let arrow_page = driver::focus_property(&QString::from("rowPage")).to_string();
+    driver::press_key(key::TAB, modifier::NONE);
+    driver::wait_ms(120);
+    let left_to_theme = driver::focus_name().to_string() == "themeButton";
+    // Scenario: sidebar-navigation / The pinned section is keyboard reachable / Enter opens the destination
+    // Scenario: sidebar-navigation / The collections are one Tab station / One station, arrow navigation
+    check(
+        "a pinned destination opens with Enter and the collections are one station",
+        on_journal
+            && journal_opened
+            && back_to_page
+            && in_collection
+            && station_page == "My Project"
+            && arrow_page == "Keyboard View"
+            && left_to_theme,
+        format!(
+            "journal={on_journal}/{journal_opened} back={back_to_page} collection={in_collection} station={station_page:?} arrow={arrow_page:?} tab={left_to_theme} focus={}",
+            driver::focus_name()
+        ),
+    );
+
+    // Back to the search field the next steps expect.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    // Let the one-press shortcut claim clear before the next shortcut in this script.
+    driver::wait_ms(200);
+
     // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with Ctrl+B
     // Ctrl+B hides the sidebar and brings it back.
     driver::press_key(key::B, modifier::CTRL);
@@ -685,16 +1031,20 @@ pub fn run() -> ! {
     let group_third = driver::named_text(&QString::from("shortcutsGroup"), 2).to_string();
     let group_fourth = driver::named_text(&QString::from("shortcutsGroup"), 3).to_string();
     let first_key = driver::named_text(&QString::from("shortcutsKey"), 0).to_string();
-    let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 10).to_string();
-    let schedule_text = driver::named_text(&QString::from("shortcutsText"), 10).to_string();
-    let fold_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
-    let search_key = driver::named_text(&QString::from("shortcutsKey"), 16).to_string();
-    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 17).to_string();
-    let link_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
-    let tag_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
-    let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 20).to_string();
-    let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 21).to_string();
-    let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 22).to_string();
+    let focus_key = driver::named_text(&QString::from("shortcutsKey"), 7).to_string();
+    let focus_text = driver::named_text(&QString::from("shortcutsText"), 7).to_string();
+    let activate_key = driver::named_text(&QString::from("shortcutsKey"), 8).to_string();
+    let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 12).to_string();
+    let schedule_text = driver::named_text(&QString::from("shortcutsText"), 12).to_string();
+    let fold_key = driver::named_text(&QString::from("shortcutsKey"), 17).to_string();
+    let search_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
+    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
+    let link_key = driver::named_text(&QString::from("shortcutsKey"), 20).to_string();
+    let tag_key = driver::named_text(&QString::from("shortcutsKey"), 21).to_string();
+    let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 22).to_string();
+    let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 23).to_string();
+    let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 24).to_string();
+    // Scenario: keyboard-shortcuts / Help entries are grouped by context / The focus route is documented
     check(
         "ctrl+/ opens the grouped shortcuts help from a block",
         driver::visible(&QString::from("shortcutsContent"))
@@ -704,6 +1054,9 @@ pub fn run() -> ! {
             && group_third == "Search"
             && group_fourth == "Menus"
             && first_key == "Ctrl+K"
+            && focus_key == "Tab / Shift+Tab"
+            && focus_text.contains("sidebar")
+            && activate_key == "Enter / Space"
             && schedule_key == "Ctrl+Shift+S"
             && schedule_text.contains("current block")
             && fold_key == "Ctrl+."
@@ -2291,6 +2644,134 @@ pub fn run() -> ! {
         format!("note={:?}", driver::note_font().to_string()),
     );
 
+    // ---- the note text size: the buttons, the delegates, and the store ----------------------
+    let size_value = || driver::named_text(&QString::from("noteSizeValue"), 0).to_string();
+    let stored_size = || {
+        Store::open(root.join("lognotes.db"))
+            .expect("the store")
+            .setting("note_size")
+            .expect("read the note size")
+    };
+    check(
+        "the note size starts at 16",
+        size_value() == "16" && stored_size().as_deref().is_none_or(|stored| stored == "16"),
+        format!("shown={:?} stored={:?}", size_value(), stored_size()),
+    );
+
+    driver::click_named(&QString::from("noteSizeUp"), 0);
+    driver::settle();
+    let raised = size_value() == "17"
+        && driver::journal_property(&QString::from("note_size")).to_string() == "17";
+    driver::close_settings();
+    driver::settle();
+    let editor_raised = driver::block_font_size(0);
+    let rendered_raised = driver::rendered_font_size(0);
+    shot("30e-size-17");
+    // Scenario: accessibility / Note text scales / Raise and lower the size
+    // Scenario: accessibility / Note text scales / The size is remembered
+    check(
+        "raising the size from Settings reaches the editor and the rendered note",
+        raised
+            && editor_raised == 17
+            && rendered_raised == 17
+            && stored_size().as_deref() == Some("17"),
+        format!(
+            "shown={:?} stored={:?} editor={editor_raised} rendered={rendered_raised}",
+            size_value(),
+            stored_size()
+        ),
+    );
+
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    for _ in 0..7 {
+        driver::click_named(&QString::from("noteSizeUp"), 0);
+        driver::wait_ms(30);
+    }
+    driver::settle();
+    let at_top = size_value() == "24"
+        && !driver::named_bool(&QString::from("noteSizeUp"), &QString::from("enabled"))
+        && driver::named_bool(&QString::from("noteSizeDown"), &QString::from("enabled"));
+
+    driver::click_named(&QString::from("chooseFont"), 0);
+    driver::settle();
+    let preview_size = driver::named_font_size(&QString::from("fontPreview"), 0);
+    let reached_dialog_button = tab_until("cancelFont", 6);
+    let dialog_ring = driver::focus_property(&QString::from("focusRing")).to_string();
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
+    driver::settle();
+    if driver::focus_name().to_string() != "cancelFont" {
+        tab_until("cancelFont", 6);
+    }
+    let dialog_focus_dark = driver::focus_name().to_string() == "cancelFont";
+    let dialog_ring_dark = driver::focus_property(&QString::from("focusRing")).to_string();
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+    if driver::focus_name().to_string() != "cancelFont" {
+        tab_until("cancelFont", 6);
+    }
+    driver::click_named(&QString::from("cancelFont"), 0);
+    driver::settle();
+    shot("30f-size-24");
+    // Scenario: accessibility / Note text scales / The range ends
+    // Scenario: accessibility / Note text scales / The font sample follows the size
+    check(
+        "the size stops at 24 and the font sample follows it",
+        at_top && preview_size == 24,
+        format!("shown={:?} preview={preview_size}", size_value()),
+    );
+    // Scenario: dialog-presentation / Dialogs share the window's surface and controls / A focused control in a dialog
+    check(
+        "a focused button in a dialog paints the theme ring in both themes",
+        reached_dialog_button
+            && dialog_ring.contains("3a6ea5")
+            && dialog_focus_dark
+            && dialog_ring_dark.contains("8fb6e8"),
+        format!(
+            "focus={} reached={reached_dialog_button} light={dialog_ring:?} dark={dialog_ring_dark:?}/{dialog_focus_dark}",
+            driver::focus_name()
+        ),
+    );
+
+    for _ in 0..12 {
+        driver::click_named(&QString::from("noteSizeDown"), 0);
+        driver::wait_ms(40);
+    }
+    driver::settle();
+    let at_bottom = size_value() == "12"
+        && !driver::named_bool(&QString::from("noteSizeDown"), &QString::from("enabled"))
+        && driver::named_bool(&QString::from("noteSizeUp"), &QString::from("enabled"));
+    for _ in 0..4 {
+        driver::click_named(&QString::from("noteSizeUp"), 0);
+        driver::wait_ms(40);
+    }
+    driver::settle();
+    let back_to_default = size_value() == "16"
+        && driver::named_bool(&QString::from("noteSizeDown"), &QString::from("enabled"))
+        && driver::named_bool(&QString::from("noteSizeUp"), &QString::from("enabled"));
+    driver::close_settings();
+    driver::settle();
+    let editor_back = driver::block_font_size(0);
+    let rendered_back = driver::rendered_font_size(0);
+    shot("30g-size-16");
+    // Scenario: accessibility / Note text scales / Raise and lower the size
+    // Scenario: accessibility / Note text scales / The range ends
+    check(
+        "the size stops at 12 and lowering it restores the editor and the store",
+        at_bottom
+            && back_to_default
+            && editor_back == 16
+            && rendered_back == 16
+            && stored_size().as_deref() == Some("16"),
+        format!(
+            "at_bottom={at_bottom} shown={:?} stored={:?} editor={editor_back} rendered={rendered_back}",
+            size_value(),
+            stored_size()
+        ),
+    );
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+
     // The day's copy was written as the store opened; "Back up now" adds one beside it.
     let count_backups = || {
         driver::journal_property(&QString::from("backups"))
@@ -2669,6 +3150,11 @@ pub fn run() -> ! {
     );
     shot("33-restored");
 
+    // Settings is a view over the column, not a transparent overlay: close it before typing in the
+    // restored journal.
+    driver::close_settings();
+    driver::settle();
+
     // `[[` completion over the pages in the restored graph, in a fresh block so the close test's
     // first block keeps its plain text.
     driver::click_block_at(0, 0.25);
@@ -2874,6 +3360,20 @@ pub fn run() -> ! {
                 && lines[1]["depth"] == 1
         }),
         dump_state.to_string(),
+    );
+    let dump_hit = driver::named_size(&QString::from("dumpCheckHit")).to_string();
+    let dump_hit_ok = dump_hit.split_once('x').is_some_and(|(w, h)| {
+        w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
+    });
+    let dump_role =
+        driver::accessible(&QString::from("dumpCheck"), 0, &QString::from("role")).to_string();
+    let dump_checked =
+        driver::accessible(&QString::from("dumpCheck"), 0, &QString::from("checked")).to_string();
+    // Scenario: accessibility / Every custom target is at least 24 DIP / The dump selection icon
+    check(
+        "the dump selection icon has a 24x24 target and reports its checked state",
+        dump_hit_ok && dump_role == "44" && dump_checked == "true",
+        format!("hit={dump_hit} role={dump_role} checked={dump_checked}"),
     );
     check(
         "the source block still has the typed text",
@@ -4242,6 +4742,19 @@ fn wait_until(settled: impl Fn() -> bool) {
         }
         driver::wait_ms(100);
     }
+}
+
+// Press Tab until the named control holds focus. The chain includes controls that appear and
+// disappear with state, so the test walks it by name rather than counting presses.
+fn tab_until(target: &str, limit: usize) -> bool {
+    for _ in 0..limit {
+        driver::press_key(key::TAB, modifier::NONE);
+        driver::wait_ms(80);
+        if driver::focus_name().to_string() == target {
+            return true;
+        }
+    }
+    false
 }
 
 fn page_blocks(root: &std::path::Path, name: &str) -> Vec<String> {

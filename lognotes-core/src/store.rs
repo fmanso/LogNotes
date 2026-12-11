@@ -3559,6 +3559,41 @@ mod tests {
     use super::*;
     use crate::export::{Bullet, ParsedPage};
 
+    #[test]
+    fn the_note_size_setting_round_trips_and_stays_in_range() {
+        // Scenario: accessibility / Note text scales / The size is remembered
+        let mut store = Store::open_in_memory().expect("a store");
+        let missing = store.setting("note_size").expect("read the setting");
+        assert_eq!(
+            crate::note_size_from_setting(missing.as_deref()),
+            crate::NOTE_SIZE_DEFAULT,
+            "a store that never wrote a size uses the default"
+        );
+
+        store
+            .set_setting("note_size", "22")
+            .expect("write the setting");
+        let stored = store.setting("note_size").expect("read it back");
+        assert_eq!(stored.as_deref(), Some("22"));
+        assert_eq!(crate::note_size_from_setting(stored.as_deref()), 22);
+
+        assert_eq!(
+            crate::note_size_from_setting(Some("99")),
+            crate::NOTE_SIZE_MAX,
+            "a value above the range clamps to the top"
+        );
+        assert_eq!(
+            crate::note_size_from_setting(Some("3")),
+            crate::NOTE_SIZE_MIN,
+            "a value below the range clamps to the bottom"
+        );
+        assert_eq!(
+            crate::note_size_from_setting(Some("large")),
+            crate::NOTE_SIZE_DEFAULT,
+            "an unreadable value falls back to the default"
+        );
+    }
+
     // Scenario: markdown-portability / Import is one atomic action / A write fails
     #[test]
     fn an_import_that_fails_while_writing_leaves_the_graph_unchanged() {

@@ -387,6 +387,21 @@ the caret on the empty body line, because a fence is the only way the block can 
   puts the caret in the block, through the same `open_block` path a search hit uses; a `[[link]]` inside
   the row still goes to *that* page. The target sits over the label rather than inside it, because a
   MouseArea nested in a Label is not reliably hit.
+- **The shell speaks its names, and the notes have a size.** Every custom control carries an `Accessible`
+  name and role: the fold control says Fold/Unfold by state, the marker box says the marker, the star says
+  Star/Unstar with the page name, and the glyph-only buttons (page menu, sidebar toggle, theme, window
+  controls, date-picker arrows) carry written names. The star, the page menu, the Outline/Board switch,
+  the top-bar toggle and the pinned sidebar controls join the Tab chain in visual order and activate with
+  Enter or Space; `QuietButton` and the custom items paint a 2 DIP `theme.accent` ring while focused.
+  Tab and Backtab inside a block editor are still indent and outdent, so the route out is `Ctrl+K` and then
+  Tab. Favourites and Recent are one Tab station with Up/Down; a long collection does not flood the chain.
+  Settings offers a note text size beside the font family, 12 to 24 DIP with a visible value and minus/plus
+  buttons, stored as `note_size` and read by the worker in every snapshot. The editor, rendered notes,
+  agenda, references and search block results bind `font.pixelSize` to `journal.note_size`; chrome and
+  headings do not scale. A marker box or dump selection icon that is drawn smaller than 24 DIP grows its
+  mouse or tap target around the same centre (the marker's 5 DIP each way still leaves the text start
+  alone). There is no screen-reader run in this environment: the coverage is the properties, the keyboard
+  path, and CI.
 - **A read-only row is rendered, not styled.** The agenda and reference rows are `Label`s with rich text
   from the `html` role: the scan's dim spans are dropped, so the row reads as finished text, and its links
   navigate on a plain click.
