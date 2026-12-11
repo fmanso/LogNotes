@@ -137,8 +137,8 @@ delivers results by queueing a closure back onto the object's thread, so model r
 changes only ever happen on the GUI thread. Commands are `Update`, `Materialize`, `Submit`, `Indent`, `Outdent`, `Delete`, `Undo`, `Redo`, `SetRemote`, and the
 board's `BoardCreate` — each a thin translation to exactly one core call. The canvas document does not use
 the command path: `Job::SaveDocument` writes it without a snapshot, because the canvas already shows it, and
-`Job::Blocks` answers the card map without rebuilding the column. `Submit`, `SetMarkerWithContent`, and
-`SetScheduledWithContent` are single commands so one `Ctrl+Z` takes a whole user action back. `SetRemote`
+`Job::Blocks` answers the card map without rebuilding the column. `Submit`, `SetMarkerWithContent`,
+`SetScheduledWithContent`, `IndentWithContent`, and `OutdentWithContent` are single commands so one `Ctrl+Z` takes a whole user action back. `SetRemote`
 writes outside app undo but still answers with a fresh snapshot, so the heading and the summary update.
 
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
@@ -239,7 +239,14 @@ and it keeps the database path the only OS-specific location in the codebase.
 - **A slash opens the block's commands.** Typing `/` where it begins a word — start of the block or after
 a space, so `and/or` and a URL never trigger it — opens a menu beside the caret that filters as you type:
 `TODO`/`DOING`/`DONE`/`Remove status`, `Scheduled`/`Clear date`, `Today`/`Tomorrow`/`Pick a date`,
-`Code block`, `Time`.
+`Code block`, `Time`, `Fold/Unfold block`, `Delete block`, `Indent block`, `Outdent block`.
+`Fold/Unfold block` is one static entry matched by fold/unfold/collapse/expand; it reuses
+`toggleFold()`, so folding stays outside undo and only the token's removal is an edit. `Delete
+block` refuses on the day placeholder (keeping the typed text and answering in the note line, the
+way `Esc` keeps a token) and lands the caret on the previous or next editable block past the
+deleted subtree. `Indent block`/`Outdent block` strip the token and move the level through
+`indent_with_content`/`outdent_with_content`, one undo step for both halves like the marker and
+schedule below.
 `Up`/`Down` move, `Enter` or a click runs one, `Esc` leaves the token as typed. Picking replaces the token
 with the command's effect, and each command is one undo step.
 `Code block` is the one command that writes markdown: it puts a closed fence on lines of its own and leaves
@@ -420,7 +427,9 @@ dialog, and except where the board canvas's web content holds keyboard focus); `
 block; it never invents a row, and in Settings (or on the board, or in the search results) it opens
 nothing. The help entry names that current-block scope ("the block being edited, or the current
 block row"); it does not spell out the Settings/board/search-results exclusions above, or the
-modal-dialog and text-field stand-downs, which govern here.
+modal-dialog and text-field stand-downs, which govern here. `Ctrl+.` folds the current block under
+the same scope and claiming, with one difference: a leaf or a missing current row refuses in the
+note line instead of vanishing, and behind a modal dialog it does nothing at all.
 
 The shortcuts help is a `ThemedDialog` like the rename dialog. `Ctrl+/` opens it anywhere a modal
 dialog is not already open and the board canvas does not hold keyboard focus; `?` opens it
@@ -436,7 +445,13 @@ Global, Editor, Search, and Menus, and the dialog takes no action of its own.
 A block with children shows a chevron; clicking it persists `collapsed` and omits the descendants from the
 snapshot, so reopening the page or restarting the app keeps them hidden. Folding is view state, like a star
 or a visit: it does not enter the undo history, and one undo never unfolds something the user folded. If the
-caret was inside the folded subtree, it moves to the folded block.
+caret was inside the folded subtree, it moves to the folded block. The chevron's mouse target is 24x24 DIP
+centred on the chevron (the item grows into the guide gutter; the chevron and the text do not move).
+`Ctrl+.` toggles the same fold for the current block — the live editing row, else `focusRow` — through
+`toggleFold()` and `claimShortcutAction()`, exactly once between its window shortcut and delegate claim. It
+flushes pending text first (stop the debounce, edit when the text differs), refuses a leaf or a missing
+current row in the note line, and stands down behind a modal dialog, in Settings, on the board, in the
+search results, and while a text field holds focus.
 
 ## Page actions
 

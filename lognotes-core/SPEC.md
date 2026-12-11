@@ -134,6 +134,7 @@ ever visible.
 | `set_scheduled(block, date)` | Sets or clears the scheduled date. Scheduling a block that is not a task also marks it TODO, in the same composite action, because the agenda lists tasks and a date on an untasked block would silently never appear. |
 | `set_scheduled_with_content(block, date, text)` | The same date rule with a rewritten text, again as one step. |
 | `indent(block)` / `outdent(block)` | Re-parents within the same page, keeping a valid key among the new siblings. |
+| `indent_with_content(block, text)` / `outdent_with_content(block, text)` | The same move with a rewritten text, as one undo step: what a slash command does when it takes the token it replaced out of the text at the same time. Where the block has nowhere to move, the text write is the whole step. |
 | `delete_block(block)` | Removes the block and its subtree. |
 | `set_favourite(page, bool)` | Stars or unstars a page. Outside the undo history. |
 | `record_visit(page)` | Records that a page was opened, by bumping a counter. Outside the undo history. |
