@@ -100,6 +100,8 @@ pub mod key {
     pub const K: i32 = 0x4B;
     pub const B: i32 = 0x42;
     pub const R: i32 = 0x52;
+    pub const SLASH: i32 = 0x2F;
+    pub const QUESTION: i32 = 0x3F;
     pub const ESCAPE: i32 = 0x0100_0000;
 }
 

@@ -477,6 +477,151 @@ pub fn run() -> ! {
         driver::visible(&QString::from("sidebar")) && driver::visible(&QString::from("sidebarRow")),
         "sidebar rows are back".to_string(),
     );
+
+    // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with Ctrl+B
+    // Outside the editor: clicking the toggle hides the sidebar, blurs the editor, and leaves
+    // focus on the toggle — the window shortcut still toggles.
+    let blurred_to_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    check(
+        "outside the editor the toggle holds focus and the sidebar is hidden",
+        blurred_to_toggle
+            && driver::focus_name().to_string() == "sidebarButton"
+            && !driver::visible(&QString::from("sidebar")),
+        format!(
+            "focus={} sidebar={}",
+            driver::focus_name(),
+            driver::visible(&QString::from("sidebar"))
+        ),
+    );
+    driver::press_key(key::B, modifier::CTRL);
+    driver::wait_ms(400);
+    check(
+        "ctrl+b outside the editor shows the sidebar again",
+        driver::visible(&QString::from("sidebar"))
+            && driver::focus_name().to_string() == "sidebarButton",
+        format!(
+            "sidebar={} focus={}",
+            driver::visible(&QString::from("sidebar")),
+            driver::focus_name()
+        ),
+    );
+
+    // Scenario: window-chrome / The top bar holds search and chrome only / Ctrl+K focuses search outside an editor
+    driver::press_key(key::K, modifier::CTRL);
+    driver::wait_ms(400);
+    shot("16c-search-from-toggle");
+    check(
+        "ctrl+k with focus on the sidebar toggle focuses search",
+        driver::focus_name().to_string() == "searchField",
+        format!("focus={}", driver::focus_name()),
+    );
+    // In a text entry `?` must not open help: the shortcut is disabled there, not merely ignored.
+    driver::press_key(key::QUESTION, modifier::SHIFT);
+    driver::wait_ms(300);
+    check(
+        "? in the search field does not open help",
+        !driver::visible(&QString::from("shortcutsContent"))
+            && driver::focus_name().to_string() == "searchField",
+        format!(
+            "help={} focus={}",
+            driver::visible(&QString::from("shortcutsContent")),
+            driver::focus_name()
+        ),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    driver::click_block(0);
+    driver::wait_ms(300);
+    check(
+        "the caret is back in a block editor after search",
+        driver::focus_name().to_string() == "blockEditor",
+        format!("focus={}", driver::focus_name()),
+    );
+
+    // Scenario: keyboard-shortcuts / Shortcuts help opens from the keyboard / Ctrl+/ opens help
+    // Scenario: keyboard-shortcuts / Help entries are grouped by context / Entries are grouped by context
+    driver::press_key(key::SLASH, modifier::CTRL);
+    driver::wait_ms(500);
+    shot("16d-shortcuts-help");
+    let group_first = driver::named_text(&QString::from("shortcutsGroup"), 0).to_string();
+    let group_second = driver::named_text(&QString::from("shortcutsGroup"), 1).to_string();
+    let group_third = driver::named_text(&QString::from("shortcutsGroup"), 2).to_string();
+    let group_fourth = driver::named_text(&QString::from("shortcutsGroup"), 3).to_string();
+    let first_key = driver::named_text(&QString::from("shortcutsKey"), 0).to_string();
+    let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 8).to_string();
+    let schedule_text = driver::named_text(&QString::from("shortcutsText"), 8).to_string();
+    let search_key = driver::named_text(&QString::from("shortcutsKey"), 13).to_string();
+    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 14).to_string();
+    let link_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
+    check(
+        "ctrl+/ opens the grouped shortcuts help from a block",
+        driver::visible(&QString::from("shortcutsContent"))
+            && driver::focus_name().to_string() == "shortcutsContent"
+            && group_first == "Global"
+            && group_second == "Editor"
+            && group_third == "Search"
+            && group_fourth == "Menus"
+            && first_key == "Ctrl+K"
+            && schedule_key == "Ctrl+Shift+S"
+            && schedule_text.contains("current block")
+            && search_key == "Ctrl+Enter in the search field"
+            && slash_key == "/"
+            && link_key == "[[",
+        format!(
+            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} search={search_key:?} menus={slash_key:?}/{link_key:?}",
+            driver::focus_name()
+        ),
+    );
+    // Scenario: keyboard-shortcuts / Escape closes help and returns focus / Escape returns focus
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(500);
+    check(
+        "escape closes help and returns focus to the block editor",
+        !driver::visible(&QString::from("shortcutsContent"))
+            && driver::focus_name().to_string() == "blockEditor",
+        format!(
+            "help={} focus={}",
+            driver::visible(&QString::from("shortcutsContent")),
+            driver::focus_name()
+        ),
+    );
+
+    let toggle_focus_again = driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    // Scenario: keyboard-shortcuts / Shortcuts help opens from the keyboard / ? opens help outside a text entry
+    driver::press_key(key::QUESTION, modifier::SHIFT);
+    driver::wait_ms(500);
+    shot("16e-shortcuts-help-question");
+    check(
+        "? outside a text entry opens help",
+        toggle_focus_again
+            && driver::visible(&QString::from("shortcutsContent"))
+            && driver::focus_name().to_string() == "shortcutsContent",
+        format!(
+            "focus={} help={}",
+            driver::focus_name(),
+            driver::visible(&QString::from("shortcutsContent"))
+        ),
+    );
+    // Scenario: keyboard-shortcuts / Escape closes help and returns focus / Escape returns focus
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(500);
+    check(
+        "escape from question-mark help returns focus to the toggle",
+        !driver::visible(&QString::from("shortcutsContent"))
+            && driver::focus_name().to_string() == "sidebarButton",
+        format!(
+            "help={} focus={}",
+            driver::visible(&QString::from("shortcutsContent")),
+            driver::focus_name()
+        ),
+    );
+    driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    driver::click_block(0);
+    driver::wait_ms(300);
+
     // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with the toggle
     let hidden_by_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
     driver::wait_ms(400);
@@ -751,6 +896,34 @@ pub fn run() -> ! {
             && !shown.contains('`'),
         format!("html={shown:?}"),
     );
+
+    // Scenario: window-chrome / The top bar holds search and chrome only / Ctrl+K focuses search outside an editor
+    // With the editor blurred onto the sidebar toggle, every block is at rest: Ctrl+K still
+    // has to reach the search field from the rendered blocks.
+    let toggle_blurred_all = driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    let rendered_before_search = driver::visible(&QString::from("blockRendered"))
+        && driver::focus_name().to_string() == "sidebarButton";
+    driver::press_key(key::K, modifier::CTRL);
+    driver::wait_ms(400);
+    shot("19b-search-from-rendered");
+    check(
+        "ctrl+k from a rendered block focuses search",
+        toggle_blurred_all
+            && rendered_before_search
+            && driver::focus_name().to_string() == "searchField"
+            && driver::visible(&QString::from("blockRendered")),
+        format!(
+            "before={rendered_before_search} focus={}",
+            driver::focus_name()
+        ),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    driver::click_block_at(elsewhere, 0.98);
+    driver::wait_ms(300);
 
     // And clicking it edits it again, at the caret the click landed on, marks intact.
     let raw_before = driver::editor_text(marked).to_string();
@@ -1464,6 +1637,30 @@ pub fn run() -> ! {
                 == "active",
         format!("focus={}", driver::focus_name()),
     );
+
+    // Scenario: window-chrome / The top bar holds search and chrome only / Ctrl+K focuses search outside an editor
+    driver::press_key(key::K, modifier::CTRL);
+    driver::wait_ms(400);
+    shot("30-settings-ctrlk");
+    check(
+        "ctrl+k in settings focuses search",
+        driver::visible(&QString::from("settingsPage"))
+            && driver::focus_name().to_string() == "searchField",
+        format!("focus={}", driver::focus_name()),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+
+    // Scenario: keyboard-shortcuts / The schedule shortcut needs a current block / No current block opens nothing
+    driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
+    driver::wait_ms(400);
+    check(
+        "ctrl+shift+s in settings opens no schedule picker",
+        !driver::visible(&QString::from("datePopupContent")),
+        format!("focus={}", driver::focus_name()),
+    );
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::wait_ms(300);
 
     let data_path = driver::journal_property(&QString::from("data_path")).to_string();
     check(
@@ -2717,22 +2914,73 @@ pub fn run() -> ! {
             .unwrap_or(false)
     };
 
+    // Scenario: remote-work / A journal day carries a remote flag / Mark a day
+    // Scenario: remote-work / The flag is set from the journal and the day page / From the day page
+    // Scenario: remote-work / The journal shows the current quarter / Current quarter
+    // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
+    // Scenario: remote-work / The journal shows the current quarter / Not on a page
+    // Mark today from its day page, where its Remote toggle is the only one on screen: the
+    // journal column is left scrolled at the board card's day, so the first toggle visible
+    // there is not reliably today's.
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     let marked = driver::click_named(&QString::from("remoteToggle"), 0);
     wait_until(remote_today);
+    let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
     driver::settle();
+    // The quarter's figures, worked out from the store rather than assumed: another written
+    // day in the same quarter (the board card's day, when it falls in this quarter) counts too.
+    let (expected_remote, expected_written) = {
+        let store = Store::open(root.join("lognotes.db")).expect("open the quarter store");
+        let start = chrono::NaiveDate::from_ymd_opt(year, u32::from((quarter - 1) * 3 + 1), 1)
+            .expect("the quarter's first day");
+        let mut written = 0;
+        let mut remote = 0;
+        for offset in 0..92 {
+            let date = start
+                .checked_add_days(chrono::Days::new(offset))
+                .expect("a day in the quarter")
+                .format("%Y-%m-%d")
+                .to_string();
+            let day = store.day(&date).expect("read a day in the quarter");
+            if day
+                .blocks
+                .iter()
+                .any(|block| !block.content.trim().is_empty())
+            {
+                written += 1;
+                if store.remote_on(&date).unwrap_or(false) {
+                    remote += 1;
+                }
+            }
+        }
+        (remote, written)
+    };
+    let expected_percent = if expected_written == 0 {
+        String::new()
+    } else {
+        format!(
+            "{:.2}%",
+            expected_remote as f64 * 100.0 / expected_written as f64
+        )
+    };
+    let expected_counts = format!("{expected_remote} of {expected_written} written days");
     let strip_label = driver::named_text(&QString::from("remoteStripLabel"), 0).to_string();
     let strip_percent = driver::named_text(&QString::from("remoteStripPercent"), 0).to_string();
     let strip_counts = driver::named_text(&QString::from("remoteStripCounts"), 0).to_string();
     check(
-        "marking today from the heading stores the flag and the strip shows the quarter",
+        "marking today stores the flag and the strip shows the quarter",
         marked
+            && strip_hidden_on_day_page
             && remote_today()
             && driver::visible(&QString::from("remoteToggle"))
             && strip_label == quarter_label
-            && strip_percent == "100.00%"
-            && strip_counts == "1 of 1 written days",
+            && strip_percent == expected_percent
+            && strip_counts == expected_counts,
         format!(
-            "marked={marked} remote={} toggle={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?}",
+            "marked={marked} remote={} toggle={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?}/{expected_counts:?}",
             remote_today(),
             driver::visible(&QString::from("remoteToggle"))
         ),
@@ -2742,14 +2990,113 @@ pub fn run() -> ! {
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::settle();
     let history_row = driver::named_text(&QString::from("remoteHistoryRow"), 0).to_string();
+    // Scenario: remote-work / Settings lists the quarter history / Quarter history
     check(
         "Settings lists the current quarter's remote share",
-        history_row.contains(&quarter_label) && history_row.contains("100.00%"),
+        history_row.contains(&quarter_label) && history_row.contains(&expected_percent),
         history_row.clone(),
+    );
+    // Scenario: remote-work / The keyboard toggles the day in view / Refusal in Settings
+    let remote_before_refusal = remote_today();
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    driver::wait_ms(400);
+    shot("35b-remote-settings-refusal");
+    check(
+        "ctrl+shift+r in settings refuses in the note line and changes nothing",
+        note().starts_with("could not toggle remote")
+            && note().contains("no journal day in view")
+            && remote_today() == remote_before_refusal,
+        format!(
+            "note={:?} remote={} before={remote_before_refusal}",
+            note(),
+            remote_today()
+        ),
+    );
+    check(
+        "the refusal is visible in settings",
+        driver::named_text(&QString::from("settingsNote"), 0)
+            .to_string()
+            .starts_with("could not toggle remote"),
+        format!(
+            "note={:?}",
+            driver::named_text(&QString::from("settingsNote"), 0).to_string()
+        ),
     );
     shot("35b-remote-settings");
     driver::close_settings();
     driver::settle();
+
+    // Blur the editor for good: Ctrl+K clears the caret's claim on focus, and the sidebar
+    // toggle then holds focus outside every editor (closing Settings alone hands focus back
+    // to the column's current editor). The current row is whichever block held the caret.
+    driver::press_key(key::K, modifier::CTRL);
+    driver::wait_ms(400);
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    let toggle_blurred = driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
+    let focus_without_editor = driver::focus_name().to_string();
+    let blurred_without_editor = toggle_blurred && focus_without_editor == "sidebarButton";
+
+    // Scenario: keyboard-shortcuts / The schedule shortcut needs a current block / Current block without an editor
+    driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
+    driver::wait_ms(400);
+    let picker_without_editor = driver::visible(&QString::from("datePopupContent"));
+    shot("35e-schedule-picker-no-editor");
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(400);
+    check(
+        "ctrl+shift+s without an editor opens the picker for the current block",
+        blurred_without_editor
+            && picker_without_editor
+            && !driver::visible(&QString::from("datePopupContent")),
+        format!(
+            "before={focus_without_editor:?} picker={picker_without_editor} open={} focus={}",
+            driver::visible(&QString::from("datePopupContent")),
+            driver::focus_name()
+        ),
+    );
+
+    // Scenario: remote-work / The keyboard toggles the day in view / From the journal without an editor
+    // Whichever written day flips is the current row's day; a second press flips it back.
+    let remote_flags = || {
+        let store = Store::open(root.join("lognotes.db")).expect("open the remote flags store");
+        let mut flags = Vec::new();
+        for page in store.journal_pages().expect("list the journal pages") {
+            if let Some(date) = &page.journal_date {
+                let remote = store.remote_on(date).unwrap_or(false);
+                flags.push((date.clone(), remote));
+            }
+        }
+        flags
+    };
+    let flags_before_toggle = remote_flags();
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| remote_flags() != flags_before_toggle);
+    driver::settle();
+    let flags_after_toggle = remote_flags();
+    let flipped = flags_before_toggle
+        .iter()
+        .filter(|(date, remote)| {
+            flags_after_toggle
+                .iter()
+                .find(|(after_date, _)| after_date == date)
+                .is_some_and(|(_, after_remote)| after_remote != remote)
+        })
+        .count();
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| remote_flags() == flags_before_toggle);
+    driver::settle();
+    check(
+        "ctrl+shift+r without an editor toggles the current journal day",
+        blurred_without_editor && flipped == 1 && remote_flags() == flags_before_toggle,
+        format!(
+            "before={focus_without_editor:?} flipped={flipped} restored={} flags={flags_after_toggle:?}",
+            remote_flags() == flags_before_toggle
+        ),
+    );
+    driver::click_named(&QString::from("sidebarButton"), 0);
+    driver::wait_ms(400);
 
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
@@ -2762,6 +3109,7 @@ pub fn run() -> ! {
                 && store.journal_page("2027-01-01").ok().flatten().is_none()
         })
         .unwrap_or(false);
+    // Scenario: remote-work / The flag is set from the journal and the day page / An empty day can be marked
     check(
         "an empty day can be marked without creating a page row",
         empty_marked
@@ -2781,9 +3129,11 @@ pub fn run() -> ! {
         &QString::from("export_to"),
         &QString::from(remote_export.to_string_lossy().as_ref()),
     );
-    wait_until(|| note().starts_with("Exported") || note().starts_with("could not"));
+    // Not a bare "could not": the refusal note above starts with those words already.
+    wait_until(|| note().starts_with("Exported") || note().starts_with("could not export"));
     let remote_file = remote_export.join(format!("journals/{}.md", today.replace('-', "_")));
     let exported = std::fs::read_to_string(&remote_file).unwrap_or_default();
+    // Scenario: markdown-portability / Remote days travel in the Markdown / Export a remote day
     check(
         "a remote day exports remote-work:: true as its first line",
         exported.starts_with("remote-work:: true\n"),
@@ -2794,9 +3144,15 @@ pub fn run() -> ! {
         ),
     );
 
+    // Open today so the block click lands in today, not in whichever day the column shows first.
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
+    // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
+    // Scenario: remote-work / The keyboard toggles the day in view / From a day page
+    // Scenario: remote-work / A journal day carries a remote flag / Unmark a day
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(|| !remote_today());
     driver::settle();
@@ -2811,8 +3167,9 @@ pub fn run() -> ! {
         &QString::from("import_from"),
         &QString::from(remote_export.to_string_lossy().as_ref()),
     );
-    wait_until(|| note().starts_with("Imported") || note().starts_with("could not"));
+    wait_until(|| note().starts_with("Imported") || note().starts_with("could not import"));
     wait_until(remote_today);
+    // Scenario: markdown-portability / Remote days travel in the Markdown / Import a remote day
     check(
         "importing the folder restores the day remote from the file",
         remote_today(),

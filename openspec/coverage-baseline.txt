@@ -62,11 +62,17 @@ markdown-portability / Export asks before replacing a folder's notes / Non-empty
 markdown-portability / Export asks before replacing a folder's notes / Export declined
 markdown-portability / Import mode is explicit / Cancel
 markdown-portability / Import and export report what moved / Success note
+markdown-portability / Remote days travel in the Markdown / Export a non-remote day
 
 # project-digest
 project-digest / The digest separates a living brief from a timeline / A new day
 project-digest / The digest separates a living brief from a timeline / Existing history
 project-digest / Consolidation is validated and reports its result / Failure
+
+# remote-work
+remote-work / A journal day carries a remote flag / A named page is not a workday
+remote-work / The flag is set from the journal and the day page / From the journal heading
+remote-work / The keyboard toggles the day in view / From a board
 
 # whiteboard-canvas
 whiteboard-canvas / A board opens on its canvas / Offline canvas

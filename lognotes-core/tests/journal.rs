@@ -466,6 +466,7 @@ fn quarter(store: &Store, year: i32, quarter: u8) -> Option<RemoteQuarter> {
         .find(|entry| entry.year == year && entry.quarter == quarter)
 }
 
+// Scenario: remote-work / A journal day carries a remote flag / Mark a day
 #[test]
 fn marking_a_day_remote_stays_outside_undo_and_writes_no_page() {
     let mut store = store();
@@ -490,6 +491,7 @@ fn marking_a_day_remote_stays_outside_undo_and_writes_no_page() {
     assert!(store.set_remote("13/04/2026", true).is_err());
 }
 
+// Scenario: remote-work / Only written days count / An empty day does not count
 #[test]
 fn an_empty_marked_day_counts_in_no_quarter() {
     let mut store = store();
@@ -502,6 +504,7 @@ fn an_empty_marked_day_counts_in_no_quarter() {
     );
 }
 
+// Scenario: remote-work / Only written days count / A whitespace block does not count
 #[test]
 fn a_whitespace_or_empty_day_is_not_written() {
     let mut store = store();
@@ -514,6 +517,7 @@ fn a_whitespace_or_empty_day_is_not_written() {
     assert!(store.remote_quarters().expect("quarters").is_empty());
 }
 
+// Scenario: remote-work / The remote share is per calendar quarter / Quarter boundaries
 #[test]
 fn quarters_follow_the_calendar() {
     assert_eq!(quarter_of("2026-03-31").expect("a date"), (2026, 1));
@@ -523,6 +527,8 @@ fn quarters_follow_the_calendar() {
     assert!(quarter_of("2026-4-1").is_err());
 }
 
+// Scenario: remote-work / Only written days count / A written day counts
+// Scenario: remote-work / The remote share is per calendar quarter / Two decimals
 #[test]
 fn two_remote_days_of_three_round_to_two_decimals() {
     let mut store = store();
@@ -537,6 +543,7 @@ fn two_remote_days_of_three_round_to_two_decimals() {
     assert_eq!(q1.percent().as_deref(), Some("66.67"));
 }
 
+// Scenario: remote-work / The remote share is per calendar quarter / Unmarked written days are not remote
 #[test]
 fn unmarked_written_days_count_as_not_remote() {
     let mut store = store();
@@ -550,6 +557,7 @@ fn unmarked_written_days_count_as_not_remote() {
     assert_eq!(q2.percent().as_deref(), Some("33.33"));
 }
 
+// Scenario: remote-work / The remote share is per calendar quarter / No written days
 #[test]
 fn a_quarter_with_no_written_days_has_no_percentage() {
     let q = RemoteQuarter {
@@ -562,6 +570,8 @@ fn a_quarter_with_no_written_days_has_no_percentage() {
     assert_eq!(q.percent(), None);
 }
 
+// Scenario: remote-work / Settings lists the quarter history / Quarter history
+// Scenario: remote-work / Settings lists the quarter history / A quarter with no data is omitted
 #[test]
 fn quarters_with_written_days_come_newest_first() {
     let mut store = store();

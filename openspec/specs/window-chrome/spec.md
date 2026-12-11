@@ -82,7 +82,9 @@ while the window is maximized.
 The top bar SHALL hold the wordmark, the sidebar toggle, the search field, and - on Windows - the
 window controls, and no other commands. The search field SHALL extend from the wordmark to the
 window controls, and the window controls SHALL NOT push it below the width its placeholder needs at
-the default window size.
+the default window size. `Ctrl+K` SHALL focus the search field from anywhere in the window —
+a rendered block, the page header, the sidebar, or Settings included — except where the embedded
+board canvas holds keyboard focus and its web content takes the key.
 
 #### Scenario: Search reaches the window controls
 
@@ -94,3 +96,9 @@ the default window size.
 
 - **WHEN** the window is at its default size
 - **THEN** the search field shows its full placeholder without clipping
+
+#### Scenario: Ctrl+K focuses search outside an editor
+
+- **WHEN** the user presses `Ctrl+K` with focus outside a block editor, on a rendered block or in
+  Settings among other places
+- **THEN** the search field takes focus

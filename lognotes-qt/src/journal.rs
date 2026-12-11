@@ -463,6 +463,11 @@ pub mod qobject {
         #[qinvokable]
         fn set_remote(self: Pin<&mut Self>, date: &QString, remote: bool);
 
+        /// Put a line in the note line without going to the worker: the same surface a refused
+        /// rename answers on, for a refusal QML can state itself.
+        #[qinvokable]
+        fn show_note(self: Pin<&mut Self>, text: &QString);
+
         #[qinvokable]
         fn undo(self: Pin<&mut Self>);
 
@@ -1654,6 +1659,13 @@ impl qobject::Journal {
         }
         self.as_mut()
             .dispatch(Some(Command::SetRemote { date, remote }));
+    }
+
+    fn show_note(mut self: Pin<&mut Self>, text: &QString) {
+        let text = text.to_string();
+        if !text.is_empty() {
+            self.as_mut().set_note(QString::from(text.as_str()));
+        }
     }
 
     /// Called on the GUI thread when a search answer arrives.
