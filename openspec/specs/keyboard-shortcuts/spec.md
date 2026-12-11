@@ -74,9 +74,11 @@ current block row in view (Settings included) it SHALL open nothing and schedule
 
 `Ctrl+.` SHALL toggle the fold of a valid current block row — the live editing row, or the current
 row when no editor is focused — and SHALL NOT invent a target row. It SHALL stand down behind a
-modal dialog, and SHALL NOT fold in Settings, on the board, in the search results, or while a text
-field holds focus. With no valid row, or on a leaf, it SHALL change no data and refuse in the note
-line.
+modal dialog, and SHALL NOT fold in Settings, in the search results, or while a text field holds
+focus. On the board, with no valid row, or on a leaf, it SHALL change no data and refuse in the
+note line — except where the embedded board canvas holds keyboard focus and its web content takes
+the key before QML sees it, where the press is silent and no refusal is shown (the documented
+board-canvas limitation).
 
 #### Scenario: Fold without an editor
 

@@ -581,9 +581,10 @@ dependency; it is shipped beside the app because the MCP configuration points at
 - `cursorPosition` from QML is a UTF-16 offset while the core splits at UTF-8 byte boundaries; they agree
   for BMP text and diverge for characters outside it (emoji), where a split lands on the nearest boundary.
 - While keyboard focus is inside the board canvas, the embedded web view's page may take the key event
-  before QML does, so the window shortcuts (`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+R`, `Ctrl+/`) may not reach
-  the shell until focus leaves the canvas. The canvas keeps its own keys and undo; reaching the shell
-  shortcuts from the canvas would mean teaching the bundle to forward them, which this change does not do.
+  before QML does, so the window shortcuts (`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+R`, `Ctrl+/`, `Ctrl+.`)
+  may not reach the shell until focus leaves the canvas. The canvas keeps its own keys and undo;
+  reaching the shell shortcuts from the canvas would mean teaching the bundle to forward them, which
+  this change does not do.
 
 ## Live testing
 
