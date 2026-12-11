@@ -1,6 +1,7 @@
 #include <lognotes-qt/driver_shim.h>
 
 #include <QAbstractItemModel>
+#include <QAccessible>
 #include <QMetaObject>
 #include <QDebug>
 #include <QCoreApplication>
@@ -448,6 +449,14 @@ bool lognotes_journal_ready() {
     return model && model->property("ready").toBool();
 }
 
+bool lognotes_apply_note_size(int size) {
+    auto* model = journal_model();
+    if (!model) {
+        return false;
+    }
+    return QMetaObject::invokeMethod(model, "apply_note_size", Q_ARG(int, size));
+}
+
 bool lognotes_call_journal(const QString& method, const QString& argument) {
     auto* model = journal_model();
     if (!model) {
@@ -495,6 +504,98 @@ QString lognotes_named_string(const QString& name, const QString& property) {
         return QString();
     }
     return view->property(property.toUtf8().constData()).toString();
+}
+
+namespace {
+QString accessible_fact(QQuickItem* item, const QString& what) {
+    if (!item) {
+        return QStringLiteral("<no item>");
+    }
+    QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(item);
+    if (!iface) {
+        return QStringLiteral("<no interface>");
+    }
+    if (what == QLatin1String("name")) {
+        return iface->text(QAccessible::Name);
+    }
+    if (what == QLatin1String("role")) {
+        return QString::number(static_cast<int>(iface->role()));
+    }
+    const QAccessible::State state = iface->state();
+    if (what == QLatin1String("disabled")) {
+        return state.disabled ? QStringLiteral("true") : QStringLiteral("false");
+    }
+    if (what == QLatin1String("focusable")) {
+        return state.focusable ? QStringLiteral("true") : QStringLiteral("false");
+    }
+    if (what == QLatin1String("checked")) {
+        return state.checked ? QStringLiteral("true") : QStringLiteral("false");
+    }
+    if (what == QLatin1String("selected")) {
+        return state.selected ? QStringLiteral("true") : QStringLiteral("false");
+    }
+    return QStringLiteral("<unknown fact>");
+}
+
+QQuickItem* visible_named(const QString& name, int index) {
+    if (!g_root) {
+        return nullptr;
+    }
+    QList<QQuickItem*> matches;
+    collect_named(window()->contentItem(), name, matches);
+    return index >= 0 && index < matches.size() ? matches.at(index) : nullptr;
+}
+} // namespace
+
+QString lognotes_focus_property(const QString& property) {
+    auto* w = window();
+    if (!w || !w->activeFocusItem()) {
+        return QStringLiteral("<no focus>");
+    }
+    return w->activeFocusItem()
+        ->property(property.toUtf8().constData())
+        .toString();
+}
+
+QString lognotes_named_property(const QString& name, const QString& property) {
+    auto* item = visible_named(name, 0);
+    if (!item) {
+        return QString();
+    }
+    return item->property(property.toUtf8().constData()).toString();
+}
+
+QString lognotes_accessible(const QString& name, int index, const QString& what) {
+    return accessible_fact(visible_named(name, index), what);
+}
+
+QString lognotes_focus_accessible(const QString& what) {
+    auto* w = window();
+    return accessible_fact(w ? w->activeFocusItem() : nullptr, what);
+}
+
+int lognotes_block_font_size(int index) {
+    const auto rows = block_rows();
+    if (index < 0 || index >= rows.size()) {
+        return -1;
+    }
+    auto* editor = editor_of(rows.at(index));
+    return editor ? editor->property("font").value<QFont>().pixelSize() : -1;
+}
+
+int lognotes_rendered_font_size(int index) {
+    const auto rows = block_rows();
+    if (index < 0 || index >= rows.size()) {
+        return -1;
+    }
+    QList<QQuickItem*> rendered;
+    collect_any(rows.at(index), QStringLiteral("blockRendered"), rendered);
+    return rendered.isEmpty() ? -1 : rendered.first()->property("font").value<QFont>().pixelSize();
+}
+
+int lognotes_named_font_size(const QString& name, int index) {
+    auto* item = visible_named(name, index);
+    return item ? item->property("font").value<QFont>().pixelSize() : -1;
 }
 
 QString lognotes_named_size(const QString& name) {

@@ -25,8 +25,9 @@ pub use board::{Board, CardBlock, EMPTY_DOCUMENT};
 pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};
 pub use model::{
-    AgendaRow, BlockHit, BlockRow, CompletionMatches, JournalDay, Marker, NewBlock, Page, PageKind,
-    ReferenceKind, ReferenceRow, RemoteQuarter, Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRow, CompletionMatches, JournalDay, Marker, NOTE_SIZE_DEFAULT,
+    NOTE_SIZE_MAX, NOTE_SIZE_MIN, NewBlock, Page, PageKind, ReferenceKind, ReferenceRow,
+    RemoteQuarter, Renamed, SearchResults, note_size_from_setting,
 };
 pub use order::key_between;
 pub use project::{

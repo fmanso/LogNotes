@@ -100,6 +100,9 @@ double lognotes_scroll_y(const QString& name);
 // Whether the journal model reports itself ready.
 bool lognotes_journal_ready();
 
+// Calls `apply_note_size` on the journal model, the Settings size row's action, without clicking.
+bool lognotes_apply_note_size(int size);
+
 // Calls an invokable on the journal model with one string argument — what the settings page's file
 // dialogs do once they return. A native folder dialog cannot be driven headlessly, so the step after it
 // is driven here instead.
@@ -116,6 +119,27 @@ bool lognotes_set_agent_busy(bool busy);
 bool lognotes_close_settings();
 bool lognotes_run_web(const QString& script);
 QString lognotes_named_string(const QString& name, const QString& property);
+
+// Any property of the current keyboard-focus item, as text: whether the focus ring is the theme one,
+// and which control holds the caret.
+QString lognotes_focus_property(const QString& property);
+
+// Any property of the first visible item with this objectName, as text.
+QString lognotes_named_property(const QString& name, const QString& property);
+
+// An accessible fact about the first visible item with this objectName: "name", "role", "disabled",
+// "focusable", "checked" or "selected". "<no interface>" when Qt exposes none.
+QString lognotes_accessible(const QString& name, int index, const QString& what);
+
+// An accessible fact about the current keyboard-focus item, same vocabulary.
+QString lognotes_focus_accessible(const QString& what);
+
+// Pixel size of the index-th block row's editor font, and of its rendered view. -1 when absent.
+int lognotes_block_font_size(int index);
+int lognotes_rendered_font_size(int index);
+
+// Pixel size of the first visible item with this objectName, read from its `font`.
+int lognotes_named_font_size(const QString& name, int index);
 
 // Size ("<width>x<height>") of the first visible item with this objectName, or empty. Delegate
 // items are not QObject children findChild can reach, so a delegate's size is read through the

@@ -68,6 +68,10 @@ application small enough to fully own and trim.
   leaves a task rather than the letters. Each one is a single undo.
 - **A shell you can work from.** A bar with a search field, a way back to the journal, and a light/dark theme
   switch that is remembered; a sidebar of the pages you starred and the ones you opened most recently.
+- **Reachable and readable.** Every custom control carries an accessible name and role, the shell controls
+  join the Tab chain and activate with Enter or Space with a visible focus ring, and the note text size is
+  chosen in Settings from 12 to 24 and remembered. The coverage is the properties and the keyboard path;
+  no screen-reader run is claimed.
 - **Boards.** A named page can be a canvas, drawn with the embedded Excalidraw editor: shapes, freehand,
   text, sticky notes, frames, arrows, pan, zoom, selection, and its own undo. A block can be placed as a
   read-only card, as many times as wanted; clicking a card opens the block's page or day with the caret in

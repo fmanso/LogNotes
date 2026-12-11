@@ -174,6 +174,8 @@ pub mod qobject {
         #[qproperty(QString, theme)]
         /// The note font's family, from the store's settings; empty means the app default.
         #[qproperty(QString, font_family)]
+        /// The note text size in DIP, from the store's settings; 12 to 24, default 16.
+        #[qproperty(i32, note_size)]
         #[qproperty(QString, view)]
         /// The query the full results in view answer; empty outside search.
         #[qproperty(QString, view_query)]
@@ -489,6 +491,10 @@ pub mod qobject {
         #[qinvokable]
         fn apply_font_family(self: Pin<&mut Self>, name: &QString);
 
+        /// Choose the size the note text is set in, from 12 to 24 DIP, and remember it.
+        #[qinvokable]
+        fn apply_note_size(self: Pin<&mut Self>, size: i32);
+
         /// Show every match for `query`, in the column area — what the preview's "all results" row
         /// opens.
         #[qinvokable]
@@ -626,6 +632,8 @@ pub struct JournalRust {
     theme: QString,
     /// The note font's family, from the store's settings; empty means the app default.
     font_family: QString,
+    /// The note text size in DIP, from the store's settings.
+    note_size: i32,
     /// Which view the rows describe: "journal", "page", "board" or "search".
     view: QString,
     /// The query the full results in view answer; empty outside search.
@@ -724,6 +732,9 @@ enum Command {
     },
     SetFontFamily {
         name: String,
+    },
+    SetNoteSize {
+        size: u32,
     },
     SetFavourite {
         name: String,
@@ -912,6 +923,8 @@ struct Outcome {
     theme: String,
     /// The note font's family, from the store's settings; empty means the app default.
     font_family: String,
+    /// The note text size in DIP, from the store's settings.
+    note_size: u32,
     /// Which view these rows describe: "journal", "page", "board" or "search".
     view: &'static str,
     /// The board document, when this snapshot is a board.
@@ -1785,6 +1798,27 @@ impl qobject::Journal {
         });
     }
 
+    fn apply_note_size(mut self: Pin<&mut Self>, size: i32) {
+        let bounded = lognotes_core::note_size_from_setting(Some(&size.to_string())) as i32;
+        // Show it at once; the write only has to reach the store before the next launch.
+        self.as_mut().set_note_size(bounded);
+
+        let dates = self.dates.clone();
+        if dates.is_empty() || self.worker.is_none() {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        let mode = self.mode.clone();
+        self.send(Job::Run {
+            command: Some(Command::SetNoteSize {
+                size: bounded as u32,
+            }),
+            dates,
+            mode,
+            queue,
+        });
+    }
+
     fn toggle_favourite(mut self: Pin<&mut Self>, name: &QString, favourite: bool) {
         let name = name.to_string();
         if name.trim().is_empty() {
@@ -1978,6 +2012,7 @@ impl qobject::Journal {
                 .set_theme(QString::from(outcome.theme.as_str()));
             self.as_mut()
                 .set_font_family(QString::from(outcome.font_family.as_str()));
+            self.as_mut().set_note_size(outcome.note_size as i32);
             self.as_mut().set_view(QString::from("board"));
             self.as_mut().set_board(QString::from(document.as_str()));
             self.as_mut().set_page_favourite(outcome.page_favourite);
@@ -2037,6 +2072,7 @@ impl qobject::Journal {
                     .set_theme(QString::from(outcome.theme.as_str()));
                 self.as_mut()
                     .set_font_family(QString::from(outcome.font_family.as_str()));
+                self.as_mut().set_note_size(outcome.note_size as i32);
                 self.as_mut().set_view(QString::from(outcome.view));
                 self.as_mut().set_page_favourite(outcome.page_favourite);
                 self.as_mut().set_page_linked(
@@ -2094,6 +2130,7 @@ impl qobject::Journal {
             .set_theme(QString::from(outcome.theme.as_str()));
         self.as_mut()
             .set_font_family(QString::from(outcome.font_family.as_str()));
+        self.as_mut().set_note_size(outcome.note_size as i32);
         self.as_mut().set_view(QString::from(outcome.view));
         self.as_mut().set_page_favourite(outcome.page_favourite);
         self.as_mut().set_page_linked(0);
@@ -2223,6 +2260,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 sidebar: "{\"favourites\":[],\"recent\":[]}".to_string(),
                                 theme: "light".to_string(),
                                 font_family: String::new(),
+                                note_size: lognotes_core::NOTE_SIZE_DEFAULT,
                                 view: "journal",
                                 board: None,
                                 search_rows: Vec::new(),
@@ -2605,6 +2643,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         sidebar: sidebar_json(store),
                         theme: theme_name(store),
                         font_family: font_family_name(store),
+                        note_size: note_size_value(store),
                         view: "journal",
                         board: None,
                         search_rows: Vec::new(),
@@ -2692,6 +2731,7 @@ fn failed_outcome(error: String) -> Outcome {
         sidebar: "{\"favourites\":[],\"recent\":[]}".to_string(),
         theme: "light".to_string(),
         font_family: String::new(),
+        note_size: lognotes_core::NOTE_SIZE_DEFAULT,
         view: "journal",
         board: None,
         search_rows: Vec::new(),
@@ -2730,6 +2770,9 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
         }
         Command::SetTheme { name } => store.set_setting("theme", &name).map_err(fail),
         Command::SetFontFamily { name } => store.set_setting("font_family", &name).map_err(fail),
+        Command::SetNoteSize { size } => store
+            .set_setting("note_size", &size.to_string())
+            .map_err(fail),
         Command::SetFavourite { name, favourite } => {
             let page = store.ensure_page(&name).map_err(fail)?;
             store.set_favourite(page, favourite).map_err(fail)
@@ -2868,6 +2911,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         sidebar: sidebar_json(store),
         theme: theme_name(store),
         font_family: font_family_name(store),
+        note_size: note_size_value(store),
         view: "search",
         board: None,
         search_rows: rows,
@@ -2985,6 +3029,7 @@ fn snapshot(
             sidebar: sidebar_json(store),
             theme: theme.to_string(),
             font_family: font_family_name(store),
+            note_size: note_size_value(store),
             ready: true,
             can_undo: store.can_undo(),
             can_redo: store.can_redo(),
@@ -3026,6 +3071,7 @@ fn snapshot(
         sidebar: sidebar_json(store),
         theme: theme.to_string(),
         font_family: font_family_name(store),
+        note_size: note_size_value(store),
         view: "journal",
         board: None,
         search_rows: Vec::new(),
@@ -3145,6 +3191,7 @@ fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
         sidebar: sidebar_json(store),
         theme: theme.to_string(),
         font_family: font_family_name(store),
+        note_size: note_size_value(store),
         view: "board",
         board: Some(board),
         search_rows: Vec::new(),
@@ -3476,6 +3523,11 @@ fn font_family_name(store: &Store) -> String {
         .unwrap_or_default()
 }
 
+/// The stored note size, bounded to what Settings offers and defaulting to 16.
+fn note_size_value(store: &Store) -> u32 {
+    lognotes_core::note_size_from_setting(store.setting("note_size").ok().flatten().as_deref())
+}
+
 /// The current quarter and every quarter with written days, newest first. The current quarter is always
 /// present, with zero counts when it has no written days, so the strip has something to show.
 fn remote_summary(store: &Store) -> (RemoteQuarter, Vec<RemoteQuarter>) {
@@ -3729,6 +3781,24 @@ mod tests {
 
     fn session() -> Store {
         Store::open_in_memory().expect("in-memory store")
+    }
+
+    #[test]
+    fn a_snapshot_reads_the_stored_note_size() {
+        // Scenario: accessibility / Note text scales / The size is remembered
+        let mut store = session();
+        let mut diagrams = Diagrams::default();
+        let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, "light");
+        assert_eq!(outcome.note_size, lognotes_core::NOTE_SIZE_DEFAULT);
+
+        store
+            .set_setting("note_size", "22")
+            .expect("write the size");
+        let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, "light");
+        assert_eq!(
+            outcome.note_size, 22,
+            "the snapshot carries the stored size"
+        );
     }
 
     #[test]

@@ -40,10 +40,16 @@ diagrams — and the block you are typing in stays plain text.
   and block text, `Ctrl+Enter` opens every match in a full results view. `Ctrl+/` (or `?` outside a text
   field) lists the shortcuts.
 - **A shell you can work from.** The top bar keeps the wordmark, sidebar toggle, and search; Windows adds
-  its window controls. The sidebar pins Journal, New board, Go to date, and Settings above scrollable
-  Favourites and Recent, with the theme toggle at its foot. Named pages share a header with the title,
-  star, page menu, and Outline/Board switch. Boards also have Block +. Settings → About names the build
-  version and platform. The note font is remembered too.
+  its window controls. The sidebar pins Journal, Back, Forward, New board, Go to date, and Settings above
+  scrollable Favourites and Recent, with the theme toggle at its foot. Named pages share a header with the
+  title, star, page menu, and Outline/Board switch. Boards also have Block +. Settings → About names the
+  build version and platform. The note font and the note text size (12–24) are remembered too.
+- **A shell you can work from the keyboard.** Every custom control has a written accessible name and a
+  role: the star, the page menu, the marker and fold controls, the Outline/Board switch, the sidebar rows,
+  the date cells and the window controls. The star, page menu, view switch and pinned sidebar controls are
+  in the Tab chain, activate with Enter or Space, and show a theme-accent focus ring; the collections are
+  one Tab station with Up/Down. Tab inside a block still indents, so the route out is `Ctrl+K` then Tab.
+  These are the properties and the real keyboard path, not a screen-reader run.
 - **One local file.** Notes live in a single SQLite database; the app works fully offline, with no account.
 - **A memory for local agents.** While LogNotes is running, a loopback-only MCP bridge lets a coding agent
   read project context and write one project digest plus its tasks. The digest is a clearly marked section
