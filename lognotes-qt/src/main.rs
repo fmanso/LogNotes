@@ -48,6 +48,12 @@ fn main() {
         if args.iter().any(|argument| argument == "--livetest-scroll") {
             livetest::run_scroll();
         }
+        if args
+            .iter()
+            .any(|argument| argument == "--livetest-navigation")
+        {
+            livetest::run_navigation();
+        }
     }
 
     let path = database_path();

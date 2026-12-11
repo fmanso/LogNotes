@@ -18,7 +18,7 @@ jobs:
     name: Window scenario
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -61,11 +61,15 @@ jobs:
         run: |
           xvfb-run -a --server-args="-screen 0 1600x1200x24" \
             cargo run -p lognotes-qt --features driver -- --livetest
+          xvfb-run -a --server-args="-screen 0 1600x1200x24" \
+            cargo run -p lognotes-qt --features driver -- --livetest-navigation
 
       - name: Screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: livetest-screenshots
-          path: ${{ runner.temp }}/lognotes-livetest
+          path: |
+            ${{ runner.temp }}/lognotes-livetest
+            ${{ runner.temp }}/lognotes-livetest-navigation
           if-no-files-found: warn

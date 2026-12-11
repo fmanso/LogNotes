@@ -685,16 +685,16 @@ pub fn run() -> ! {
     let group_third = driver::named_text(&QString::from("shortcutsGroup"), 2).to_string();
     let group_fourth = driver::named_text(&QString::from("shortcutsGroup"), 3).to_string();
     let first_key = driver::named_text(&QString::from("shortcutsKey"), 0).to_string();
-    let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 8).to_string();
-    let schedule_text = driver::named_text(&QString::from("shortcutsText"), 8).to_string();
-    let fold_key = driver::named_text(&QString::from("shortcutsKey"), 13).to_string();
-    let search_key = driver::named_text(&QString::from("shortcutsKey"), 14).to_string();
-    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
-    let link_key = driver::named_text(&QString::from("shortcutsKey"), 16).to_string();
-    let tag_key = driver::named_text(&QString::from("shortcutsKey"), 17).to_string();
-    let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
-    let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
-    let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 20).to_string();
+    let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 10).to_string();
+    let schedule_text = driver::named_text(&QString::from("shortcutsText"), 10).to_string();
+    let fold_key = driver::named_text(&QString::from("shortcutsKey"), 15).to_string();
+    let search_key = driver::named_text(&QString::from("shortcutsKey"), 16).to_string();
+    let slash_key = driver::named_text(&QString::from("shortcutsKey"), 17).to_string();
+    let link_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
+    let tag_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
+    let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 20).to_string();
+    let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 21).to_string();
+    let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 22).to_string();
     check(
         "ctrl+/ opens the grouped shortcuts help from a block",
         driver::visible(&QString::from("shortcutsContent"))
@@ -4404,4 +4404,672 @@ pub fn run_error() -> ! {
         shot.display()
     );
     std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+/// A fresh window and store for the navigation-history scenarios: session back and forward, what counts
+/// as a step, the flush on leave, and the caret on return. Reached with `--livetest-navigation`.
+pub fn run_navigation() -> ! {
+    let root = std::env::temp_dir().join("lognotes-livetest-navigation");
+    let shots = root.join("shots");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&shots).expect("create the navigation directory");
+    let database = root.join("lognotes.db");
+
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let (doomed_target, fold_parent, canvas_block) = {
+        let mut store = Store::open(&database).expect("seed the navigation store");
+        let journal = store.ensure_journal_page(&today).expect("today");
+        store
+            .insert_block(journal, None, "journal origin")
+            .expect("a journal block");
+        store
+            .insert_block(journal, None, "to [[Nav A]]")
+            .expect("the journal link");
+        for index in 0..60 {
+            store
+                .insert_block(journal, None, &format!("journal filler {index}"))
+                .expect("a filler block");
+        }
+
+        let page = store.ensure_page("Nav A").expect("page A");
+        store.insert_block(page, None, "alpha origin").expect("A0");
+        store.insert_block(page, None, "[[Nav B]]").expect("A1");
+        store.insert_block(page, None, "alpha tail").expect("A2");
+        store
+            .insert_block(page, None, "[[Board Trip]]")
+            .expect("A3");
+
+        let page = store.ensure_page("Nav B").expect("page B");
+        store.insert_block(page, None, "beta origin").expect("B0");
+        store.insert_block(page, None, "[[Nav C]]").expect("B1");
+        store.insert_block(page, None, "[[Nav D]]").expect("B2");
+
+        let page = store.ensure_page("Nav C").expect("page C");
+        store.insert_block(page, None, "gamma origin").expect("C0");
+
+        let page = store.ensure_page("Nav D").expect("page D");
+        store.insert_block(page, None, "delta origin").expect("D0");
+
+        let page = store.ensure_page("Doomed").expect("the doomed page");
+        store
+            .insert_block(page, None, "doomed first")
+            .expect("the surviving block");
+        let doomed_target = store
+            .insert_block(page, None, "doomed target")
+            .expect("the block that disappears");
+
+        let page = store.ensure_page("Fold Parent").expect("the folded page");
+        let parent = store
+            .insert_block(page, None, "fold parent")
+            .expect("the parent");
+        let child = store
+            .insert_block(page, None, "fold child")
+            .expect("the child");
+        store.indent(child).expect("indent the child");
+
+        store.create_board("Board Trip").expect("the board");
+        let source = store.ensure_page("Card Source").expect("the card's page");
+        let canvas_block = store
+            .insert_block(source, None, "canvas target")
+            .expect("the card's block");
+
+        (doomed_target, parent, canvas_block)
+    };
+    crate::journal::set_database_path(database.clone());
+
+    let _app = QGuiApplication::new();
+    let mut engine = QQmlApplicationEngine::new();
+    let attached = match engine.as_mut() {
+        Some(mut engine) => {
+            engine.as_mut().load(&QUrl::from(MAIN_QML));
+            driver::wait_ms(900);
+            driver::attach(&engine)
+        }
+        None => false,
+    };
+    assert!(attached, "the QML window did not load");
+
+    let mut failures = 0u32;
+    let mut check = |label: &str, ok: bool, detail: String| {
+        println!("{} {label}: {detail}", if ok { "PASS" } else { "FAIL" });
+        if !ok {
+            failures += 1;
+        }
+    };
+    let shot = |name: &str| {
+        let path = shots.join(format!("{name}.png"));
+        let saved = driver::save_png(&QString::from(path.to_string_lossy().as_ref()));
+        println!(
+            "shot {name}: {} ({})",
+            if saved { "ok" } else { "FAILED" },
+            path.display()
+        );
+    };
+    let view = || driver::journal_property(&QString::from("view")).to_string();
+    let page = || driver::journal_property(&QString::from("page_name")).to_string();
+    let can_back = || driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoBack"));
+    let can_forward =
+        || driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoForward"));
+    let back = || driver::press_key(key::LEFT, modifier::ALT);
+    let forward = || driver::press_key(key::RIGHT, modifier::ALT);
+    let wait_view = |wanted: &str| {
+        wait_until(|| driver::journal_property(&QString::from("view")).to_string() == wanted)
+    };
+    let wait_page = |wanted: &str| {
+        wait_until(|| driver::journal_property(&QString::from("page_name")).to_string() == wanted)
+    };
+
+    shot("01-navigation-open");
+    // Scenario: navigation-history / History is session state with a fixed cap / A new launch starts empty
+    check(
+        "the navigation scenario starts in the journal with empty history",
+        view() == "journal"
+            && !can_back()
+            && !can_forward()
+            && !driver::named_bool(&QString::from("backButton"), &QString::from("enabled"))
+            && !driver::named_bool(&QString::from("forwardButton"), &QString::from("enabled")),
+        format!(
+            "view={} back={} forward={}",
+            view(),
+            can_back(),
+            can_forward()
+        ),
+    );
+
+    // Scenario: navigation-history / A destination change is the only history step / Back at the origin is a no-op
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::type_text(&QString::from(" kept"));
+    let typed = driver::editor_text(0).to_string();
+    // Scenario: keyboard-shortcuts / Back and Forward are window shortcuts / Alt+Left works inside an editor
+    back();
+    driver::wait_ms(150);
+    check(
+        "Back at the origin keeps focus and text",
+        view() == "journal"
+            && driver::focus_name().to_string() == "blockEditor"
+            && typed.ends_with(" kept")
+            && driver::editor_text(0).to_string() == typed,
+        format!(
+            "view={} focus={} editor={:?}",
+            view(),
+            driver::focus_name(),
+            driver::editor_text(0).to_string()
+        ),
+    );
+    driver::settle();
+
+    let journal_to_page = driver::click_link(1);
+    wait_page("Nav A");
+    driver::settle();
+    check(
+        "a journal link opens its page and records the journal",
+        journal_to_page && view() == "page" && page() == "Nav A" && can_back() && !can_forward(),
+        format!(
+            "clicked={journal_to_page} view={} page={} back={}",
+            view(),
+            page(),
+            can_back()
+        ),
+    );
+
+    // Put the caret on A's last block, so returning to A can prove it lands there rather than on row 0.
+    driver::click_block(2);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::click_link(1);
+    wait_page("Nav B");
+    driver::settle();
+    driver::click_link(1);
+    wait_page("Nav C");
+    driver::settle();
+    shot("02-navigation-c");
+
+    back();
+    wait_page("Nav B");
+    driver::settle();
+    back();
+    wait_page("Nav A");
+    driver::settle();
+    // Scenario: navigation-history / An entry restores its destination and caret / Back returns to the origin block
+    check(
+        "Back returns to the origin block",
+        view() == "page"
+            && page() == "Nav A"
+            && driver::focus_name().to_string() == "blockEditor"
+            && driver::editor_text(2).to_string() == "alpha tail",
+        format!(
+            "view={} page={} focus={} editor={:?}",
+            view(),
+            page(),
+            driver::focus_name(),
+            driver::editor_text(2).to_string()
+        ),
+    );
+
+    forward();
+    wait_page("Nav B");
+    driver::settle();
+    forward();
+    wait_page("Nav C");
+    driver::settle();
+    // Scenario: navigation-history / An entry restores its destination and caret / A chain walks back and forward
+    check(
+        "Back twice and Forward twice walk B, A, B, C",
+        page() == "Nav C" && view() == "page",
+        format!("view={} page={}", view(), page()),
+    );
+
+    back();
+    wait_page("Nav B");
+    driver::settle();
+    let to_d = driver::click_link(2);
+    wait_page("Nav D");
+    driver::settle();
+    // Scenario: navigation-history / A destination change is the only history step / A new navigation clears Forward
+    check(
+        "a new navigation clears Forward, so it becomes a no-op",
+        to_d && page() == "Nav D" && !can_forward(),
+        format!("to_d={to_d} page={} forward={}", page(), can_forward()),
+    );
+    forward();
+    driver::wait_ms(200);
+    check(
+        "Forward after the new navigation leaves the view alone",
+        page() == "Nav D" && view() == "page",
+        format!("view={} page={}", view(), page()),
+    );
+
+    // Scenario: sidebar-navigation / The pinned destinations include Back and Forward / The controls follow their stacks
+    check(
+        "the sidebar Back and Forward follow the stacks",
+        driver::named_bool(&QString::from("backButton"), &QString::from("enabled"))
+            && !driver::named_bool(&QString::from("forwardButton"), &QString::from("enabled")),
+        format!(
+            "back={} forward={}",
+            driver::named_bool(&QString::from("backButton"), &QString::from("enabled")),
+            driver::named_bool(&QString::from("forwardButton"), &QString::from("enabled"))
+        ),
+    );
+    let click_back = driver::click_named(&QString::from("backButton"), 0);
+    wait_page("Nav B");
+    driver::settle();
+    // Scenario: sidebar-navigation / The pinned destinations include Back and Forward / The Back control matches the shortcut
+    check(
+        "the Back control does what Alt+Left does",
+        click_back && page() == "Nav B" && can_forward(),
+        format!(
+            "clicked={click_back} page={} forward={}",
+            page(),
+            can_forward()
+        ),
+    );
+    let click_forward = driver::click_named(&QString::from("forwardButton"), 0);
+    wait_page("Nav D");
+    driver::settle();
+    check(
+        "the Forward control does what Alt+Right does",
+        click_forward && page() == "Nav D" && !can_forward(),
+        format!(
+            "clicked={click_forward} page={} forward={}",
+            page(),
+            can_forward()
+        ),
+    );
+
+    // Alt+Right with focus on a sidebar control, not in a block editor.
+    back();
+    wait_page("Nav B");
+    driver::settle();
+    forward();
+    wait_page("Nav D");
+    driver::settle();
+    // Scenario: keyboard-shortcuts / Back and Forward are window shortcuts / Alt+Right works outside an editor
+    check(
+        "Alt+Right works outside an editor",
+        page() == "Nav D" && !can_forward(),
+        format!("page={} forward={}", page(), can_forward()),
+    );
+
+    // Unsaved text: type and leave before the 250 ms debounce fires.
+    back();
+    wait_page("Nav B");
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::type_text(&QString::from(" unsaved"));
+    let typed = driver::editor_text(0).to_string();
+    back();
+    wait_page("Nav A");
+    driver::settle();
+    forward();
+    wait_page("Nav B");
+    driver::settle();
+    // Scenario: navigation-history / Leaving a destination writes before the view changes / Unsaved text survives Back then Forward
+    check(
+        "unsaved text survives Back then Forward",
+        typed.ends_with(" unsaved")
+            && driver::editor_text(0).to_string().ends_with(" unsaved")
+            && page_blocks(&root, "Nav B")
+                .iter()
+                .any(|block| block.ends_with(" unsaved")),
+        format!(
+            "typed={typed:?} editor={:?} stored={:?}",
+            driver::editor_text(0).to_string(),
+            page_blocks(&root, "Nav B")
+        ),
+    );
+
+    // Journal and a day: the chunk and the visible place come back.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    for _ in 0..4 {
+        driver::scroll_to_end();
+        driver::wait_ms(300);
+    }
+    driver::settle();
+    driver::scroll_to_end();
+    driver::wait_ms(150);
+    let loaded_before = driver::journal_property(&QString::from("loaded_days"))
+        .to_string()
+        .parse::<i32>()
+        .unwrap_or(0);
+    let y_before = driver::named_string(&QString::from("column"), &QString::from("contentY"))
+        .to_string()
+        .parse::<f64>()
+        .unwrap_or(0.0);
+    let content_height =
+        driver::named_string(&QString::from("column"), &QString::from("contentHeight")).to_string();
+    let view_height =
+        driver::named_string(&QString::from("column"), &QString::from("height")).to_string();
+    driver::click_named(&QString::from("dateButton"), 0);
+    wait_until(|| driver::visible(&QString::from("datePopupContent")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_view("page");
+    driver::settle();
+    back();
+    wait_view("journal");
+    driver::settle();
+    let loaded_after = driver::journal_property(&QString::from("loaded_days"))
+        .to_string()
+        .parse::<i32>()
+        .unwrap_or(0);
+    let y_after = driver::named_string(&QString::from("column"), &QString::from("contentY"))
+        .to_string()
+        .parse::<f64>()
+        .unwrap_or(0.0);
+    // The journal's loaded chunk and visible place are part of the entry, not just its version.
+    check(
+        "Back to the journal keeps the loaded chunk and the visible place",
+        loaded_after >= loaded_before
+            && loaded_before > 14
+            && y_before > 0.0
+            && y_after > 0.0
+            && (y_after - y_before).abs() < 200.0
+            && driver::focus_name().to_string() == "blockEditor",
+        format!(
+            "days {loaded_before}->{loaded_after} y {y_before}->{y_after} height {view_height}/{content_height} focus={}",
+            driver::focus_name()
+        ),
+    );
+    shot("03-navigation-journal");
+
+    // A page's outline/board switch is a mode change, not a destination.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Nav A"));
+    wait_page("Nav A");
+    driver::settle();
+    driver::click_link(3);
+    wait_view("board");
+    wait_page("Board Trip");
+    driver::settle();
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("outlineButton"), 0);
+    wait_view("page");
+    driver::settle();
+    driver::click_named(&QString::from("boardButton"), 0);
+    wait_view("board");
+    driver::settle();
+    driver::wait_ms(300);
+    back();
+    wait_page("Nav A");
+    wait_view("page");
+    driver::settle();
+    // Scenario: navigation-history / Layers over the view are not history steps / Outline to Board creates no entry
+    check(
+        "Outline to Board creates no entry, so Back leaves the page",
+        page() == "Nav A" && view() == "page",
+        format!("view={} page={}", view(), page()),
+    );
+    forward();
+    wait_view("board");
+    wait_page("Board Trip");
+    driver::settle();
+    driver::wait_ms(300);
+
+    // A board card's click is the WebChannel path; it leaves the board for the card's block.
+    driver::run_web(&QString::from(format!(
+        "window.lognotesAddBlock({canvas_block})"
+    )));
+    wait_until(|| {
+        board_document(&root, "Board Trip").contains(&format!("lognotes://block/{canvas_block}"))
+    });
+    wait_until(|| {
+        driver::journal_property(&QString::from("board_blocks"))
+            .to_string()
+            .contains(&canvas_block.to_string())
+    });
+    driver::wait_ms(700);
+    driver::run_web(&QString::from(
+        "document.querySelectorAll('.ln-card')[0]?.click()",
+    ));
+    wait_view("page");
+    wait_page("Card Source");
+    driver::settle();
+    // Scenario: navigation-history / A board card opens its block as a history step / From a card back to the board
+    check(
+        "a board card opens its block with the caret in it",
+        view() == "page"
+            && page() == "Card Source"
+            && driver::focus_name().to_string() == "blockEditor"
+            && driver::editor_text(0).to_string() == "canvas target",
+        format!(
+            "view={} page={} focus={} editor={:?}",
+            view(),
+            page(),
+            driver::focus_name(),
+            driver::editor_text(0).to_string()
+        ),
+    );
+    back();
+    wait_view("board");
+    wait_page("Board Trip");
+    driver::settle();
+    check(
+        "Back from the card returns to the same board",
+        view() == "board" && page() == "Board Trip",
+        format!("view={} page={}", view(), page()),
+    );
+
+    // A canvas change: leave the board with the card on it, come back, and go forward again.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    back();
+    wait_view("board");
+    wait_page("Board Trip");
+    driver::settle();
+    driver::wait_ms(300);
+    // Scenario: navigation-history / Leaving a destination writes before the view changes / A canvas change survives Back then Forward
+    check(
+        "a canvas change survives Back then Forward",
+        board_document(&root, "Board Trip").contains(&format!("lognotes://block/{canvas_block}"))
+            && board_value()["elements"]
+                .as_array()
+                .is_some_and(|elements| {
+                    elements
+                        .iter()
+                        .any(|element| element["type"].as_str() == Some("embeddable"))
+                }),
+        format!(
+            "view={} document={}",
+            view(),
+            board_document(&root, "Board Trip")
+        ),
+    );
+    forward();
+    wait_view("journal");
+    driver::settle();
+
+    // A remembered block that no longer exists falls back inside the same page.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Doomed"));
+    wait_page("Doomed");
+    driver::settle();
+    driver::click_block(1);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    {
+        let mut store = Store::open(database.clone()).expect("open the navigation store");
+        store
+            .delete_block(doomed_target)
+            .expect("delete the remembered block");
+    }
+    back();
+    wait_page("Doomed");
+    driver::settle();
+    // Scenario: navigation-history / Returning restores the caret or falls back / A deleted block lands on the first editable block
+    check(
+        "a deleted remembered block lands on the first editable block",
+        view() == "page"
+            && page() == "Doomed"
+            && driver::focus_name().to_string() == "blockEditor"
+            && driver::editor_text(0).to_string() == "doomed first",
+        format!(
+            "view={} page={} focus={} editor={:?}",
+            view(),
+            page(),
+            driver::focus_name(),
+            driver::editor_text(0).to_string()
+        ),
+    );
+
+    // A remembered block hidden by a folded parent falls back the same way.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Fold Parent"));
+    wait_page("Fold Parent");
+    driver::settle();
+    driver::click_block(1);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    {
+        let mut store = Store::open(database.clone()).expect("open the navigation store");
+        store
+            .set_collapsed(fold_parent, true)
+            .expect("fold the remembered block's parent");
+    }
+    back();
+    wait_page("Fold Parent");
+    driver::settle();
+    // Scenario: navigation-history / Returning restores the caret or falls back / A folded block lands on the first editable block
+    check(
+        "a folded remembered block lands on the first editable block",
+        view() == "page"
+            && page() == "Fold Parent"
+            && driver::focus_name().to_string() == "blockEditor"
+            && driver::editor_text(0).to_string() == "fold parent",
+        format!(
+            "view={} page={} focus={} editor={:?}",
+            view(),
+            page(),
+            driver::focus_name(),
+            driver::editor_text(0).to_string()
+        ),
+    );
+
+    // Settings and the help are layers, and both stand the keys down.
+    let before_settings_view = view();
+    let before_settings_page = page();
+    driver::click_named(&QString::from("settingsButton"), 0);
+    wait_until(|| driver::named_bool(&QString::from("mainWindow"), &QString::from("settingsOpen")));
+    back();
+    driver::wait_ms(150);
+    // Scenario: keyboard-shortcuts / History shortcuts stand down behind overlays / Settings stands the keys down
+    check(
+        "Settings stands Alt+Left down",
+        view() == before_settings_view
+            && page() == before_settings_page
+            && driver::named_bool(&QString::from("mainWindow"), &QString::from("settingsOpen")),
+        format!("view={} page={}", view(), page()),
+    );
+    driver::close_settings();
+    driver::wait_ms(250);
+
+    let before_help_view = view();
+    let before_help_page = page();
+    driver::press_key(key::SLASH, modifier::CTRL);
+    wait_until(|| driver::visible(&QString::from("shortcutsContent")));
+    let alt_left = driver::named_text(&QString::from("shortcutsKey"), 4).to_string();
+    let alt_right = driver::named_text(&QString::from("shortcutsKey"), 5).to_string();
+    back();
+    driver::wait_ms(150);
+    // Scenario: keyboard-shortcuts / History shortcuts stand down behind overlays / A modal or the help stands the keys down
+    check(
+        "the help stands Alt+Left down and lists both keys in Global",
+        view() == before_help_view
+            && page() == before_help_page
+            && driver::visible(&QString::from("shortcutsContent"))
+            && alt_left == "Alt+Left"
+            && alt_right == "Alt+Right",
+        format!(
+            "view={} page={} help={} keys={alt_left:?}/{alt_right:?}",
+            view(),
+            page(),
+            driver::visible(&QString::from("shortcutsContent"))
+        ),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    back();
+    wait_view("journal");
+    driver::settle();
+
+    // Full search results are a destination with their query and no caret.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("alpha"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    let before_search_page = page();
+    driver::press_key(key::RETURN, modifier::CTRL);
+    wait_view("search");
+    driver::settle();
+    let query = driver::journal_property(&QString::from("view_query")).to_string();
+    back();
+    wait_view("page");
+    driver::settle();
+    let returned_page = page();
+    forward();
+    wait_view("search");
+    driver::settle();
+    // Scenario: navigation-history / Returning restores the caret or falls back / Search results round trip
+    check(
+        "search results round trip with the query restored",
+        returned_page == before_search_page
+            && query == "alpha"
+            && driver::journal_property(&QString::from("view_query")).to_string() == "alpha"
+            && driver::focus_name().to_string() != "blockEditor"
+            && !driver::visible(&QString::from("blockEditor")),
+        format!(
+            "view={} pages={:?}/{:?} query={:?} restored={:?} focus={} editor_visible={}",
+            view(),
+            returned_page,
+            before_search_page,
+            query,
+            driver::journal_property(&QString::from("view_query")).to_string(),
+            driver::focus_name(),
+            driver::visible(&QString::from("blockEditor"))
+        ),
+    );
+    // Esc in full results is a destination change too, so it can be undone.
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    wait_view("journal");
+    driver::settle();
+    back();
+    wait_view("search");
+    driver::settle();
+    check(
+        "Esc from search results records a step Back can return to",
+        view() == "search"
+            && driver::journal_property(&QString::from("view_query")).to_string() == "alpha",
+        format!(
+            "view={} query={:?}",
+            view(),
+            driver::journal_property(&QString::from("view_query")).to_string()
+        ),
+    );
+    shot("04-navigation-search");
+
+    println!(
+        "{}",
+        if failures == 0 {
+            format!(
+                "all navigation steps passed — screenshots in {}",
+                shots.display()
+            )
+        } else {
+            format!(
+                "{failures} navigation step(s) failed — screenshots in {}",
+                shots.display()
+            )
+        }
+    );
+    std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+
+fn board_document(root: &std::path::Path, name: &str) -> String {
+    Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.board_by_name(name).ok().flatten())
+        .map(|board| board.document)
+        .unwrap_or_default()
 }

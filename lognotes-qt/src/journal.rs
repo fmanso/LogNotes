@@ -175,6 +175,8 @@ pub mod qobject {
         /// The note font's family, from the store's settings; empty means the app default.
         #[qproperty(QString, font_family)]
         #[qproperty(QString, view)]
+        /// The query the full results in view answer; empty outside search.
+        #[qproperty(QString, view_query)]
         /// The page or board in view, so the shell can title it and act on it; empty in the journal
         /// and in search.
         #[qproperty(QString, page_name)]
@@ -184,6 +186,9 @@ pub mod qobject {
         #[qproperty(QString, board_blocks)]
         /// A pending block-picker request as `{"mode":"add"|"relink","elementId":"…"}`, else empty.
         #[qproperty(QString, board_pick)]
+        /// A block a board card asked to open, as `{"blockId","page","date"}`, else empty. QML turns
+        /// it into a navigation step and then clears it.
+        #[qproperty(QString, board_open)]
         /// The current calendar quarter's remote share, as a JSON object.
         #[qproperty(QString, remote_current)]
         /// The quarters that have written days, newest first, as a JSON array.
@@ -343,6 +348,22 @@ pub mod qobject {
         #[qinvokable]
         fn show_journal(self: Pin<&mut Self>);
 
+        /// Show the journal column with at least `days` days loaded, keeping the caller's place.
+        #[qinvokable]
+        fn show_journal_days(self: Pin<&mut Self>, days: i32);
+
+        /// The row holding `block_id` in the current snapshot, or -1 when it is not shown.
+        #[qinvokable]
+        fn row_for_block(self: &Self, block_id: i32) -> i32;
+
+        /// The first editable row in the current snapshot, or -1 when it has none.
+        #[qinvokable]
+        fn first_editable_row(self: &Self) -> i32;
+
+        /// The first editable row at or after `start`, or -1 when the rest has none.
+        #[qinvokable]
+        fn first_editable_row_from(self: &Self, start: i32) -> i32;
+
         /// Open a named page: its blocks and its references. Creates the page if it does not exist.
         #[qinvokable]
         fn open_page(self: Pin<&mut Self>, name: &QString);
@@ -395,6 +416,10 @@ pub mod qobject {
         /// Close the block picker without choosing.
         #[qinvokable]
         fn board_clear_pick(self: Pin<&mut Self>);
+
+        /// Consume the board card's open request once QML has recorded the navigation step.
+        #[qinvokable]
+        fn board_clear_open(self: Pin<&mut Self>);
 
         /// Rename the page in view. The worker answers with a note and, on success, the new page.
         #[qinvokable]
@@ -468,10 +493,6 @@ pub mod qobject {
         /// opens.
         #[qinvokable]
         fn open_search(self: Pin<&mut Self>, query: &QString);
-
-        /// Back to the column from anywhere.
-        #[qinvokable]
-        fn back(self: Pin<&mut Self>);
 
         /// Star or unstar a page: what the page header's star does, and what fills the
         /// sidebar's Favourites.
@@ -607,6 +628,8 @@ pub struct JournalRust {
     font_family: QString,
     /// Which view the rows describe: "journal", "page", "board" or "search".
     view: QString,
+    /// The query the full results in view answer; empty outside search.
+    view_query: QString,
     /// The board's Excalidraw document. Empty outside a board.
     board: QString,
     /// The board the canvas is showing, so a debounced save still lands after the view moves on.
@@ -615,6 +638,8 @@ pub struct JournalRust {
     board_blocks: QString,
     /// A pending block-picker request, else empty.
     board_pick: QString,
+    /// A block a board card asked to open, as JSON, else empty.
+    board_open: QString,
     /// How many journal days are materialised in the column, empty ones included.
     loaded_days: i32,
     /// The current quarter's remote share as JSON.
@@ -1473,6 +1498,48 @@ impl qobject::Journal {
         self.as_mut().dispatch(None);
     }
 
+    fn show_journal_days(mut self: Pin<&mut Self>, days: i32) {
+        self.as_mut().rust_mut().mode = Mode::Journal;
+        let mut dates = self.dates.clone();
+        if dates.is_empty() {
+            dates = today_chunk(CHUNK_DAYS);
+        }
+        while dates.len() < days.max(0) as usize {
+            let Some(oldest) = dates.last().cloned() else {
+                break;
+            };
+            dates.extend(older_chunk(&oldest, CHUNK_DAYS));
+        }
+        self.as_mut().rust_mut().dates = dates;
+        self.as_mut().dispatch(None);
+    }
+
+    fn row_for_block(&self, block_id: i32) -> i32 {
+        self.rows
+            .iter()
+            .position(|row| {
+                (row.is_editable_block() || row.kind == Kind::AgendaRow) && row.block_id == block_id
+            })
+            .map_or(-1, |row| row as i32)
+    }
+
+    fn first_editable_row(&self) -> i32 {
+        self.rows
+            .iter()
+            .position(Row::is_editable_block)
+            .map_or(-1, |row| row as i32)
+    }
+
+    fn first_editable_row_from(&self, start: i32) -> i32 {
+        let start = start.max(0) as usize;
+        self.rows
+            .iter()
+            .enumerate()
+            .skip(start)
+            .find(|(_, row)| row.is_editable_block())
+            .map_or(-1, |(row, _)| row as i32)
+    }
+
     fn open_page(mut self: Pin<&mut Self>, name: &QString) {
         let name = name.to_string();
         if name.trim().is_empty() {
@@ -1545,7 +1612,13 @@ impl qobject::Journal {
         page_name: &QString,
         journal_date: &QString,
     ) {
-        self.as_mut().open_block(block_id, page_name, journal_date);
+        let json = json!({
+            "blockId": block_id,
+            "page": page_name.to_string(),
+            "date": journal_date.to_string(),
+        })
+        .to_string();
+        self.as_mut().set_board_open(QString::from(json.as_str()));
     }
 
     fn board_web_url(&self) -> QString {
@@ -1570,17 +1643,16 @@ impl qobject::Journal {
         self.as_mut().set_board_pick(QString::from(""));
     }
 
+    fn board_clear_open(mut self: Pin<&mut Self>) {
+        self.as_mut().set_board_open(QString::from(""));
+    }
+
     fn open_search(mut self: Pin<&mut Self>, query: &QString) {
         let query = query.to_string().trim().to_string();
         if query.is_empty() {
             return;
         }
         self.as_mut().rust_mut().mode = Mode::Search(query);
-        self.as_mut().dispatch(None);
-    }
-
-    fn back(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().mode = Mode::Journal;
         self.as_mut().dispatch(None);
     }
 
@@ -1843,6 +1915,11 @@ impl qobject::Journal {
 
     fn apply(mut self: Pin<&mut Self>, outcome: Outcome) {
         self.as_mut().rust_mut().mode = outcome.mode.clone();
+        let query = match &outcome.mode {
+            Mode::Search(query) => query.as_str(),
+            Mode::Journal | Mode::Page(_) | Mode::Outline(_) | Mode::Board(_) => "",
+        };
+        self.as_mut().set_view_query(QString::from(query));
         if let Some(note) = &outcome.note {
             self.as_mut().set_note(QString::from(note.as_str()));
         }

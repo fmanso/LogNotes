@@ -488,7 +488,9 @@ QString lognotes_named_string(const QString& name, const QString& property) {
     if (!g_root) {
         return QString();
     }
-    auto* view = g_root->findChild<QObject*>(name);
+    // The root window is not its own child; allow `mainWindow` to name it so window-level state
+    // (history stacks, Settings) can be read.
+    auto* view = g_root->objectName() == name ? g_root : g_root->findChild<QObject*>(name);
     if (!view) {
         return QString();
     }
@@ -512,7 +514,7 @@ bool lognotes_named_bool(const QString& name, const QString& property) {
     if (!g_root) {
         return false;
     }
-    auto* view = g_root->findChild<QObject*>(name);
+    auto* view = g_root->objectName() == name ? g_root : g_root->findChild<QObject*>(name);
     if (!view) {
         return false;
     }
