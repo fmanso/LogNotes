@@ -277,6 +277,14 @@ pub mod qobject {
         #[qinvokable]
         fn outdent(self: Pin<&mut Self>, row: i32);
 
+        /// Indent a block and write the text a slash command rewrote, as one undo step.
+        #[qinvokable]
+        fn indent_with_content(self: Pin<&mut Self>, row: i32, text: &QString);
+
+        /// Outdent a block and write the text a slash command rewrote, as one undo step.
+        #[qinvokable]
+        fn outdent_with_content(self: Pin<&mut Self>, row: i32, text: &QString);
+
         #[qinvokable]
         fn remove(self: Pin<&mut Self>, row: i32);
 
@@ -686,6 +694,15 @@ enum Command {
     },
     Outdent {
         block_id: i32,
+    },
+    /// A slash command's indent with the text it rewrote, so one undo takes back both halves.
+    IndentWithContent {
+        block_id: i32,
+        text: String,
+    },
+    OutdentWithContent {
+        block_id: i32,
+        text: String,
     },
     Delete {
         block_id: i32,
@@ -1219,6 +1236,22 @@ impl qobject::Journal {
     fn outdent(mut self: Pin<&mut Self>, row: i32) {
         if let Some(block_id) = self.block_at(row) {
             self.as_mut().dispatch(Some(Command::Outdent { block_id }));
+        }
+    }
+
+    fn indent_with_content(mut self: Pin<&mut Self>, row: i32, text: &QString) {
+        if let Some(block_id) = self.block_at(row) {
+            let text = text.to_string();
+            self.as_mut()
+                .dispatch(Some(Command::IndentWithContent { block_id, text }));
+        }
+    }
+
+    fn outdent_with_content(mut self: Pin<&mut Self>, row: i32, text: &QString) {
+        if let Some(block_id) = self.block_at(row) {
+            let text = text.to_string();
+            self.as_mut()
+                .dispatch(Some(Command::OutdentWithContent { block_id, text }));
         }
     }
 
@@ -2603,6 +2636,12 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
         }
         Command::Indent { block_id } => store.indent(block_id as i64).map_err(fail),
         Command::Outdent { block_id } => store.outdent(block_id as i64).map_err(fail),
+        Command::IndentWithContent { block_id, text } => store
+            .indent_with_content(block_id as i64, &text)
+            .map_err(fail),
+        Command::OutdentWithContent { block_id, text } => store
+            .outdent_with_content(block_id as i64, &text)
+            .map_err(fail),
         Command::Delete { block_id } => store.delete_block(block_id as i64).map_err(fail),
         Command::CycleMarker { block_id } => store.cycle_marker(block_id as i64).map_err(fail),
         Command::SetMarker { block_id, marker } => {

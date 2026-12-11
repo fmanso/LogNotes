@@ -784,6 +784,27 @@ impl Store {
 
     /// Nest a block under its previous sibling. The first sibling has nowhere to go, so this is a no-op.
     pub fn indent(&mut self, block_id: i64) -> Result<()> {
+        match self.indent_action(block_id)? {
+            Some(action) => self.exec(action),
+            None => Ok(()),
+        }
+    }
+
+    /// Nest a block and rewrite its text together, as one undo step: what the `/indent` slash
+    /// command does when it takes the token it replaced out of the text in the same gesture.
+    /// Where the block has nowhere to indent to, the text write is the whole step.
+    pub fn indent_with_content(&mut self, block_id: i64, content: &str) -> Result<()> {
+        let mut actions = vec![Action::SetContent {
+            block_id,
+            content: content.to_string(),
+        }];
+        if let Some(action) = self.indent_action(block_id)? {
+            actions.push(action);
+        }
+        self.exec(Action::Composite(actions))
+    }
+
+    fn indent_action(&self, block_id: i64) -> Result<Option<Action>> {
         let record = block_record(&self.conn, block_id)?;
         let previous: Option<i64> = self
             .conn
@@ -796,7 +817,7 @@ impl Store {
             )
             .optional()?;
         let Some(previous) = previous else {
-            return Ok(());
+            return Ok(None);
         };
         let new_parent = block_record(&self.conn, previous)?.id;
         let last_child: Option<String> = self
@@ -807,28 +828,48 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        self.exec(Action::SetPosition {
+        Ok(Some(Action::SetPosition {
             block_id,
             page_id: record.page_id,
             parent_id: Some(new_parent),
             order_key: key_between(last_child.as_deref(), None)?,
-        })
+        }))
     }
 
     /// Lift a block out of its parent, placing it just after the parent. A top-level block is a no-op.
     pub fn outdent(&mut self, block_id: i64) -> Result<()> {
+        match self.outdent_action(block_id)? {
+            Some(action) => self.exec(action),
+            None => Ok(()),
+        }
+    }
+
+    /// Lift a block out and rewrite its text together, as one undo step — the `/outdent` slash
+    /// command's shape, mirror of `indent_with_content`.
+    pub fn outdent_with_content(&mut self, block_id: i64, content: &str) -> Result<()> {
+        let mut actions = vec![Action::SetContent {
+            block_id,
+            content: content.to_string(),
+        }];
+        if let Some(action) = self.outdent_action(block_id)? {
+            actions.push(action);
+        }
+        self.exec(Action::Composite(actions))
+    }
+
+    fn outdent_action(&self, block_id: i64) -> Result<Option<Action>> {
         let record = block_record(&self.conn, block_id)?;
         let Some(parent_id) = record.parent_id else {
-            return Ok(());
+            return Ok(None);
         };
         let parent = block_record(&self.conn, parent_id)?;
         let next = self.next_sibling_key(parent.page_id, parent.parent_id, &parent.order_key)?;
-        self.exec(Action::SetPosition {
+        Ok(Some(Action::SetPosition {
             block_id,
             page_id: parent.page_id,
             parent_id: parent.parent_id,
             order_key: key_between(Some(&parent.order_key), next.as_deref())?,
-        })
+        }))
     }
 
     /// Walk the marker cycle: none → TODO → DOING → DONE → none.

@@ -794,6 +794,55 @@ ApplicationWindow {
         }
     }
 
+    function refuseFold(message) {
+        journal.show_note(message)
+        if (root.settingsOpen) {
+            settingsScroll.contentY = Math.max(0, settingsScroll.contentHeight - settingsScroll.height)
+        }
+    }
+
+    // Ctrl+. folds the current block the way the chevron does. The editor and the window shortcut
+    // share the claim, so one press folds exactly once whichever sees it first. Behind a modal the
+    // key is not ours at all; in Settings, on the board, in the search results, or in a text field
+    // there is no block to fold, and that refusal goes to the note line rather than vanishing.
+    function foldCurrentBlock() {
+        if (root.modalDialogOpen()) {
+            return
+        }
+        if (!root.claimShortcutAction()) {
+            return
+        }
+        if (root.settingsOpen || root.fieldFocused()
+                || journal.view === "board" || journal.view === "search") {
+            root.refuseFold(qsTr("could not fold: no current block"))
+            return
+        }
+        const row = root.currentBlockRow()
+        if (row < 0) {
+            root.refuseFold(qsTr("could not fold: no current block"))
+            return
+        }
+        const item = list.itemAtIndex(row)
+        if (!item || !item.rowFoldable) {
+            root.refuseFold(qsTr("could not fold: this block has no children"))
+            return
+        }
+        // Flush pending text the way Tab and Ctrl+Z do, so the fold never lands on stale text and
+        // the caret comes back into this same block after the rebuild.
+        if (item.stopPendingSave) {
+            item.stopPendingSave()
+        }
+        const editor = item.blockEditor
+        root.focusRow = row
+        root.rebuilding = true
+        root.wantsFocus = true
+        if (editor && editor.text !== item.rowText) {
+            root.focusCursor = editor.cursorPosition
+            journal.edit(row, editor.text)
+        }
+        root.toggleFold(row, item.rowDepth, item.rowCollapsed)
+    }
+
     function openShortcutsHelp() {
         if (shortcutsHelpDialog.opened || root.modalDialogOpen()) {
             return
@@ -858,6 +907,12 @@ ApplicationWindow {
         sequences: ["Ctrl+Shift+S"]
         context: Shortcut.WindowShortcut
         onActivated: root.scheduleCurrentBlock()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+."]
+        context: Shortcut.WindowShortcut
+        onActivated: root.foldCurrentBlock()
     }
 
     Shortcut {
@@ -1022,7 +1077,11 @@ ApplicationWindow {
         { name: "Pick a date", description: qsTr("Link to a day you choose"), match: "date pick calendar", action: "pick-date" },
         { name: "Code block", description: qsTr("Start a fenced code block"), match: "code fence snippet", action: "code" },
         { name: "Time", description: qsTr("Insert the current time"), match: "time now clock", action: "time" },
-        { name: "Dump and sort", description: qsTr("Turn this block into a tree"), match: "dump sort tidy ai", action: "dump" }
+        { name: "Dump and sort", description: qsTr("Turn this block into a tree"), match: "dump sort tidy ai", action: "dump" },
+        { name: "Fold/Unfold block", description: qsTr("Fold or unfold this block"), match: "fold unfold collapse expand", action: "fold" },
+        { name: "Delete block", description: qsTr("Delete this block and its children"), match: "delete remove", action: "delete" },
+        { name: "Indent block", description: qsTr("Indent this block"), match: "indent nest", action: "indent" },
+        { name: "Outdent block", description: qsTr("Outdent this block"), match: "outdent unindent", action: "outdent" }
     ]
 
     // A run of non-whitespace text that begins with "/" is a command token, so "/" at the start of a
@@ -1235,6 +1294,129 @@ ApplicationWindow {
         Qt.callLater(datePopup.openFor, row, purpose)
     }
 
+    function dropUnsavedRow(row) {
+        const unsaved = ({})
+        for (const key in root.unsaved) {
+            if (Number(key) !== row) {
+                unsaved[key] = root.unsaved[key]
+            }
+        }
+        root.unsaved = unsaved
+    }
+
+    // A slash command QML refuses itself: the typed text (token included) is kept as ordinary text
+    // and written the way leaving the menu writes it, and the refusal goes to the note line. The
+    // row survives, so nothing the user typed is lost with the command.
+    function refuseSlash(message) {
+        const row = root.slashRow
+        if (row < 0) {
+            return
+        }
+        const text = root.slashText
+        const saved = root.slashSaved
+        const caret = root.slashEnd
+        root.dropSlash()
+        root.editingRow = row
+        root.focusRow = row
+        root.focusCursor = caret
+        root.wantsFocus = true
+        journal.show_note(message)
+        if (text !== saved) {
+            root.rebuilding = true
+            journal.edit(row, text)
+        }
+    }
+
+    // /fold toggles this block through the chevron's own path. Folding itself stays outside undo;
+    // the token's removal is an ordinary edit, written only when the rewritten text differs from
+    // what the store holds, so a fold typed after the last save costs no spurious step.
+    function foldSlashBlock(row, item) {
+        if (!item || !item.rowFoldable) {
+            root.refuseSlash(qsTr("could not fold: this block has no children"))
+            return
+        }
+        const rewritten = root.slashRewrite("")
+        const editor = item.blockEditor
+        root.dropUnsavedRow(row)
+        root.dropSlash()
+        root.editingRow = row
+        root.focusRow = row
+        root.focusCursor = root.slashStart
+        root.wantsFocus = true
+        root.rebuilding = true
+        if (rewritten !== root.slashSaved) {
+            journal.edit(row, rewritten)
+        }
+        root.toggleFold(row, item.rowDepth, item.rowCollapsed)
+        if (editor) {
+            editor.text = rewritten
+        }
+    }
+
+    // /delete removes this block and its subtree through the Backspace key's own remove. The caret
+    // neighbour is worked out before the rows move: the previous editable block, else the next one
+    // past the subtree, its index shifted by the rows the delete takes with it.
+    function deleteSlashBlock(row, item) {
+        if (!item || item.rowPlaceholder) {
+            root.refuseSlash(qsTr("could not delete block: there is no block here yet"))
+            return
+        }
+        const depth = item.rowDepth
+        let subtreeEnd = row
+        for (let index = row + 1; index < list.count; index++) {
+            const below = list.itemAtIndex(index)
+            if (!below || below.rowDepth <= depth) {
+                break
+            }
+            subtreeEnd = index
+        }
+        let target = root.editableRowFrom(row, -1)
+        if (target < 0) {
+            target = root.editableRowFrom(subtreeEnd, 1)
+        }
+        const caretAtEnd = target >= 0 && target < row
+        if (target > row) {
+            target -= subtreeEnd - row + 1
+        }
+        root.dropUnsavedRow(row)
+        root.dropSlash()
+        root.focusRow = target >= 0 ? target : row
+        root.focusCursor = caretAtEnd ? 1000000 : 0
+        if (target >= 0) {
+            root.editingRow = target
+        }
+        root.wantsFocus = true
+        root.rebuilding = true
+        journal.remove(row)
+    }
+
+    // /indent and /outdent write the token-stripped text and the new level as one core command,
+    // so one Ctrl+Z takes back both halves — the marker and schedule commands' pattern.
+    function moveSlashBlock(action, row, item, editor) {
+        if (!item || item.rowPlaceholder) {
+            root.refuseSlash(action === "indent"
+                             ? qsTr("could not indent block: there is no block here yet")
+                             : qsTr("could not outdent block: there is no block here yet"))
+            return
+        }
+        const rewritten = root.slashRewrite("")
+        root.dropUnsavedRow(row)
+        root.dropSlash()
+        root.editingRow = row
+        root.focusRow = row
+        root.focusCursor = root.slashStart
+        root.wantsFocus = true
+        root.rebuilding = true
+        if (action === "indent") {
+            journal.indent_with_content(row, rewritten)
+        } else {
+            journal.outdent_with_content(row, rewritten)
+        }
+        if (editor) {
+            editor.text = rewritten
+        }
+    }
+
     // Run one command against the block the menu belongs to. Every write is a single command, so one
     // Ctrl+Z takes the whole command back — the token's removal included.
     function runSlash(action) {
@@ -1248,6 +1430,17 @@ ApplicationWindow {
 
         if (action === "scheduled" || action === "pick-date") {
             root.slashDialog(action === "scheduled" ? "schedule" : "insert")
+            return
+        }
+
+        if (action === "fold") {
+            root.foldSlashBlock(row, item)
+            return
+        } else if (action === "delete") {
+            root.deleteSlashBlock(row, item)
+            return
+        } else if (action === "indent" || action === "outdent") {
+            root.moveSlashBlock(action, row, item, editor)
             return
         }
 
@@ -1274,13 +1467,7 @@ ApplicationWindow {
 
         // This block's text is about to come back from the store, so the copy held for the close-time
         // flush is dropped rather than written again on the way out.
-        const unsaved = ({})
-        for (const key in root.unsaved) {
-            if (Number(key) !== row) {
-                unsaved[key] = root.unsaved[key]
-            }
-        }
-        root.unsaved = unsaved
+        root.dropUnsavedRow(row)
 
         root.dropSlash()
         root.editingRow = row
@@ -3012,6 +3199,16 @@ ApplicationWindow {
             property int rowDepth: model.depth
             property string rowDate: model.date
             property bool rowRemote: model.remote
+            property bool rowFoldable: model.foldable
+            property bool rowCollapsed: model.collapsed
+            property bool rowPlaceholder: model.placeholder
+            property string rowText: model.text
+
+            // The window-level fold flushes through here: the debounce belongs to the editor, and
+            // a fold that left it running would save stale text over the folded snapshot.
+            function stopPendingSave() {
+                debounce.stop()
+            }
             property int guideCount: isBlock ? rowDepth : 0
             property bool isHeading: kind === "heading" || kind === "agenda-header"
                     || kind === "page-header" || kind === "reference-header"
@@ -3125,9 +3322,11 @@ ApplicationWindow {
                     id: foldButton
                     objectName: "foldButton"
                     visible: rowItem.isBlock && model.foldable
-                    x: model.depth * 24
-                    width: 14
-                    height: 20
+                    // A 24x24 target centred on the chevron (14x20 before, centred at depth*24+7):
+                    // the Item grows into the guide gutter on the left, the chevron does not move.
+                    x: model.depth * 24 - 5
+                    width: 24
+                    height: 24
                     anchors.verticalCenter: parent.verticalCenter
 
                     Label {
@@ -3473,6 +3672,12 @@ ApplicationWindow {
                                    && (event.modifiers & Qt.ControlModifier)
                                    && (event.modifiers & Qt.ShiftModifier)) {
                             root.toggleRemoteDay()
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Period
+                                   && (event.modifiers & Qt.ControlModifier)) {
+                            // The window shortcut sees this press too, outside an editor; the claim
+                            // inside foldCurrentBlock makes the two of them act exactly once.
+                            root.foldCurrentBlock()
                             event.accepted = true
                         } else if (event.key === Qt.Key_Tab) {
                             debounce.stop()
@@ -4930,14 +5135,18 @@ ApplicationWindow {
                         ["Ctrl+Shift+R", qsTr("Toggle remote for the day in view")],
                         ["Tab / Shift+Tab", qsTr("Indent / outdent the block")],
                         ["Backspace in an empty block", qsTr("Delete the empty block")],
-                        ["Up / Down at a block edge", qsTr("Move to the previous / next block")]
+                        ["Up / Down at a block edge", qsTr("Move to the previous / next block")],
+                        ["Ctrl+.", qsTr("Fold or unfold the current block")]
                     ] },
                     { title: qsTr("Search"), entries: [
                         ["Ctrl+Enter in the search field", qsTr("Open all results")]
                     ] },
                     { title: qsTr("Menus"), entries: [
                         ["/", qsTr("Block commands — Up/Down move, Enter runs, Esc dismisses")],
-                        ["[[", qsTr("Page completion — Up/Down move, Enter inserts, Esc dismisses")]
+                        ["[[", qsTr("Page completion — Up/Down move, Enter inserts, Esc dismisses")],
+                        ["/fold", qsTr("Fold or unfold this block")],
+                        ["/delete", qsTr("Delete this block and its children")],
+                        ["/indent /outdent", qsTr("Indent or outdent this block")]
                     ] }
                 ]
 

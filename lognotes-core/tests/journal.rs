@@ -138,6 +138,8 @@ fn content_edits_undo_and_redo_symmetrically() {
     assert_eq!(contents(&store, page), ["hello world"]);
 }
 
+// Scenario: block-arrangement / Slash delete removes a block and its subtree / Delete a subtree in one undo step
+// Scenario: block-arrangement / Slash delete removes a block and its subtree / First block delete undoes cleanly
 #[test]
 fn deleting_a_subtree_is_one_undo_step() {
     let mut store = store();
@@ -233,6 +235,80 @@ fn a_scheduled_date_and_its_text_undo_as_one_step() {
     assert_eq!(row.content, "order filament /scheduled");
     assert_eq!(row.scheduled_date, None);
     assert_eq!(row.marker, None);
+}
+
+// Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash indent
+#[test]
+fn an_indent_and_the_text_it_replaced_undo_as_one_step() {
+    let mut store = store();
+    let page = store
+        .ensure_journal_page("2026-04-13")
+        .expect("store.ensure_journal_page");
+    store
+        .insert_block(page, None, "first")
+        .expect("store.insert_block");
+    let block = store
+        .insert_block(page, None, "second /indent")
+        .expect("store.insert_block");
+
+    store
+        .indent_with_content(block, "second")
+        .expect("indent_with_content");
+    assert_eq!(depths(&store, page), [0, 1]);
+    assert_eq!(contents(&store, page), ["first", "second"]);
+
+    assert!(store.undo().expect("store.undo"));
+    assert_eq!(
+        depths(&store, page),
+        [0, 0],
+        "one step takes back the level"
+    );
+    assert_eq!(
+        contents(&store, page),
+        ["first", "second /indent"],
+        "and the text the command rewrote, together"
+    );
+
+    assert!(store.redo().expect("store.redo"));
+    assert_eq!(depths(&store, page), [0, 1]);
+    assert_eq!(contents(&store, page), ["first", "second"]);
+}
+
+// Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash outdent
+#[test]
+fn an_outdent_and_the_text_it_replaced_undo_as_one_step() {
+    let mut store = store();
+    let page = store
+        .ensure_journal_page("2026-04-13")
+        .expect("store.ensure_journal_page");
+    store
+        .insert_block(page, None, "first")
+        .expect("store.insert_block");
+    let block = store
+        .insert_block(page, None, "second")
+        .expect("store.insert_block");
+    store.indent(block).expect("store.indent");
+    store
+        .update_content(block, "second /outdent")
+        .expect("store.update_content");
+
+    store
+        .outdent_with_content(block, "second")
+        .expect("outdent_with_content");
+    assert_eq!(depths(&store, page), [0, 0]);
+    assert_eq!(contents(&store, page), ["first", "second"]);
+
+    assert!(store.undo().expect("store.undo"));
+    assert_eq!(
+        depths(&store, page),
+        [0, 1],
+        "one step takes back the level"
+    );
+    assert_eq!(
+        contents(&store, page),
+        ["first", "second /outdent"],
+        "and the text the command rewrote, together"
+    );
 }
 
 #[test]

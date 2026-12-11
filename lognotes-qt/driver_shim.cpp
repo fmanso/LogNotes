@@ -495,6 +495,19 @@ QString lognotes_named_string(const QString& name, const QString& property) {
     return view->property(property.toUtf8().constData()).toString();
 }
 
+QString lognotes_named_size(const QString& name) {
+    if (!g_root) {
+        return QString();
+    }
+    QList<QQuickItem*> matches;
+    collect_named(window()->contentItem(), name, matches);
+    if (matches.isEmpty()) {
+        return QString();
+    }
+    QQuickItem* item = matches.first();
+    return QStringLiteral("%1x%2").arg(item->width()).arg(item->height());
+}
+
 bool lognotes_named_bool(const QString& name, const QString& property) {
     if (!g_root) {
         return false;
