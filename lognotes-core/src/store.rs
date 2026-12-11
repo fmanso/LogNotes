@@ -14,10 +14,10 @@ use crate::board::{self, Board, CardBlock};
 use crate::error::{Error, Result};
 use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
-use crate::markdown::LinkKind;
+use crate::markdown::{CompletionKind, LinkKind};
 use crate::model::{
-    AgendaRow, BlockHit, BlockRecord, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind,
-    ReferenceKind, ReferenceRow, RemoteQuarter, Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, JournalDay, Marker, NewBlock,
+    Page, PageKind, ReferenceKind, ReferenceRow, RemoteQuarter, Renamed, SearchResults,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -1167,6 +1167,71 @@ impl Store {
             .query_map([], read_page)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(pages)
+    }
+
+    /// The names completion can offer for `query`: exact matches first, then prefixes, then
+    /// substrings, most recently opened first inside each level — the same visit counter
+    /// `recent_pages` reads — then by name. Never-opened pages rank after opened ones in their
+    /// level. An empty query puts every name in the prefix level, so recency leads there too.
+    ///
+    /// A tag completion only offers names writable as one `#tag` token; a link completion offers
+    /// every page, written journal days included either way. At most `limit` names come back,
+    /// with the total match count beside them.
+    pub fn completion_candidates(
+        &self,
+        query: &str,
+        kind: CompletionKind,
+        limit: usize,
+    ) -> Result<CompletionMatches> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, name_key, visit_order FROM page")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let needle = page_key(query);
+        let mut ranked: Vec<(u8, Option<i64>, String, String)> = Vec::new();
+        for (name, name_key, visit_order) in rows {
+            if kind == CompletionKind::Tag && !tag_representable(&name) {
+                continue;
+            }
+            let level = if name_key == needle {
+                0
+            } else if name_key.starts_with(&needle) {
+                1
+            } else if name_key.contains(&needle) {
+                2
+            } else {
+                continue;
+            };
+            ranked.push((level, visit_order, name_key, name));
+        }
+        ranked.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| match (left.1, right.1) {
+                    (Some(a), Some(b)) => b.cmp(&a),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                })
+                .then_with(|| left.2.cmp(&right.2))
+        });
+
+        let total = ranked.len();
+        let names = ranked
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, _, name)| name)
+            .collect();
+        Ok(CompletionMatches { names, total })
     }
 
     /// Named pages opened most recently, newest first — the sidebar's Recent.

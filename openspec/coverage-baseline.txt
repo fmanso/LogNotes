@@ -48,14 +48,7 @@ dialog-presentation / Theming does not change dialog interaction / Escape backs 
 journal-navigation / A date can be opened from the journal / Pick a day
 
 # link-authoring
-link-authoring / Typing `[[` opens page completion / Filter as you type
-link-authoring / Typing `[[` opens page completion / Written days are offered
-link-authoring / Typing `[[` opens page completion / Inside code
-link-authoring / Committing inserts a complete link / Esc
-link-authoring / Committing inserts a complete link / Empty query
-link-authoring / Completion is keyboard and mouse driven / Keyboard
 link-authoring / Completion is keyboard and mouse driven / Mouse
-link-authoring / Completion follows the current graph / New page appears
 
 # markdown-portability
 markdown-portability / Export asks before replacing a folder's notes / Non-empty destination

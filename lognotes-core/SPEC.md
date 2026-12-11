@@ -171,6 +171,7 @@ mentions do not block. Journal days are never renamed or deleted.
 | `remote_quarters()` | One `RemoteQuarter` per calendar quarter with written days, newest first: `year`, `quarter`, `remote`, `written`, `label()` and a two-decimal `percent()` (none when nothing was written). A written day is a journal page with at least one block whose content is not whitespace. |
 | `pages_by_favourite()` | The starred pages, by name — the sidebar's Favourites. Journal days are never among them. |
 | `recent_pages(limit)` | Named pages ordered by `visit_order`, newest first — the sidebar's Recent. Ordering is exact because it is a counter, not a timestamp. |
+| `completion_candidates(query, kind, limit)` | `CompletionMatches { names, total }` for the `[[`/`#` menus: exact case-insensitive, then prefix, then substring matches; inside a level, `visit_order` newest first (never opened last, the same counter as `recent_pages`), then name. An empty query is one prefix level, so recency leads. Tag completions only return names `tag_representable` accepts; written journal days are candidates either way. `names` is capped at `limit`; `total` counts every match. |
 | `is_favourite(page)` | Whether a page is starred, for the star in its header. |
 | `setting(key)` / `set_setting(key, value)` | The app's own settings, `theme` today. A missing key is `None`, not an error. |
 | `board_of_page(page)` / `board_by_name(name)` | The board row — page id, document, background, timestamps — or none. A page without a board is not a board. |
@@ -301,11 +302,13 @@ render a block as escaped HTML with the marks gone and links carrying `page:<nam
 line for a summary row, line breaks kept for a block at rest, where a fence has to stay a block of code.
 Every character of the note is escaped there, so nothing a note says can become markup.
 
-Three queries serve the editor's own behaviour: `in_fence` says whether a caret sits inside a fence (on the
+Four queries serve the editor's own behaviour: `in_fence` says whether a caret sits inside a fence (on the
 line that opened it or in its body, not on the line that closes it), which is what makes Enter continue a
 code block instead of starting a new one; `raw_position` translates a caret counted in the *rendered* text
-back to the raw one, because a block at rest is clicked in text that has no marks in it; and `link_at`
-finds the link under a click.
+back to the raw one, because a block at rest is clicked in text that has no marks in it; `link_at`
+finds the link under a click; and `open_completion` finds the unclosed `[[` or `#tag` token under the
+caret outside code, returning its kind, the byte range to replace, and the query — `open_link` is the
+same answer narrowed to links. A `#` inside an unclosed `[[` stays part of that link's query.
 
 Offsets are bytes, as Rust slices are. UTF-16 positions — what a Qt text document counts in — are the
 bridge's business, not this crate's.
@@ -424,6 +427,10 @@ that starring and visiting leave undo untouched.
 where the text is escaped, never by cutting the string first: a match inside a `[[link]]` would otherwise
 split it into two unclosed halves and the link would stop being one. That is what a search result shows so
 you can see why it matched.
+
+Completion candidates have their own file: levels beating recency, recency beating alphabetical order
+inside a level, an empty query leading with recency, the limit capping names but not the total, tags
+offering only single-token names (written days included), and case-insensitive matching.
 
 `search` has its own file: page ranking (exact, prefix, anywhere, capped, journals excluded), a half-typed
 word already matching block text, a block hit naming the page it lives on, an empty answer for a query that

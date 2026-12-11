@@ -645,6 +645,18 @@ ApplicationWindow {
                        ? qsTr("Nothing matches “%1”").arg(searchField.text) : "")
         }
 
+        function onCompletionChanged() {
+            let body = null
+            try {
+                body = JSON.parse(journal.completion)
+            } catch (error) {
+                body = null
+            }
+            if (body !== null) {
+                root.applyLinkCompletion(body)
+            }
+        }
+
         function onDump_stateChanged() {
             root.syncDump()
         }
@@ -1051,16 +1063,22 @@ ApplicationWindow {
     property var dumpState: ({ ready: false, hint: "", pending: false, sheet: null,
                                     applying: false, error: "", raw: "" })
 
-    // Typing `[[` opens completion over the page names in the snapshot. The state lives here for the
-    // same reason the slash menu does: a save rebuilds the delegates, and the menu must outlive them.
+    // Typing `[[` or `#` opens completion over the names core ranks for the query. The state lives
+    // here for the same reason the slash menu does: a save rebuilds the delegates, and the menu must
+    // outlive them. `linkKind` is core's word for which menu this is — QML never infers it.
     property int linkRow: -1
     property var linkEditor: null
     property var linkSave: null
+    property string linkKind: ""
     property int linkStart: -1
     property int linkEnd: -1
     property string linkQuery: ""
     property var linkItems: []
+    property int linkTotal: 0
     property int linkSelected: -1
+    // Set when an empty answer is about to hide the popup: that close is the list going empty,
+    // not the user leaving the token, so `onClosed` must not tear the menu state down with it.
+    property bool linkIgnoreClose: false
     property point linkAnchor: Qt.point(0, 0)
 
     // Every block command. `match` is what typing after the "/" filters on, so "/sch" and "/due" both
@@ -1158,13 +1176,6 @@ ApplicationWindow {
         return editor.mapToItem(Overlay.overlay, rect.x, rect.y + rect.height + 4)
     }
 
-    function linkRank(name, query) {
-        const lower = name.toLowerCase()
-        if (lower === query) return 0
-        if (lower.startsWith(query)) return 1
-        return 2
-    }
-
     function closeLinkMenu() {
         if (root.linkRow < 0) {
             return
@@ -1175,10 +1186,34 @@ ApplicationWindow {
         }
         root.linkRow = -1
         root.linkEditor = null
+        root.linkKind = ""
         root.linkItems = []
+        root.linkTotal = 0
         root.linkSelected = -1
+        root.linkIgnoreClose = false
         if (linkMenu.opened) {
             linkMenu.close()
+        }
+    }
+
+    // Core has answered a completion query: paint exactly the names it returned, and only while
+    // they still answer the token under the caret. An answer for an earlier query — typing does
+    // not wait for the worker — is dropped rather than shown.
+    function applyLinkCompletion(body) {
+        if (root.linkRow < 0 || body.kind !== root.linkKind || body.query !== root.linkQuery) {
+            return
+        }
+        if ((body.names || []).length === 0 && linkMenu.opened) {
+            root.linkIgnoreClose = true
+        }
+        root.linkItems = body.names || []
+        root.linkTotal = body.total || 0
+        root.linkSelected = root.linkQuery === "" || root.linkItems.length === 0 ? -1 : 0
+        if (root.linkEditor !== null) {
+            root.linkAnchor = root.caretAnchor(root.linkEditor)
+        }
+        if (root.linkItems.length > 0 && !linkMenu.opened) {
+            linkMenu.open()
         }
     }
 
@@ -1200,38 +1235,39 @@ ApplicationWindow {
             root.closeLinkMenu()
             return
         }
+        if (parsed.kind !== "link" && parsed.kind !== "tag") {
+            root.closeLinkMenu()
+            return
+        }
 
-        let names = []
-        try {
-            names = JSON.parse(journal.page_names === "" ? "[]" : journal.page_names)
-        } catch (error) {
-            names = []
-        }
-        const query = parsed.query.toLowerCase()
-        let matches = []
-        for (let index = 0; index < names.length; index++) {
-            if (query === "" || names[index].toLowerCase().indexOf(query) >= 0) {
-                matches.push(names[index])
-            }
-        }
-        matches.sort((left, right) => linkRank(left, query) - linkRank(right, query))
-        if (matches.length === 0 && parsed.query !== "") {
-            matches = [parsed.query]
+        // The caret moving inside the same token changes nothing core would answer differently.
+        // The start and the editor are still taken from this parse: two identical tokens in one
+        // block share a query, and keeping the first token's start would make a commit replace
+        // across both of them.
+        if (root.linkRow === row && root.linkKind === parsed.kind
+                && root.linkQuery === parsed.query) {
+            root.linkEditor = editor
+            root.linkStart = parsed.start
+            root.linkEnd = parsed.end
+            root.linkAnchor = root.caretAnchor(editor)
+            return
         }
 
         root.linkRow = row
         root.linkEditor = editor
         root.linkSave = timer
+        root.linkKind = parsed.kind
         root.linkStart = parsed.start
         root.linkEnd = parsed.end
         root.linkQuery = parsed.query
-        root.linkItems = matches.slice(0, 8)
-        root.linkSelected = parsed.query === "" ? -1 : 0
+        // The previous answer stays painted until the new one lands: clearing here would hide
+        // the popup, and its close would tear the menu state down before the answer arrives.
+        // Nothing can be committed from the stale rows meanwhile — the selection is cleared,
+        // so Enter falls back to the query.
+        root.linkSelected = -1
         root.linkAnchor = root.caretAnchor(editor)
         timer.stop()
-        if (!linkMenu.opened) {
-            linkMenu.open()
-        }
+        journal.request_completion(parsed.kind, parsed.query)
     }
 
     function commitLink(name) {
@@ -1250,10 +1286,10 @@ ApplicationWindow {
         const editor = root.linkEditor
         const text = editor.text
         let suffix = text.substring(root.linkEnd)
-        if (suffix.startsWith("]]")) {
+        if (root.linkKind !== "tag" && suffix.startsWith("]]")) {
             suffix = suffix.substring(2)
         }
-        const insertion = "[[" + picked + "]]"
+        const insertion = root.linkKind === "tag" ? "#" + picked : "[[" + picked + "]]"
         editor.text = text.substring(0, root.linkStart) + insertion + suffix
         editor.cursorPosition = root.linkStart + insertion.length
         root.focusRow = root.linkRow
@@ -1743,8 +1779,9 @@ ApplicationWindow {
         }
     }
 
-    // The `[[` completion list. Like the slash menu it takes no focus, so typing continues in the
-    // editor whose key handler owns Up/Down/Enter/Esc while it is up.
+    // The `[[`/`#` completion list: core chose the names, this only paints them. Like the slash
+    // menu it takes no focus, so typing continues in the editor whose key handler owns
+    // Up/Down/Enter/Esc while it is up.
     Popup {
         id: linkMenu
         objectName: "linkPopup"
@@ -1769,7 +1806,13 @@ ApplicationWindow {
             radius: 8
         }
 
-        onClosed: root.closeLinkMenu()
+        onClosed: {
+            if (root.linkIgnoreClose) {
+                root.linkIgnoreClose = false
+            } else {
+                root.closeLinkMenu()
+            }
+        }
 
         Column {
             width: parent.width
@@ -1786,12 +1829,13 @@ ApplicationWindow {
                     color: index === root.linkSelected ? theme.hover : "transparent"
 
                     Label {
+                        objectName: "linkName"
                         anchors.left: parent.left
                         anchors.leftMargin: 8
                         anchors.right: parent.right
                         anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData
+                        text: root.linkKind === "tag" ? "#" + modelData : modelData
                         color: theme.text
                         font.pixelSize: 13
                         elide: Text.ElideRight
@@ -1809,6 +1853,20 @@ ApplicationWindow {
                         }
                     }
                 }
+            }
+
+            // Core counted more matches than it sent: say so instead of going quiet. This row is
+            // not one of the items — Up/Down stay on the names above it.
+            Label {
+                objectName: "linkMore"
+                visible: root.linkTotal > root.linkItems.length
+                width: linkMenu.width - 10
+                height: 27
+                leftPadding: 8
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("+%1 more").arg(root.linkTotal - root.linkItems.length)
+                color: theme.textGhost
+                font.pixelSize: 13
             }
         }
     }
@@ -5144,6 +5202,7 @@ ApplicationWindow {
                     { title: qsTr("Menus"), entries: [
                         ["/", qsTr("Block commands — Up/Down move, Enter runs, Esc dismisses")],
                         ["[[", qsTr("Page completion — Up/Down move, Enter inserts, Esc dismisses")],
+                        ["#", qsTr("Tag completion — Up/Down move, Enter inserts, Esc dismisses")],
                         ["/fold", qsTr("Fold or unfold this block")],
                         ["/delete", qsTr("Delete this block and its children")],
                         ["/indent /outdent", qsTr("Indent or outdent this block")]

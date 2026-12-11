@@ -109,6 +109,9 @@ const SEARCH_BLOCKS: usize = 20;
 const ALL_PAGES: usize = 50;
 const ALL_BLOCKS: usize = 500;
 
+/// How many names the `[[` and `#` completion menus show at once; the rest are counted, not hidden.
+const COMPLETION_LIMIT: usize = 8;
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -166,6 +169,8 @@ pub mod qobject {
         #[qproperty(bool, can_redo)]
         #[qproperty(u64, revision)]
         #[qproperty(QString, hits)]
+        /// The last completion answer: `{"kind", "query", "generation", "total", "names"}`.
+        #[qproperty(QString, completion)]
         #[qproperty(QString, theme)]
         /// The note font's family, from the store's settings; empty means the app default.
         #[qproperty(QString, font_family)]
@@ -407,9 +412,15 @@ pub mod qobject {
         #[qinvokable]
         fn link_at(self: Pin<&mut Self>, text: &QString, position: i32) -> QString;
 
-        /// The unclosed `[[` under the caret as JSON `{start,end,query}` in UTF-16 units, or empty.
+        /// The unclosed `[[` or `#tag` under the caret as JSON `{kind,start,end,query}` in UTF-16
+        /// units, or empty. The kind is named so the view never infers the mode from the text.
         #[qinvokable]
         fn link_query(self: Pin<&mut Self>, text: &QString, position: i32) -> QString;
+
+        /// Ask the store which names a completion of `kind` ("link" or "tag") for `query` offers.
+        /// The answer arrives in `completion`, because the store lives on the worker thread.
+        #[qinvokable]
+        fn request_completion(self: Pin<&mut Self>, kind: &QString, query: &QString);
 
         /// Whether `position` in `text` sits inside a code fence, which is what makes Enter add a line
         /// to the block instead of starting a new one.
@@ -586,6 +597,10 @@ pub struct JournalRust {
     /// The last search answer, as `{"error": "…", "hits": […]}`. Its own signal is what tells the view
     /// to rebuild, so no counter is needed.
     hits: QString,
+    /// The last completion answer, as `{"kind", "query", "generation", "total", "names"}`. The
+    /// generation rides along so re-asking the same query still changes the value and repaints.
+    completion: QString,
+    completion_generation: u64,
     /// "light" or "dark", from the store's settings.
     theme: QString,
     /// The note font's family, from the store's settings; empty means the app default.
@@ -776,6 +791,13 @@ pub(crate) enum Job {
     /// The quick switcher's query: no snapshot, just an answer.
     Search {
         query: String,
+        queue: CxxQtThread<Journal>,
+    },
+    /// A completion query for the `[[` or `#` menu: no snapshot, just the ranked names.
+    Completion {
+        kind: String,
+        query: String,
+        generation: u64,
         queue: CxxQtThread<Journal>,
     },
     Start {
@@ -1591,6 +1613,21 @@ impl qobject::Journal {
         QString::from(json.as_str())
     }
 
+    fn request_completion(mut self: Pin<&mut Self>, kind: &QString, query: &QString) {
+        if self.worker.is_none() {
+            return;
+        }
+        let generation = self.completion_generation.wrapping_add(1);
+        self.as_mut().rust_mut().completion_generation = generation;
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::Completion {
+            kind: kind.to_string(),
+            query: query.to_string(),
+            generation,
+            queue,
+        });
+    }
+
     fn search(mut self: Pin<&mut Self>, query: &QString) {
         if self.worker.is_none() {
             return;
@@ -1710,6 +1747,11 @@ impl qobject::Journal {
 
     fn apply_search(mut self: Pin<&mut Self>, json: String) {
         self.as_mut().set_hits(QString::from(json.as_str()));
+    }
+
+    /// Called on the GUI thread when a completion answer arrives.
+    fn apply_completion(mut self: Pin<&mut Self>, json: String) {
+        self.as_mut().set_completion(QString::from(json.as_str()));
     }
 
     fn apply_more(mut self: Pin<&mut Self>, outcome: Outcome) {
@@ -2156,6 +2198,19 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     None => search_failed("the database is not open"),
                 };
                 let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_search(json));
+            }
+            Job::Completion {
+                kind,
+                query,
+                generation,
+                queue,
+            } => {
+                let json = match store.as_ref() {
+                    Some(store) => completion_json(store, &kind, &query, generation),
+                    None => completion_json_empty(&kind, &query, generation),
+                };
+                let _ =
+                    queue.queue(move |journal: Pin<&mut Journal>| journal.apply_completion(json));
             }
             Job::Settings {
                 action,
@@ -3272,6 +3327,41 @@ fn search_json(results: &SearchResults, colours: &markdown::Ink) -> String {
     )
 }
 
+/// A completion answer: the ranked names core chose, the total behind them, and the generation
+/// that asked so the property always changes. A failed query answers empty rather than stale.
+fn completion_json(store: &Store, kind: &str, query: &str, generation: u64) -> String {
+    let kind = completion_kind(kind);
+    match store.completion_candidates(query, kind, COMPLETION_LIMIT) {
+        Ok(found) => {
+            let names: Vec<String> = found.names.iter().map(|name| json_string(name)).collect();
+            format!(
+                "{{\"kind\":{},\"query\":{},\"generation\":{generation},\"total\":{},\"names\":[{}]}}",
+                json_string(kind.as_str()),
+                json_string(query),
+                found.total,
+                names.join(",")
+            )
+        }
+        Err(_) => completion_json_empty(kind.as_str(), query, generation),
+    }
+}
+
+fn completion_json_empty(kind: &str, query: &str, generation: u64) -> String {
+    format!(
+        "{{\"kind\":{},\"query\":{},\"generation\":{generation},\"total\":0,\"names\":[]}}",
+        json_string(kind),
+        json_string(query)
+    )
+}
+
+fn completion_kind(kind: &str) -> markdown::CompletionKind {
+    if kind == markdown::CompletionKind::Tag.as_str() {
+        markdown::CompletionKind::Tag
+    } else {
+        markdown::CompletionKind::Link
+    }
+}
+
 fn json_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
@@ -3416,13 +3506,14 @@ fn today_chunk(count: u32) -> Vec<String> {
 /// A QML caret position counts UTF-16 units; the markdown scanner counts bytes.
 fn link_query_json(text: &str, position: u32) -> String {
     let bytes = byte_offset(text, position);
-    let Some(open) = markdown::open_link(text, bytes) else {
+    let Some(open) = markdown::open_completion(text, bytes) else {
         return String::new();
     };
     let start = text[..open.start].encode_utf16().count();
     let end = text[..open.end].encode_utf16().count();
     format!(
-        "{{\"start\":{start},\"end\":{end},\"query\":{}}}",
+        "{{\"kind\":{},\"start\":{start},\"end\":{end},\"query\":{}}}",
+        json_string(open.kind.as_str()),
         json_string(&open.query)
     )
 }
@@ -3618,14 +3709,35 @@ mod tests {
     fn a_link_query_reports_utf16_offsets() {
         assert_eq!(
             link_query_json("see [[My", 8),
-            "{\"start\":4,\"end\":8,\"query\":\"My\"}"
+            "{\"kind\":\"link\",\"start\":4,\"end\":8,\"query\":\"My\"}"
         );
         // An emoji is two UTF-16 units, so the byte-offset helper and the returned start differ.
         assert_eq!(
             link_query_json("😀 [[My", 7),
-            "{\"start\":3,\"end\":7,\"query\":\"My\"}"
+            "{\"kind\":\"link\",\"start\":3,\"end\":7,\"query\":\"My\"}"
         );
+        assert_eq!(
+            link_query_json("see #My", 7),
+            "{\"kind\":\"tag\",\"start\":4,\"end\":7,\"query\":\"My\"}"
+        );
+        assert_eq!(link_query_json("`#My`", 5), "", "no completion inside code");
         assert_eq!(link_query_json("plain", 5), "");
+    }
+
+    #[test]
+    fn a_completion_answer_carries_the_ranked_names_and_the_total() {
+        let mut store = session();
+        store.ensure_page("Two Words").expect("a page");
+        store.ensure_page("OneWord").expect("a page");
+
+        assert_eq!(
+            completion_json(&store, "tag", "", 3),
+            "{\"kind\":\"tag\",\"query\":\"\",\"generation\":3,\"total\":1,\"names\":[\"OneWord\"]}"
+        );
+        assert_eq!(
+            completion_json(&store, "link", "two", 4),
+            "{\"kind\":\"link\",\"query\":\"two\",\"generation\":4,\"total\":1,\"names\":[\"Two Words\"]}"
+        );
     }
 
     // Scenario: page-lifecycle / Page actions live on the page they change / Header actions

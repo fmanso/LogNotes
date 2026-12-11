@@ -133,6 +133,14 @@ pub struct BlockHit {
     pub matched: Option<(usize, usize)>,
 }
 
+/// What link and tag completion can offer for a query: the names to show, in rank order, and
+/// how many matched in all — so the menu can say there is more instead of going quiet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompletionMatches {
+    pub names: Vec<String>,
+    pub total: usize,
+}
+
 /// What the quick switcher found: pages by name first, then blocks by their text.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchResults {
