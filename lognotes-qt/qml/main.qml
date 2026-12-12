@@ -565,27 +565,13 @@ ApplicationWindow {
         const families = Qt.fontFamilies()
         families.sort((a, b) => a.localeCompare(b))
         root.fontFamilies = families
-        blockChannel.registerObjects({ "bridge": journal })
+        blockWeb.registerBridge(journal)
         journal.start()
     }
 
     /// The block picker: "add" from the board header, "relink" from a missing card.
     property string pickerMode: ""
     property string pickerElement: ""
-
-    function loadBoardDocument() {
-        if (!blockWeb.loaded || !blockWeb.visible || journal.view !== "board" || journal.board === "") {
-            return
-        }
-        const document = JSON.stringify(journal.board)
-        const theme = JSON.stringify(journal.theme)
-        if (!blockWeb.initialized) {
-            blockWeb.initialized = true
-            blockWeb.runJavaScript("window.lognotesInit(" + document + "," + theme + ")")
-        } else {
-            blockWeb.runJavaScript("window.lognotesLoad(" + document + ")")
-        }
-    }
 
     function openBlockPicker(request) {
         blockPicker.openFor(request)
@@ -2607,84 +2593,15 @@ ApplicationWindow {
         }
     }
 
-    // The canvas is Excalidraw in a local, offline bundle. The journal object is the only bridge: the
-    // page asks for blocks and saves the document, and QML pushes the answers back in.
-    WebChannel {
-        id: blockChannel
-    }
-
-    WebEngineView {
+    BoardView {
         id: blockWeb
-        objectName: "boardView"
+        host: root
+        journal: appJournal
         anchors.top: root.namedPageHeaderVisible ? pageHeader.bottom : topBar.bottom
         anchors.bottom: parent.bottom
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
         anchors.right: parent.right
         anchors.margins: 12
-        visible: journal.ready && journal.error === "" && journal.view === "board"
-        url: journal.board_web_url()
-        webChannel: blockChannel
-        settings.localContentCanAccessFileUrls: true
-        settings.localContentCanAccessRemoteUrls: false
-        settings.javascriptCanOpenWindows: false
-        settings.fullScreenSupportEnabled: false
-
-        property bool loaded: false
-        property bool initialized: false
-
-        onLoadingChanged: function(loadRequest) {
-            if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
-                loaded = true
-                root.loadBoardDocument()
-            } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
-                loaded = false
-            }
-        }
-
-        Connections {
-            target: journal
-
-            function onBoard_blocksChanged() {
-                if (blockWeb.loaded) {
-                    blockWeb.runJavaScript("window.lognotesBlocks(" + JSON.stringify(journal.board_blocks) + ")")
-                }
-            }
-
-            function onThemeChanged() {
-                if (blockWeb.loaded && blockWeb.initialized) {
-                    blockWeb.runJavaScript("window.lognotesTheme(" + JSON.stringify(journal.theme) + ")")
-                }
-            }
-
-            function onBoardChanged() {
-                if (blockWeb.loaded) {
-                    root.loadBoardDocument()
-                }
-            }
-
-            function onBoard_pickChanged() {
-                root.openBlockPicker(journal.board_pick)
-            }
-
-            // A card click names a block to open. Rust publishes the request; the window records the
-            // board as the previous destination here, where the stacks live, then runs the real open.
-            function onBoard_openChanged() {
-                if (journal.board_open === "") {
-                    return
-                }
-                let request = null
-                try {
-                    request = JSON.parse(journal.board_open)
-                } catch (error) {
-                    request = null
-                }
-                journal.board_clear_open()
-                if (request !== null) {
-                    root.pendingTerm = ""
-                    root.openBlockFrom(request.blockId, request.page || "", request.date || "")
-                }
-            }
-        }
     }
 
     StatusOverlay {
