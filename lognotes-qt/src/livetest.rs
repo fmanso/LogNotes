@@ -2795,10 +2795,17 @@ pub fn run() -> ! {
     // ---- custom themes: create in the editor, apply from the picker, denser, fallbacks -------
     shot("30i-theme-light");
     let set_hex = |index: i32, hex: &str| {
-        // States and Code rows sit below the fold; scroll them into reach first.
+        // States and Code rows sit below the fold; scroll them into reach first. The Text rows
+        // sit below the ten-button base selector, so they need a small scroll of their own.
         let _ = driver::scroll_named(
             &QString::from("settingsFlickable"),
-            if index >= 11 { 650.0 } else { 0.0 },
+            if index >= 11 {
+                650.0
+            } else if index >= 7 {
+                300.0
+            } else {
+                0.0
+            },
         );
         driver::wait_ms(200);
         driver::click_named(&QString::from("themeTokenHex"), index);
@@ -2809,6 +2816,9 @@ pub fn run() -> ! {
         driver::settle();
     };
     let set_name = |name: &str| {
+        // The name field sits at the top of the editor; token edits may have scrolled away.
+        let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+        driver::wait_ms(200);
         driver::click_named(&QString::from("themeNameField"), 0);
         driver::wait_ms(200);
         driver::press_key(key::A, modifier::CTRL);
@@ -2997,6 +3007,262 @@ pub fn run() -> ! {
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
 
+    // ---- fancy built-ins: picker order, applying each from Settings, preset fonts, a Nord custom -
+    let stored_setting = |key: &str| {
+        Store::open(root.join("lognotes.db"))
+            .expect("the store")
+            .setting(key)
+            .expect("read the setting")
+    };
+    let apply_theme_from_settings = |filter: &str| {
+        let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+        driver::settle();
+        driver::click_named(&QString::from("chooseTheme"), 0);
+        driver::wait_ms(300);
+        driver::type_text(&QString::from(filter));
+        driver::wait_ms(200);
+        driver::press_key(key::RETURN, modifier::NONE);
+        driver::settle();
+    };
+
+    // Scenario: custom-themes / Choosing and editing themes in the window / Picker lists custom themes before the fancy built-ins
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("chooseTheme"), 0);
+    driver::wait_ms(300);
+    shot("30m-theme-picker-order");
+    let picker_row_names: Vec<String> = (0..3)
+        .map(|index| driver::named_text(&QString::from("themeRowName"), index).to_string())
+        .collect();
+    let custom_row_detail = driver::named_text(&QString::from("themeRowDetail"), 2).to_string();
+    let picker_themes: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("themes")).to_string())
+            .unwrap_or(Value::Null);
+    let picker_ids: Vec<String> = picker_themes
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    check(
+        "the picker lists the custom theme before the fancy built-ins",
+        picker_ids.len() == 11
+            && picker_ids[0] == "light"
+            && picker_ids[1] == "dark"
+            && picker_ids[2].starts_with("custom-")
+            && picker_ids[3..]
+                == [
+                    "catppuccin",
+                    "forest",
+                    "leonida-sunset",
+                    "nord",
+                    "rose-pine",
+                    "sakura",
+                    "sepia",
+                    "tokyo-night",
+                ]
+            && picker_row_names[0] == "Light"
+            && picker_row_names[1] == "Dark"
+            && custom_row_detail.contains("Light based"),
+        format!("ids={picker_ids:?} rows={picker_row_names:?} custom_detail={custom_row_detail:?}"),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+
+    // Scenario: custom-themes / Choosing and editing themes in the window / Applying a fancy theme from Settings
+    let fancy_themes: [(&str, &str, &str); 8] = [
+        ("sepia", "Sepia", "Liberation Serif"),
+        ("sakura", "Sakura", "iA Writer Duospace"),
+        ("nord", "Nord", "Liberation Sans"),
+        ("forest", "Forest", "Noto Serif"),
+        ("tokyo-night", "Tokyo Night", "JetBrainsMono Nerd Font"),
+        ("catppuccin", "Catppuccin", "iA Writer Mono S"),
+        ("rose-pine", "Rose Pine", "iA Writer Quattro S"),
+        ("leonida-sunset", "Leonida Sunset", "Adwaita Sans"),
+    ];
+    for (id, name, preset) in fancy_themes {
+        apply_theme_from_settings(id);
+        let label = driver::named_text(&QString::from("themeNameLabel"), 0).to_string();
+        shot(&format!("30m-theme-{id}-settings"));
+        check(
+            &format!("applying {name} from Settings takes its colours and preset font"),
+            driver::journal_property(&QString::from("theme")).to_string() == id
+                && stored_setting("theme").as_deref() == Some(id)
+                && stored_setting("font_family").as_deref() == Some(preset)
+                && driver::journal_property(&QString::from("font_family")).to_string() == preset
+                && label.contains(name),
+            format!(
+                "theme={} stored_theme={:?} stored_font={:?} label={label:?}",
+                driver::journal_property(&QString::from("theme")),
+                stored_setting("theme"),
+                stored_setting("font_family")
+            ),
+        );
+        driver::close_settings();
+        driver::settle();
+        shot(&format!("30m-theme-{id}-journal"));
+        driver::click_named(&QString::from("settingsButton"), 0);
+        driver::settle();
+    }
+
+    // Scenario: custom-themes / The note font can live inside a theme / Activating Tokyo Night writes its preset font
+    // Scenario: custom-themes / The note font can live inside a theme / The font picker can change a fancy theme's font after activation
+    // Scenario: custom-themes / The note font can live inside a theme / Activating Light does not erase the written font
+    apply_theme_from_settings("tokyo-night");
+    check(
+        "activating Tokyo Night writes JetBrainsMono Nerd Font to the legacy setting",
+        stored_setting("font_family").as_deref() == Some("JetBrainsMono Nerd Font")
+            && driver::journal_property(&QString::from("font_family")).to_string()
+                == "JetBrainsMono Nerd Font",
+        format!("stored_font={:?}", stored_setting("font_family")),
+    );
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("chooseFont"), 0);
+    driver::settle();
+    driver::type_text(&QString::from("mono"));
+    driver::settle();
+    let picked_after_activation =
+        driver::named_text(&QString::from("fontFamilyItem"), 0).to_string();
+    driver::click_named(&QString::from("fontFamilyItem"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("applyFont"), 0);
+    driver::settle();
+    check(
+        "the font picker can change the font after activation without reactivating",
+        !picked_after_activation.is_empty()
+            && picked_after_activation != "JetBrainsMono Nerd Font"
+            && stored_setting("font_family").as_deref() == Some(picked_after_activation.as_str())
+            && driver::journal_property(&QString::from("theme")).to_string() == "tokyo-night",
+        format!(
+            "picked={picked_after_activation:?} stored_font={:?}",
+            stored_setting("font_family")
+        ),
+    );
+    apply_theme_from_settings("tokyo-night");
+    check(
+        "reactivating Tokyo Night reapplies its preset font",
+        stored_setting("font_family").as_deref() == Some("JetBrainsMono Nerd Font"),
+        format!("stored_font={:?}", stored_setting("font_family")),
+    );
+    apply_theme_from_settings("light");
+    check(
+        "activating Light does not erase the font Tokyo Night wrote",
+        driver::journal_property(&QString::from("theme")).to_string() == "light"
+            && stored_setting("font_family").as_deref() == Some("JetBrainsMono Nerd Font"),
+        format!(
+            "theme={} stored_font={:?}",
+            driver::journal_property(&QString::from("theme")),
+            stored_setting("font_family")
+        ),
+    );
+
+    // A Nord-based custom theme, made in the editor: a typed override survives a base change,
+    // reset returns it to the Nord value, and saving applies the new theme.
+    driver::click_named(&QString::from("newTheme"), 0);
+    driver::settle();
+    set_name("Nord Based");
+    set_hex(11, "#ff0000");
+    wait_until(|| driver::named_text(&QString::from("themeTokenHex"), 11).to_string() == "#ff0000");
+    // The base selector sits at the top of the editor; go back there before clicking it.
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("themeBaseNord"), 0);
+    driver::settle();
+    wait_until(|| {
+        driver::named_text(&QString::from("themeTokenHex"), 0).to_string() == "#2e3440"
+            && driver::named_text(&QString::from("themeTokenHex"), 11).to_string() == "#ff0000"
+    });
+    shot("30m-theme-nord-editor");
+    // Scenario: custom-themes / Choosing and editing themes in the window / Changing the base keeps typed overrides
+    let kept_accent = driver::named_text(&QString::from("themeTokenHex"), 11).to_string();
+    let inherited_page = driver::named_text(&QString::from("themeTokenHex"), 0).to_string();
+    check(
+        "changing the base keeps typed overrides and inherits the new base",
+        kept_accent == "#ff0000" && inherited_page == "#2e3440",
+        format!("accent={kept_accent:?} page={inherited_page:?}"),
+    );
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 650.0);
+    driver::wait_ms(200);
+    driver::click_named(&QString::from("themeTokenReset"), 0);
+    driver::settle();
+    wait_until(|| driver::named_text(&QString::from("themeTokenHex"), 11).to_string() == "#81a1c1");
+    // Scenario: custom-themes / Choosing and editing themes in the window / Token reset returns to the Nord value
+    let reset_accent = driver::named_text(&QString::from("themeTokenHex"), 11).to_string();
+    check(
+        "reset returns the accent to the Nord value",
+        reset_accent == "#81a1c1",
+        format!("accent after reset={reset_accent:?}"),
+    );
+    set_hex(11, "#ff0000");
+    wait_until(|| driver::named_text(&QString::from("themeTokenHex"), 11).to_string() == "#ff0000");
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("themeEditorSave"), 0);
+    driver::settle();
+    let nord_custom_id = driver::journal_property(&QString::from("theme")).to_string();
+    let stored_nord_theme = stored_setting("theme");
+    let nord_label = driver::named_text(&QString::from("themeNameLabel"), 0).to_string();
+    let footer_name = driver::named_text(&QString::from("themeButton"), 0).to_string();
+    let nord_themes: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("themes")).to_string())
+            .unwrap_or(Value::Null);
+    let nord_entry = nord_themes
+        .as_array()
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.get("id").and_then(Value::as_str) == Some(nord_custom_id.as_str())
+            })
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    check(
+        "the Nord-based custom theme is applied, named, and remembered",
+        nord_custom_id.starts_with("custom-")
+            && stored_nord_theme.as_deref() == Some(nord_custom_id.as_str())
+            && nord_label.contains("Nord Based")
+            && footer_name.contains("Nord Based")
+            && nord_entry.get("base").and_then(Value::as_str) == Some("nord")
+            && nord_entry
+                .get("tokens")
+                .and_then(|tokens| tokens.get("page"))
+                .and_then(Value::as_str)
+                == Some("#2e3440")
+            && nord_entry
+                .get("tokens")
+                .and_then(|tokens| tokens.get("accent"))
+                .and_then(Value::as_str)
+                == Some("#ff0000"),
+        format!(
+            "id={nord_custom_id:?} stored={stored_nord_theme:?} label={nord_label:?} footer={footer_name:?} entry={nord_entry}"
+        ),
+    );
+    shot("30m-theme-nord-custom");
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("chooseTheme"), 0);
+    driver::wait_ms(300);
+    let nord_row_detail = driver::named_text(&QString::from("themeRowDetail"), 3).to_string();
+    check(
+        "the Nord-based custom row names Nord as its base",
+        nord_row_detail.contains("Nord based"),
+        format!("detail={nord_row_detail:?}"),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    apply_theme_from_settings("light");
+    check(
+        "the fancy section returns to Light for the steps that follow",
+        driver::journal_property(&QString::from("theme")).to_string() == "light",
+        format!(
+            "theme={}",
+            driver::journal_property(&QString::from("theme"))
+        ),
+    );
+
     // The day's copy was written as the store opened; "Back up now" adds one beside it.
     let count_backups = || {
         driver::journal_property(&QString::from("backups"))
@@ -3005,6 +3271,11 @@ pub fn run() -> ! {
             .count()
     };
     let before_backup = count_backups();
+    // Scroll the BACKUPS section into view first: where Settings was left scrolled depends on
+    // the steps above, and a click outside the viewport reaches nothing.
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 400.0);
+    driver::settle();
+    shot("31a-before-backup-click");
     driver::click_named(&QString::from("backupNow"), 0);
     wait_until(|| count_backups() > before_backup);
     check(

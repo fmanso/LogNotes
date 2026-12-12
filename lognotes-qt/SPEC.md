@@ -107,10 +107,12 @@ day's stored remote flag, set on a day heading, its blocks, and a day's `page-he
 
 Four more properties belong to the shell rather than to a row: `theme` (the active theme's effective
 id — a custom theme's id, or "light" when the stored id does not resolve), `themes` (every theme the
-bridge resolved, built-ins first, as JSON with each theme's resolved tokens, `isDark`, density and
-factor, font token, and stored overrides — the palette's single source, computed on the worker),
-`font_family` (the *effective* note font's family: the active custom theme's token when it has one,
-otherwise the legacy setting; empty for the app default), `sidebar` (the two lists as
+bridge resolved, in picker order — Light, Dark, the custom themes, then the eight fancy built-ins
+alphabetical — as JSON with each theme's resolved tokens, `isDark`, density and factor, font token,
+and stored overrides — the palette's single source, computed on the worker), `font_family` (the
+*effective* note font's family: the active custom theme's token when it has one, otherwise the legacy
+setting, which a fancy built-in's activation has just written its preset family into; empty for the
+app default), `sidebar` (the two lists as
 `{"favourites": […], "recent": […]}`), and `page_favourite` (whether the page in view is starred).
 Three more belong to remote work: `remote_current` (the current quarter as
 `{"label":"Q4 2026","remote":3,"written":5,"percent":"60.00"}`, with `percent` null when nothing was
@@ -348,9 +350,13 @@ the caret on the empty body line, because a fence is the only way the block can 
 - **One palette, resolved by the bridge.** Every colour in the window is a role on a `QtObject`
   (`page`, `panel`, `rule`, `border`, `text`, muted and faint text, `hover`, `accent`, `danger`,
   `success`, `warning`, `markerIdle`, `scrim`, plus `highlight` and the four `code*` tokens), bound to
-  the active entry of `journal.themes` — QML hardcodes no hex. The built-ins keep the colours they had
-  before custom themes (Comfortable density, factor 1), so they render pixel-identical; a custom theme
-  is its base's table with overrides applied, resolved on the worker. `isDark` is the `page` token's
+  the active entry of `journal.themes` — QML hardcodes no hex. Light and Dark keep the colours they had
+  before custom themes (Comfortable density, factor 1), so they render pixel-identical; the eight fancy
+  built-ins are Comfortable too, each with a preset note font that activation writes to the legacy
+  `font_family` setting (never a token on the built-in, so the picker can change it afterwards). A
+  custom theme's base may be any of the ten built-in ids: it is its base's table — the one
+  `builtin_tokens(id)` table, Light for an unknown id — with overrides applied, resolved on the worker.
+  `isDark` is the `page` token's
   luminance, computed in the bridge. Every `pixelSize`, padding, spacing, and radius in `main.qml` goes
   through that factor (`root.scaled` / `root.dvalue`), multiplied constants only. The theme is read
   from the store, so the window fades in once the first snapshot arrives — `opacity`, not `visible`:
@@ -610,16 +616,23 @@ and the MIT licence. The version is read from the build; QML never hardcodes a n
 
 An **APPEARANCE** section at the top holds the theme and the note font. The Theme row names the active
 theme (built-in or custom) and its density, with `Change…` opening the filterable theme picker — rows
-preview their own colours, custom rows carry Edit — and `New theme` opening the editor. The editor is a
+preview their own colours, custom rows carry Edit and name their base built-in, and the order is Light,
+Dark, the custom themes, then the fancy built-ins alphabetical (Catppuccin, Forest, Leonida Sunset,
+Nord, Rose Pine, Sakura, Sepia, Tokyo Night) — and `New theme` opening the editor. The editor is a
 sub-view of the Settings page: name, base, font token, density preset, and the Surfaces/Text/States/Code
 token groups with hex fields, swatches, inherited markers, per-token reset, a preview, and live contrast
 validation (warn below 4.5, block saving when text on page or panel is under 2.0; the bridge re-checks on
-save). Esc with changes asks first. Custom themes persist as JSON under the `custom_themes` setting beside
-the active id in `theme`, outside app undo; an unknown id or unreadable JSON falls back to Light in memory
-with a notice on the notes line and writes nothing back. The note font row names the current family
-("Note font: Default") and its `Change…` opens a filterable picker with a live preview. Where the choice
-is stored follows the active theme: the legacy `font_family` setting under a built-in, the theme's own
-`fontFamily` token under a custom one (no token means the legacy setting rules). Either way it applies to
+save). The base selector lists all ten built-ins by name; a new theme proposes the active built-in as its
+base, or the active custom theme's base, and changing the base mid-edit keeps typed overrides as absolute
+hex while the inherited marks and any reset follow the new base. Esc with changes asks first. Custom
+themes persist as JSON under the `custom_themes` setting beside the active id in `theme`, outside app
+undo; an unknown id or unreadable JSON falls back to Light in memory with a notice on the notes line and
+writes nothing back. The note font row names the current family ("Note font: Default") and its `Change…`
+opens a filterable picker with a live preview. Where the choice is stored follows the active theme: the
+legacy `font_family` setting under any built-in — so a font picked after a fancy built-in was activated
+sticks until that theme is reactivated, which reapplies its preset — and the theme's own `fontFamily`
+token under a custom one (no token means the legacy setting rules). Light and Dark have no preset and
+never touch the legacy setting on activation. Either way it applies to
 the note text only — the editor, rendered blocks, day headings, agenda and reference rows — while the
 window's chrome keeps the app font. A family that came from another machine is kept in the store but not
 used until it is installed: the notes fall back to the app font and the row says `(not installed)`.
@@ -769,7 +782,11 @@ one line it reports, opening the quick switcher with Ctrl+K to find a page and t
 coloured HTML, starring a page and reading the sidebar back, hiding the sidebar with Ctrl+B, switching
 the theme to dark and back through the picker, creating a custom theme in the editor (preview, token
 reset, contrast warning and block, Esc discard), applying it, changing its density to Spacious, the
-unknown-theme fallback, and `Ctrl+Shift+T` opening the quick picker, clicking a link in a block at rest and typing on the page it opened, typing `/`
+unknown-theme fallback, applying each of the eight fancy built-ins from Settings with a journal
+screenshot of each, asserting the stored preset font (Tokyo Night's picker change, reactivation, and
+Light keeping the written font), the picker order with customs before the fancy built-ins, and a
+Nord-based custom theme (mid-edit base change, token reset to the Nord value, footer name) before
+returning to Light, and `Ctrl+Shift+T` opening the quick picker, clicking a link in a block at rest and typing on the page it opened, typing `/`
 to open the command menu and Enter to run what it highlights, narrowing it with another letter and reaching
 the next command with Down, Esc leaving the token as typed, `/scheduled` through the calendar and one
 Ctrl+Z taking its date and its text back together, and clicking the date link it wrote to open that day as a

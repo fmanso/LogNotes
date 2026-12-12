@@ -81,6 +81,11 @@ function builtinTokens(base) {
     return entry ? entry.tokens : {}
 }
 
+function validBuiltinBase(id) {
+    const entry = id ? themeById(id) : null
+    return entry && entry.builtin ? id : "light"
+}
+
 function draftTokens() {
     return Object.assign({}, builtinTokens(themeEditorBase), themeEditorTokens)
 }
@@ -266,7 +271,7 @@ function openEditor(id) {
     }
     themeEditorIsNew = false
     themeEditorId = entry.id
-    themeEditorBase = entry.base === "dark" ? "dark" : "light"
+    themeEditorBase = validBuiltinBase(entry.base)
     themeEditorDensity = entry.density || "comfortable"
     host.themeEditorFont = entry.fontFamily === undefined ? null : entry.fontFamily
     themeEditorTokens = Object.assign({}, entry.overrides || {})
@@ -277,7 +282,9 @@ function openEditor(id) {
 function openEditorNew() {
     themeEditorIsNew = true
     themeEditorId = "custom-" + Date.now().toString(36)
-    themeEditorBase = host.activeTheme.base === "dark" ? "dark" : "light"
+    // Propose the active built-in, or the active custom theme's base, as the new theme's base.
+    // A built-in's base is itself, so one field covers both.
+    themeEditorBase = validBuiltinBase(host.activeTheme.base || host.activeTheme.id)
     themeEditorDensity = "comfortable"
     host.themeEditorFont = null
     themeEditorTokens = {}
@@ -397,7 +404,8 @@ function saveEditor() {
                     width: parent.width
                     text: qsTr("%1 \u00b7 based on %2")
                           .arg(host.densityLabel(host.activeTheme.density || "comfortable"))
-                          .arg(host.activeTheme.base === "dark" ? qsTr("Dark") : qsTr("Light"))
+                          .arg(themeById(host.activeTheme.base)
+                               ? themeById(host.activeTheme.base).name : qsTr("Light"))
                     color: theme.textFaint
                     font.pixelSize: theme.scaled(12)
                     elide: Text.ElideRight
@@ -805,7 +813,8 @@ function saveEditor() {
                     font.pixelSize: theme.scaled(12)
                 }
 
-                Row {
+                Flow {
+                    width: parent.width
                     spacing: theme.dvalue(8)
 
                     QuietButton {
@@ -824,6 +833,86 @@ function saveEditor() {
                         variant: themeEditorBase === "dark" ? "active" : "default"
                         onClicked: {
                             themeEditorBase = "dark"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseCatppuccin"
+                        text: qsTr("Catppuccin")
+                        variant: themeEditorBase === "catppuccin" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "catppuccin"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseForest"
+                        text: qsTr("Forest")
+                        variant: themeEditorBase === "forest" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "forest"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseLeonidaSunset"
+                        text: qsTr("Leonida Sunset")
+                        variant: themeEditorBase === "leonida-sunset" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "leonida-sunset"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseNord"
+                        text: qsTr("Nord")
+                        variant: themeEditorBase === "nord" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "nord"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseRosePine"
+                        text: qsTr("Rose Pine")
+                        variant: themeEditorBase === "rose-pine" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "rose-pine"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseSakura"
+                        text: qsTr("Sakura")
+                        variant: themeEditorBase === "sakura" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "sakura"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseSepia"
+                        text: qsTr("Sepia")
+                        variant: themeEditorBase === "sepia" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "sepia"
+                            refreshTokenRows()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeBaseTokyoNight"
+                        text: qsTr("Tokyo Night")
+                        variant: themeEditorBase === "tokyo-night" ? "active" : "default"
+                        onClicked: {
+                            themeEditorBase = "tokyo-night"
                             refreshTokenRows()
                         }
                     }
