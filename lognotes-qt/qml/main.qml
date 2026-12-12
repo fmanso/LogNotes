@@ -23,7 +23,7 @@ ApplicationWindow {
     // Since Qt 6.9 an ApplicationWindow insets its content by the window's safe-area margins, and on
     // Windows `ExpandedClientAreaHint` reports the title bar height as one. The bar below *is* the title
     // bar, so without this its 48 DIP start 31 DIP down and the window colour shows as an empty strip.
-    topPadding: 0
+    topPadding: root.dvalue(0)
 
     readonly property bool customChrome: Qt.platform.os === "windows"
     flags: root.customChrome
@@ -48,35 +48,90 @@ ApplicationWindow {
     // window closes: the process exits before the timer fires.
     property var unsaved: ({})
 
-    // Every colour in the window, in one place and keyed by theme: a third theme would be another table
-    // of these roles, not a sweep through the file.
+    // Every theme the bridge resolved, built-ins first. The palette's single source is the
+    // bridge: QML reads the resolved tokens here and hardcodes no hex of its own.
+    property var themeList: []
+    property var activeTheme: ({})
+    // Derived in the bridge from the page token's luminance; feeds the Windows frame and the
+    // board's light/dark enum.
+    readonly property bool darkTheme: activeTheme.isDark === true
+    readonly property real densityFactor: activeTheme.densityFactor || 1
+
+    // Density: every size in the window is a constant through the factor. Comfortable is 1, so
+    // the built-ins render exactly as they did before density existed.
+    function scaled(value) {
+        return Math.max(1, Math.round(value * root.densityFactor))
+    }
+    function dvalue(value) {
+        return value * root.densityFactor
+    }
+    function scaledFor(value, factor) {
+        return Math.max(1, Math.round(value * factor))
+    }
+
+    function refreshThemes() {
+        let list = []
+        try {
+            list = JSON.parse(journal.themes || "[]")
+        } catch (error) {
+            list = []
+        }
+        root.themeList = list
+        root.refreshActiveTheme()
+    }
+
+    function refreshActiveTheme() {
+        let found = null
+        for (let index = 0; index < root.themeList.length && !found; index++) {
+            if (root.themeList[index].id === journal.theme) {
+                found = root.themeList[index]
+            }
+        }
+        if (!found) {
+            for (let index = 0; index < root.themeList.length && !found; index++) {
+                if (root.themeList[index].id === "light") {
+                    found = root.themeList[index]
+                }
+            }
+        }
+        root.activeTheme = found || ({})
+    }
+
+    function token(name) {
+        const tokens = root.activeTheme ? root.activeTheme.tokens : null
+        return (tokens && tokens[name]) || "transparent"
+    }
+
     QtObject {
         id: theme
-        readonly property color page: root.darkTheme ? "#17181a" : "#faf9f7"
-        readonly property color panel: root.darkTheme ? "#1f2124" : "#f2efe9"
-        readonly property color rule: root.darkTheme ? "#2c2f33" : "#ece7de"
-        readonly property color border: root.darkTheme ? "#34383d" : "#ddd8ce"
-        readonly property color text: root.darkTheme ? "#e6e3dc" : "#242424"
-        readonly property color textMuted: root.darkTheme ? "#b8b2a6" : "#5b5b5b"
-        readonly property color textFaint: root.darkTheme ? "#a39c90" : "#8a857c"
-        readonly property color textGhost: root.darkTheme ? "#8f8a80" : "#a39c90"
-        readonly property color hover: root.darkTheme ? "#26292d" : "#ece7de"
-        readonly property color accent: root.darkTheme ? "#8fb6e8" : "#3a6ea5"
-        readonly property color accentBg: root.darkTheme ? "#253347" : "#e8eff7"
-        readonly property color danger: root.darkTheme ? "#e0948a" : "#a4443c"
-        readonly property color dangerBg: root.darkTheme ? "#3d2624" : "#f7e6e4"
-        readonly property color dangerText: root.darkTheme ? "#e8b0a8" : "#7a3a3a"
-        readonly property color success: root.darkTheme ? "#8fc79c" : "#4a7c59"
-        readonly property color successBg: root.darkTheme ? "#223829" : "#e4f0e7"
-        readonly property color warning: root.darkTheme ? "#d8b076" : "#b07d3a"
-        readonly property color warningBg: root.darkTheme ? "#3b3020" : "#f5ebd9"
-        readonly property color chipBg: root.darkTheme ? "#25282c" : "#eeeae2"
-        readonly property color markerIdle: root.darkTheme ? "#3a3f45" : "#e4e0d8"
-        readonly property color scrim: root.darkTheme ? "#000000" : "#3c3223"
-        readonly property color onMarker: "#ffffff"
+        readonly property color page: root.token("page")
+        readonly property color panel: root.token("panel")
+        readonly property color rule: root.token("rule")
+        readonly property color border: root.token("border")
+        readonly property color hover: root.token("hover")
+        readonly property color chipBg: root.token("chipBg")
+        readonly property color scrim: root.token("scrim")
+        readonly property color text: root.token("text")
+        readonly property color textMuted: root.token("textMuted")
+        readonly property color textFaint: root.token("textFaint")
+        readonly property color textGhost: root.token("textGhost")
+        readonly property color accent: root.token("accent")
+        readonly property color accentBg: root.token("accentBg")
+        readonly property color danger: root.token("danger")
+        readonly property color dangerBg: root.token("dangerBg")
+        readonly property color dangerText: root.token("dangerText")
+        readonly property color success: root.token("success")
+        readonly property color successBg: root.token("successBg")
+        readonly property color warning: root.token("warning")
+        readonly property color warningBg: root.token("warningBg")
+        readonly property color markerIdle: root.token("markerIdle")
+        readonly property color onMarker: root.token("onMarker")
+        readonly property color highlight: root.token("highlight")
+        readonly property color codeKeyword: root.token("codeKeyword")
+        readonly property color codeString: root.token("codeString")
+        readonly property color codeComment: root.token("codeComment")
+        readonly property color codeNumber: root.token("codeNumber")
     }
-    // The theme the store remembered, or light until it says otherwise.
-    property bool darkTheme: journal.theme === "dark"
     // A property change cannot deliver the first value, so the reveal covers a store that answers
     // light: without it DWM keeps the frame it picked from the system palette at creation.
     onDarkThemeChanged: journal.apply_window_theme(root.darkTheme)
@@ -189,8 +244,350 @@ ApplicationWindow {
     }
 
     function applyFont() {
+        if (root.fontPickForTheme) {
+            // The picker's other job: choosing the theme editor's font token, not applying a
+            // font to the notes. The draft keeps it until the theme is saved.
+            root.fontPickForTheme = false
+            root.themeEditorFont = fontDialog.selectedFamily
+            fontDialog.close()
+            return
+        }
         journal.apply_font_family(fontDialog.selectedFamily)
         fontDialog.close()
+    }
+
+    // ---- custom themes: picker, editor, and contrast ---------------------------------------
+    // The editor is a sub-view of the Settings page. Its draft is a base id plus token
+    // overrides; resolution (base tokens under the overrides) happens here for the preview and
+    // again in the bridge for the saved theme, from the same base table.
+    property bool themePickerOpen: false
+    property bool themeEditorOpen: false
+    property bool themeEditorIsNew: true
+    property string themeEditorId: ""
+    property string themeEditorBase: "light"
+    property string themeEditorDensity: "comfortable"
+    property var themeEditorFont: null
+    property var themeEditorTokens: ({})
+    property var themeTokenRows: []
+    property string themeEditorSnapshot: ""
+    property string themeEditorError: ""
+    property bool fontPickForTheme: false
+
+    readonly property var themeTokenGroups: [
+        { "group": qsTr("Surfaces"), "tokens": [
+            ["page", qsTr("Page")], ["panel", qsTr("Panel")], ["rule", qsTr("Rule")],
+            ["border", qsTr("Border")], ["hover", qsTr("Hover")], ["chipBg", qsTr("Chips")],
+            ["scrim", qsTr("Dimmed overlay")] ] },
+        { "group": qsTr("Text"), "tokens": [
+            ["text", qsTr("Text")], ["textMuted", qsTr("Muted text")],
+            ["textFaint", qsTr("Faint text")], ["textGhost", qsTr("Ghost text")] ] },
+        { "group": qsTr("States"), "tokens": [
+            ["accent", qsTr("Accent")], ["accentBg", qsTr("Accent background")],
+            ["danger", qsTr("Danger")], ["dangerBg", qsTr("Danger background")],
+            ["dangerText", qsTr("Danger text")], ["success", qsTr("Success")],
+            ["successBg", qsTr("Success background")], ["warning", qsTr("Warning")],
+            ["warningBg", qsTr("Warning background")], ["markerIdle", qsTr("Empty marker")],
+            ["onMarker", qsTr("On marker")] ] },
+        { "group": qsTr("Code"), "tokens": [
+            ["highlight", qsTr("Highlight")], ["codeKeyword", qsTr("Keyword")],
+            ["codeString", qsTr("String")], ["codeComment", qsTr("Comment")],
+            ["codeNumber", qsTr("Number")] ] }
+    ]
+
+    function densityLabel(density) {
+        if (density === "compact") return qsTr("Compact")
+        if (density === "spacious") return qsTr("Spacious")
+        return qsTr("Comfortable")
+    }
+
+    function themeById(id) {
+        for (let index = 0; index < root.themeList.length; index++) {
+            if (root.themeList[index].id === id) return root.themeList[index]
+        }
+        return null
+    }
+
+    function fillThemes() {
+        themePickerModel.clear()
+        const query = themeFilter.text.trim().toLowerCase()
+        for (let index = 0; index < root.themeList.length; index++) {
+            const entry = root.themeList[index]
+            if (query !== "" && entry.name.toLowerCase().indexOf(query) < 0
+                    && entry.id.toLowerCase().indexOf(query) < 0) {
+                continue
+            }
+            const detail = entry.builtin
+                    ? qsTr("Built in · %1").arg(root.densityLabel(entry.density))
+                    : qsTr("%1 based · %2").arg(entry.base === "dark" ? qsTr("Dark") : qsTr("Light"))
+                             .arg(root.densityLabel(entry.density))
+            themePickerModel.append({
+                "id": entry.id,
+                "name": entry.name,
+                "detail": detail,
+                "builtin": entry.builtin,
+                "page": entry.tokens.page,
+                "panel": entry.tokens.panel,
+                "border": entry.tokens.border,
+                "accent": entry.tokens.accent,
+                "text": entry.tokens.text
+            })
+        }
+        themeListView.currentIndex = themePickerModel.count > 0 ? 0 : -1
+    }
+
+    function openThemePicker() {
+        root.themePickerOpen = true
+        themeFilter.text = ""
+        root.fillThemes()
+        themeFilter.forceActiveFocus()
+    }
+
+    function toggleThemePicker() {
+        if (root.themePickerOpen) {
+            root.themePickerOpen = false
+        } else {
+            root.openThemePicker()
+        }
+    }
+
+    function builtinTokens(base) {
+        const entry = root.themeById(base)
+        return entry ? entry.tokens : {}
+    }
+
+    function draftTokens() {
+        return Object.assign({}, root.builtinTokens(root.themeEditorBase), root.themeEditorTokens)
+    }
+
+    function draftToken(key) {
+        return root.draftTokens()[key] || "transparent"
+    }
+
+    function editorDensityFactor() {
+        if (root.themeEditorDensity === "compact") return 0.85
+        if (root.themeEditorDensity === "spacious") return 1.15
+        return 1
+    }
+
+    function refreshTokenRows() {
+        const resolved = root.draftTokens()
+        const rows = []
+        for (let g = 0; g < root.themeTokenGroups.length; g++) {
+            const group = root.themeTokenGroups[g]
+            for (let i = 0; i < group.tokens.length; i++) {
+                const key = group.tokens[i][0]
+                rows.push({
+                    "group": group.group,
+                    "key": key,
+                    "label": group.tokens[i][1],
+                    "value": resolved[key] || "",
+                    "overridden": key in root.themeEditorTokens
+                })
+            }
+        }
+        root.themeTokenRows = rows
+    }
+
+    function editorRowsFor(group) {
+        return root.themeTokenRows.filter(function (row) { return row.group === group })
+    }
+
+    function normalizeHex(text) {
+        let bare = String(text).trim()
+        if (bare.startsWith("#")) bare = bare.slice(1)
+        if (!/^[0-9a-fA-F]{6}$/.test(bare)) return ""
+        return "#" + bare.toLowerCase()
+    }
+
+    function colorToHex(color) {
+        const part = function (n) {
+            const hex = Math.round(n * 255).toString(16)
+            return hex.length === 1 ? "0" + hex : hex
+        }
+        return "#" + part(color.r) + part(color.g) + part(color.b)
+    }
+
+    function setToken(key, hex) {
+        const normalized = root.normalizeHex(hex)
+        if (normalized === "") {
+            root.themeEditorError = qsTr("Enter a six-digit hex colour like #1a2b3c.")
+            return
+        }
+        root.themeEditorError = ""
+        const tokens = Object.assign({}, root.themeEditorTokens)
+        if (normalized === root.builtinTokens(root.themeEditorBase)[key]) {
+            delete tokens[key]
+        } else {
+            tokens[key] = normalized
+        }
+        root.themeEditorTokens = tokens
+        root.refreshTokenRows()
+    }
+
+    function resetToken(key) {
+        const tokens = Object.assign({}, root.themeEditorTokens)
+        delete tokens[key]
+        root.themeEditorTokens = tokens
+        root.refreshTokenRows()
+    }
+
+    function commitTokenHex(key, text) {
+        root.setToken(key, text)
+    }
+
+    function relativeLuminance(hex) {
+        const bare = String(hex).replace("#", "")
+        const channel = function (at) {
+            const c = parseInt(bare.substr(at, 2), 16) / 255
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+    }
+
+    function contrastRatio(a, b) {
+        const first = root.relativeLuminance(a)
+        const second = root.relativeLuminance(b)
+        const hi = Math.max(first, second)
+        const lo = Math.min(first, second)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    // Live contrast: weak pairs warn; saving blocks only when the text itself falls below 2.0 on
+    // the page or the panel. The bridge re-checks the blocking rule on save.
+    function editorContrast() {
+        const tokens = root.draftTokens()
+        const pairs = [
+            ["text", "page", qsTr("Text on the page")],
+            ["text", "panel", qsTr("Text on the panel")],
+            ["textMuted", "page", qsTr("Muted text on the page")],
+            ["textMuted", "panel", qsTr("Muted text on the panel")],
+            ["textFaint", "page", qsTr("Faint text on the page")],
+            ["codeKeyword", "page", qsTr("Keywords on the page")],
+            ["codeString", "page", qsTr("Strings on the page")],
+            ["codeNumber", "page", qsTr("Numbers on the page")]
+        ]
+        const warnings = []
+        let blocked = false
+        for (let i = 0; i < pairs.length; i++) {
+            const ratio = root.contrastRatio(tokens[pairs[i][0]], tokens[pairs[i][1]])
+            if (ratio < 4.5) {
+                warnings.push(qsTr("%1 is weak (%2)").arg(pairs[i][2]).arg(ratio.toFixed(2)))
+            }
+            if (i < 2 && ratio < 2.0) {
+                blocked = true
+            }
+        }
+        return { "blocked": blocked, "warnings": warnings }
+    }
+
+    function themeFontLabel() {
+        if (root.themeEditorFont === null) {
+            return qsTr("Font: inherited from the legacy setting")
+        }
+        if (root.themeEditorFont === "") {
+            return qsTr("Font: Default")
+        }
+        return root.fontInstalled(root.themeEditorFont)
+               ? qsTr("Font: %1").arg(root.themeEditorFont)
+               : qsTr("Font: %1 (not installed)").arg(root.themeEditorFont)
+    }
+
+    function previewBodyHtml() {
+        const tokens = root.draftTokens()
+        return qsTr("Body text with <a href=\"page:Preview\" style=\"color:%1\">a link</a> and "
+                    + "<span style=\"background-color:%2\">highlighted words</span>.")
+               .arg(tokens.accent).arg(tokens.highlight)
+    }
+
+    function previewCodeHtml() {
+        const tokens = root.draftTokens()
+        return "<span style=\"color:" + tokens.codeKeyword + "\">fn</span> "
+               + "<span style=\"color:" + tokens.codeString + "\">\"warm\"</span> "
+               + "<span style=\"color:" + tokens.codeComment + "\">// a note</span> "
+               + "<span style=\"color:" + tokens.codeNumber + "\">42</span>"
+    }
+
+    function draftSnapshot() {
+        return JSON.stringify({
+            "name": themeNameField ? themeNameField.text : "",
+            "base": root.themeEditorBase,
+            "density": root.themeEditorDensity,
+            "font": root.themeEditorFont,
+            "tokens": root.themeEditorTokens
+        })
+    }
+
+    function editorDirty() {
+        return root.themeEditorOpen && root.draftSnapshot() !== root.themeEditorSnapshot
+    }
+
+    function beginThemeEditor() {
+        settingsFlickable.contentY = 0
+        root.themePickerOpen = false
+        root.themeEditorError = ""
+        root.refreshTokenRows()
+        root.themeEditorOpen = true
+        root.themeEditorSnapshot = root.draftSnapshot()
+        if (!root.settingsOpen) {
+            root.openSettings()
+        }
+    }
+
+    function openThemeEditor(id) {
+        const entry = root.themeById(id)
+        if (!entry || entry.builtin) {
+            return
+        }
+        root.themeEditorIsNew = false
+        root.themeEditorId = entry.id
+        root.themeEditorBase = entry.base === "dark" ? "dark" : "light"
+        root.themeEditorDensity = entry.density || "comfortable"
+        root.themeEditorFont = entry.fontFamily === undefined ? null : entry.fontFamily
+        root.themeEditorTokens = Object.assign({}, entry.overrides || {})
+        themeNameField.text = entry.name
+        root.beginThemeEditor()
+    }
+
+    function openThemeEditorNew() {
+        root.themeEditorIsNew = true
+        root.themeEditorId = "custom-" + Date.now().toString(36)
+        root.themeEditorBase = root.activeTheme.base === "dark" ? "dark" : "light"
+        root.themeEditorDensity = "comfortable"
+        root.themeEditorFont = null
+        root.themeEditorTokens = {}
+        themeNameField.text = qsTr("My theme")
+        root.beginThemeEditor()
+    }
+
+    function closeThemeEditor() {
+        root.themeEditorOpen = false
+        root.fontPickForTheme = false
+    }
+
+    function requestCloseThemeEditor() {
+        if (root.editorDirty()) {
+            themeDiscardDialog.open()
+        } else {
+            root.closeThemeEditor()
+        }
+    }
+
+    function saveThemeEditor() {
+        const name = themeNameField.text.trim()
+        if (name === "") {
+            return
+        }
+        const draft = {
+            "id": root.themeEditorId,
+            "name": name,
+            "base": root.themeEditorBase,
+            "tokens": root.themeEditorTokens,
+            "fontFamily": root.themeEditorFont,
+            "density": root.themeEditorDensity
+        }
+        journal.save_custom_theme(JSON.stringify(draft))
+        journal.apply_theme(root.themeEditorId)
+        root.closeThemeEditor()
     }
 
     function toggleFold(row, depth, collapsed) {
@@ -320,10 +717,10 @@ ApplicationWindow {
         id: control
         property string variant: "default"
         opacity: enabled ? 1 : 0.45
-        leftPadding: 12
-        rightPadding: 12
-        topPadding: 6
-        bottomPadding: 6
+        leftPadding: root.dvalue(12)
+        rightPadding: root.dvalue(12)
+        topPadding: root.dvalue(6)
+        bottomPadding: root.dvalue(6)
         implicitHeight: Math.max(28, contentItem.implicitHeight + topPadding + bottomPadding)
         background: Rectangle {
             color: control.variant === "primary"
@@ -336,7 +733,7 @@ ApplicationWindow {
             border.color: control.variant === "primary" || control.variant === "active"
                           ? theme.accent
                           : (control.variant === "danger" ? theme.danger : theme.border)
-            radius: 6
+            radius: root.dvalue(6)
         }
         contentItem: Label {
             text: control.text
@@ -345,7 +742,7 @@ ApplicationWindow {
                    : (control.variant === "danger"
                       ? (control.hovered ? theme.page : theme.danger)
                       : theme.text)
-            font.pixelSize: 13
+            font.pixelSize: root.scaled(13)
             font.bold: control.variant === "primary" || control.variant === "danger" || control.variant === "active"
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -455,27 +852,27 @@ ApplicationWindow {
         id: control
         anchors.centerIn: Overlay.overlay
         modal: true
-        topPadding: 8
-        bottomPadding: 14
-        leftPadding: 14
-        rightPadding: 14
+        topPadding: root.dvalue(8)
+        bottomPadding: root.dvalue(14)
+        leftPadding: root.dvalue(14)
+        rightPadding: root.dvalue(14)
 
         background: Rectangle {
             color: theme.page
             border.color: theme.border
-            radius: 8
+            radius: root.dvalue(8)
         }
 
         header: Label {
             visible: control.title !== ""
             text: control.title
             color: theme.text
-            font.pixelSize: 14
+            font.pixelSize: root.scaled(14)
             font.bold: true
-            topPadding: 12
-            bottomPadding: 4
-            leftPadding: 14
-            rightPadding: 14
+            topPadding: root.dvalue(12)
+            bottomPadding: root.dvalue(4)
+            leftPadding: root.dvalue(14)
+            rightPadding: root.dvalue(14)
         }
 
         Overlay.modal: Rectangle {
@@ -492,15 +889,15 @@ ApplicationWindow {
         placeholderTextColor: theme.textGhost
         selectionColor: theme.accent
         selectedTextColor: theme.page
-        leftPadding: 10
-        rightPadding: 10
-        topPadding: 7
-        bottomPadding: 7
+        leftPadding: root.dvalue(10)
+        rightPadding: root.dvalue(10)
+        topPadding: root.dvalue(7)
+        bottomPadding: root.dvalue(7)
 
         background: Rectangle {
             color: theme.page
             border.color: control.activeFocus ? theme.accent : theme.border
-            radius: 6
+            radius: root.dvalue(6)
         }
     }
 
@@ -532,12 +929,24 @@ ApplicationWindow {
     property string pickerMode: ""
     property string pickerElement: ""
 
+    // The board's theme is the resolved palette plus isDark, not an id: the canvas colours new
+    // cards from the palette itself and needs only the enum from isDark.
+    function boardThemeObject() {
+        return { "palette": root.activeTheme.tokens || {}, "isDark": root.darkTheme }
+    }
+
+    function pushBoardTheme() {
+        if (blockWeb.loaded && blockWeb.initialized) {
+            blockWeb.runJavaScript("window.lognotesTheme(" + JSON.stringify(root.boardThemeObject()) + ")")
+        }
+    }
+
     function loadBoardDocument() {
         if (!blockWeb.loaded || !blockWeb.visible || journal.view !== "board" || journal.board === "") {
             return
         }
         const document = JSON.stringify(journal.board)
-        const theme = JSON.stringify(journal.theme)
+        const theme = JSON.stringify(root.boardThemeObject())
         if (!blockWeb.initialized) {
             blockWeb.initialized = true
             blockWeb.runJavaScript("window.lognotesInit(" + document + "," + theme + ")")
@@ -587,6 +996,14 @@ ApplicationWindow {
             if (journal.error !== "") {
                 root.revealed = true
             }
+        }
+
+        function onThemesChanged() {
+            root.refreshThemes()
+        }
+
+        function onThemeChanged() {
+            root.refreshActiveTheme()
         }
 
         function onSidebarChanged() {
@@ -1338,7 +1755,7 @@ ApplicationWindow {
         background: Rectangle {
             color: theme.page
             border.color: theme.border
-            radius: 8
+            radius: root.dvalue(8)
         }
 
         onClosed: root.closeSlash()
@@ -1347,7 +1764,7 @@ ApplicationWindow {
             id: slashColumn
             objectName: "slashMenu"
             width: parent.width
-            spacing: 1
+            spacing: root.dvalue(1)
 
             Repeater {
                 model: root.slashItems
@@ -1356,13 +1773,13 @@ ApplicationWindow {
                     objectName: "slashRow"
                     width: slashColumn.width
                     height: 27
-                    radius: 6
+                    radius: root.dvalue(6)
                     color: index === root.slashSelected ? theme.hover : "transparent"
 
                     Label {
                         text: modelData.name
                         color: theme.text
-                        font.pixelSize: 13
+                        font.pixelSize: root.scaled(13)
                         font.bold: true
                         width: 120
                         elide: Text.ElideRight
@@ -1374,7 +1791,7 @@ ApplicationWindow {
                     Label {
                         text: modelData.description
                         color: theme.textFaint
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                         elide: Text.ElideRight
                         anchors.left: parent.left
                         anchors.leftMargin: 136
@@ -1422,14 +1839,14 @@ ApplicationWindow {
         background: Rectangle {
             color: theme.page
             border.color: theme.border
-            radius: 8
+            radius: root.dvalue(8)
         }
 
         onClosed: root.closeLinkMenu()
 
         Column {
             width: parent.width
-            spacing: 1
+            spacing: root.dvalue(1)
 
             Repeater {
                 model: root.linkItems
@@ -1438,7 +1855,7 @@ ApplicationWindow {
                     objectName: "linkRow"
                     width: linkMenu.width - 10
                     height: 27
-                    radius: 6
+                    radius: root.dvalue(6)
                     color: index === root.linkSelected ? theme.hover : "transparent"
 
                     Label {
@@ -1449,7 +1866,7 @@ ApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData
                         color: theme.text
-                        font.pixelSize: 13
+                        font.pixelSize: root.scaled(13)
                         elide: Text.ElideRight
                     }
 
@@ -1489,7 +1906,7 @@ ApplicationWindow {
         background: Rectangle {
             color: theme.page
             border.color: theme.border
-            radius: 8
+            radius: root.dvalue(8)
         }
 
         function sameDay(a, b) {
@@ -1572,7 +1989,7 @@ ApplicationWindow {
             id: popupContent
             objectName: "datePopupContent"
             focus: true
-            spacing: 10
+            spacing: root.dvalue(10)
             width: 252
 
             Keys.onPressed: (event) => {
@@ -1599,14 +2016,14 @@ ApplicationWindow {
 
             Row {
                 width: parent.width
-                spacing: 6
+                spacing: root.dvalue(6)
 
                 QuietButton {
                     text: "\u2039"
                     width: 28
                     height: 28
-                    leftPadding: 0
-                    rightPadding: 0
+                    leftPadding: root.dvalue(0)
+                    rightPadding: root.dvalue(0)
                     onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
                                                               datePopup.monthAnchor.getMonth() - 1, 1)
                 }
@@ -1617,7 +2034,7 @@ ApplicationWindow {
                     horizontalAlignment: Text.AlignHCenter
                     anchors.verticalCenter: parent.verticalCenter
                     color: theme.text
-                    font.pixelSize: 13
+                    font.pixelSize: root.scaled(13)
                     font.bold: true
                 }
 
@@ -1625,8 +2042,8 @@ ApplicationWindow {
                     text: "\u203a"
                     width: 28
                     height: 28
-                    leftPadding: 0
-                    rightPadding: 0
+                    leftPadding: root.dvalue(0)
+                    rightPadding: root.dvalue(0)
                     onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
                                                               datePopup.monthAnchor.getMonth() + 1, 1)
                 }
@@ -1641,7 +2058,7 @@ ApplicationWindow {
                         height: 22
                         text: modelData
                         color: theme.textFaint
-                        font.pixelSize: 11
+                        font.pixelSize: root.scaled(11)
                         font.bold: true
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -1659,7 +2076,7 @@ ApplicationWindow {
                         id: dayCell
                         width: 36
                         height: 32
-                        radius: 6
+                        radius: root.dvalue(6)
                         property date day: datePopup.cellDate(index)
                         property bool inMonth: day.getMonth() === datePopup.monthAnchor.getMonth()
                         property bool isPicked: datePopup.sameDay(day, datePopup.picked)
@@ -1676,7 +2093,7 @@ ApplicationWindow {
                             color: dayCell.isPicked
                                    ? theme.page
                                    : (dayCell.inMonth ? theme.text : theme.textGhost)
-                            font.pixelSize: 13
+                            font.pixelSize: root.scaled(13)
                             font.bold: dayCell.isPicked || dayCell.isToday
                         }
 
@@ -1705,11 +2122,11 @@ ApplicationWindow {
             Label {
                 text: qsTr("Picked: %1").arg(Qt.formatDate(datePopup.picked, "ddd, MMM d, yyyy"))
                 color: theme.textMuted
-                font.pixelSize: 12
+                font.pixelSize: root.scaled(12)
             }
 
             Row {
-                spacing: 6
+                spacing: root.dvalue(6)
                 anchors.right: parent.right
 
                 QuietButton {
@@ -1828,7 +2245,7 @@ ApplicationWindow {
         contentItem: Column {
             id: dumpContent
             width: 532
-            spacing: 10
+            spacing: root.dvalue(10)
             focus: true
 
             Keys.onEscapePressed: dumpDialog.reject()
@@ -1855,13 +2272,13 @@ ApplicationWindow {
 
             Column {
                 width: parent.width
-                spacing: 10
+                spacing: root.dvalue(10)
                 visible: root.dumpState.pending
 
                 Label {
                     text: qsTr("Sorting…")
                     color: theme.text
-                    font.pixelSize: 13
+                    font.pixelSize: root.scaled(13)
                 }
 
                 Item {
@@ -1880,7 +2297,7 @@ ApplicationWindow {
 
             Column {
                 width: parent.width
-                spacing: 8
+                spacing: root.dvalue(8)
                 visible: root.dumpState.sheet !== null
 
                 ListView {
@@ -1917,7 +2334,7 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 16
                             height: 16
-                            radius: 3
+                            radius: root.dvalue(3)
                             color: root.dumpChecked[index] ? theme.accent : "transparent"
                             border.color: root.dumpChecked[index] ? theme.accent : theme.border
 
@@ -1926,7 +2343,7 @@ ApplicationWindow {
                                 visible: root.dumpChecked[index]
                                 text: "\u2713"
                                 color: theme.page
-                                font.pixelSize: 11
+                                font.pixelSize: root.scaled(11)
                             }
 
                             TapHandler {
@@ -1938,7 +2355,7 @@ ApplicationWindow {
                             id: dumpLine
                             x: dumpCheck.x + 24
                             width: parent.width - x - 8
-                            spacing: 8
+                            spacing: root.dvalue(8)
                             anchors.verticalCenter: parent.verticalCenter
 
                             Label {
@@ -1947,7 +2364,7 @@ ApplicationWindow {
                                        - (dumpSchedule.visible ? dumpSchedule.width + dumpLine.spacing : 0)
                                 text: model.text
                                 color: theme.text
-                                font.pixelSize: 13
+                                font.pixelSize: root.scaled(13)
                                 elide: Text.ElideRight
                             }
 
@@ -1957,7 +2374,7 @@ ApplicationWindow {
                                 width: 40
                                 text: model.marker
                                 color: theme.accent
-                                font.pixelSize: 11
+                                font.pixelSize: root.scaled(11)
                                 font.bold: true
                             }
 
@@ -1967,7 +2384,7 @@ ApplicationWindow {
                                 width: 82
                                 text: model.scheduled
                                 color: theme.textMuted
-                                font.pixelSize: 11
+                                font.pixelSize: root.scaled(11)
                             }
                         }
                     }
@@ -1985,13 +2402,13 @@ ApplicationWindow {
                               .arg(dumpDialog.selectionCount())
                               .arg(dumpModel.count)
                         color: theme.textMuted
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                     }
 
                     Row {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 8
+                        spacing: root.dvalue(8)
 
                         QuietButton {
                             objectName: "dumpCancel"
@@ -2012,7 +2429,7 @@ ApplicationWindow {
 
             Column {
                 width: parent.width
-                spacing: 10
+                spacing: root.dvalue(10)
                 visible: root.dumpState.error !== "" || !root.dumpReady
 
                 Label {
@@ -2021,7 +2438,7 @@ ApplicationWindow {
                           ? root.dumpState.error
                           : root.dumpHint
                     color: theme.text
-                    font.pixelSize: 13
+                    font.pixelSize: root.scaled(13)
                     wrapMode: Text.WordWrap
                 }
 
@@ -2034,7 +2451,7 @@ ApplicationWindow {
                     selectByMouse: true
                     text: root.dumpState.raw
                     color: theme.textMuted
-                    font.pixelSize: 12
+                    font.pixelSize: root.scaled(12)
                     wrapMode: TextEdit.Wrap
                 }
 
@@ -2091,8 +2508,8 @@ ApplicationWindow {
             text: root.sidebarOpen ? qsTr("\u2039") : qsTr("\u203a")
             width: 28
             height: 28
-            leftPadding: 0
-            rightPadding: 0
+            leftPadding: root.dvalue(0)
+            rightPadding: root.dvalue(0)
             onClicked: root.sidebarOpen = !root.sidebarOpen
         }
 
@@ -2103,7 +2520,7 @@ ApplicationWindow {
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("LogNotes")
             color: theme.text
-            font.pixelSize: 14
+            font.pixelSize: root.scaled(14)
             font.bold: true
         }
 
@@ -2112,7 +2529,7 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             visible: root.customChrome
-            spacing: 0
+            spacing: root.dvalue(0)
 
             WindowControl {
                 objectName: "minimizeButton"
@@ -2143,7 +2560,7 @@ ApplicationWindow {
             anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             height: 28
-            radius: 14
+            radius: root.dvalue(14)
             color: theme.page
             border.color: searchField.activeFocus ? theme.accent : theme.border
             clip: true
@@ -2156,7 +2573,7 @@ ApplicationWindow {
                 anchors.rightMargin: 12
                 verticalAlignment: TextInput.AlignVCenter
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: root.scaled(13)
                 selectByMouse: true
                 onTextChanged: searchDebounce.restart()
                 onActiveFocusChanged: {
@@ -2197,7 +2614,7 @@ ApplicationWindow {
                 visible: searchField.text === ""
                 text: qsTr("Search pages and notes…")
                 color: theme.textGhost
-                font.pixelSize: 13
+                font.pixelSize: root.scaled(13)
             }
         }
     }
@@ -2228,7 +2645,7 @@ ApplicationWindow {
             anchors.topMargin: 10
             anchors.leftMargin: 10
             anchors.rightMargin: 10
-            spacing: 2
+            spacing: root.dvalue(2)
 
             QuietButton {
                 objectName: "journalButton"
@@ -2299,16 +2716,16 @@ ApplicationWindow {
             Column {
                 id: sidebarColumn
                 width: parent.width
-                spacing: 2
+                spacing: root.dvalue(2)
 
                 Label {
                     visible: root.sidebarFavourites.length === 0 && root.sidebarRecent.length === 0
                     width: parent.width - 12
                     x: 6
-                    topPadding: 6
+                    topPadding: root.dvalue(6)
                     text: qsTr("Pages you open or star will appear here.")
                     color: theme.textGhost
-                    font.pixelSize: 11
+                    font.pixelSize: root.scaled(11)
                     wrapMode: Text.WordWrap
                 }
 
@@ -2316,12 +2733,12 @@ ApplicationWindow {
                     visible: root.sidebarFavourites.length > 0
                     text: qsTr("Favourites")
                     color: theme.textGhost
-                    font.pixelSize: 10
+                    font.pixelSize: root.scaled(10)
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 0.6
-                    leftPadding: 6
-                    topPadding: 2
-                    bottomPadding: 2
+                    leftPadding: root.dvalue(6)
+                    topPadding: root.dvalue(2)
+                    bottomPadding: root.dvalue(2)
                 }
 
                 Repeater {
@@ -2336,7 +2753,7 @@ ApplicationWindow {
 
                         Rectangle {
                             anchors.fill: parent
-                            radius: 5
+                            radius: root.dvalue(5)
                             color: parent.isActive || parent.hovered ? theme.hover : "transparent"
                         }
 
@@ -2345,7 +2762,7 @@ ApplicationWindow {
                             visible: parent.isActive
                             width: 2
                             height: 14
-                            radius: 1
+                            radius: root.dvalue(1)
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             color: theme.accent
@@ -2357,7 +2774,7 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\u2605"
                             color: theme.warning
-                            font.pixelSize: 10
+                            font.pixelSize: root.scaled(10)
                         }
 
                         Label {
@@ -2368,7 +2785,7 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData
                             color: theme.text
-                            font.pixelSize: 12
+                            font.pixelSize: root.scaled(12)
                             font.bold: parent.isActive
                             elide: Text.ElideRight
                         }
@@ -2388,12 +2805,12 @@ ApplicationWindow {
                     visible: root.sidebarRecent.length > 0
                     text: qsTr("Recent")
                     color: theme.textGhost
-                    font.pixelSize: 10
+                    font.pixelSize: root.scaled(10)
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 0.6
-                    leftPadding: 6
-                    topPadding: 12
-                    bottomPadding: 2
+                    leftPadding: root.dvalue(6)
+                    topPadding: root.dvalue(12)
+                    bottomPadding: root.dvalue(2)
                 }
 
                 Repeater {
@@ -2408,7 +2825,7 @@ ApplicationWindow {
 
                         Rectangle {
                             anchors.fill: parent
-                            radius: 5
+                            radius: root.dvalue(5)
                             color: parent.isActive || parent.hovered ? theme.hover : "transparent"
                         }
 
@@ -2417,7 +2834,7 @@ ApplicationWindow {
                             visible: parent.isActive
                             width: 2
                             height: 14
-                            radius: 1
+                            radius: root.dvalue(1)
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             color: theme.accent
@@ -2431,7 +2848,7 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData
                             color: theme.text
-                            font.pixelSize: 12
+                            font.pixelSize: root.scaled(12)
                             font.bold: parent.isActive
                             elide: Text.ElideRight
                         }
@@ -2470,11 +2887,13 @@ ApplicationWindow {
                 objectName: "themeButton"
                 anchors.left: parent.left
                 anchors.leftMargin: 10
+                anchors.right: parent.right
+                anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
-                width: 28
                 height: 28
-                text: root.darkTheme ? qsTr("\u2600") : qsTr("\u263e")
-                onClicked: journal.apply_theme(root.darkTheme ? "light" : "dark")
+                text: (root.darkTheme ? qsTr("\u2600") : qsTr("\u263e")) + "  "
+                      + (root.activeTheme.name || qsTr("Light"))
+                onClicked: root.toggleThemePicker()
             }
         }
     }
@@ -2494,13 +2913,13 @@ ApplicationWindow {
         height: Math.min(root.height - y - 12, body.implicitHeight)
         color: theme.page
         border.color: theme.border
-        radius: 10
+        radius: root.dvalue(10)
         clip: true
 
         Column {
             id: body
             width: parent.width
-            spacing: 0
+            spacing: root.dvalue(0)
 
             ListView {
                 id: searchList
@@ -2534,7 +2953,7 @@ ApplicationWindow {
                         verticalAlignment: Text.AlignBottom
                         text: model.kind === "page" ? qsTr("Pages") : qsTr("Blocks")
                         color: theme.textFaint
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.capitalization: Font.AllUppercase
                         font.letterSpacing: 0.4
                     }
@@ -2559,7 +2978,7 @@ ApplicationWindow {
                             text: model.title
                             textFormat: model.kind === "block" ? Text.RichText : Text.PlainText
                             color: theme.text
-                            font.pixelSize: 14
+                            font.pixelSize: root.scaled(14)
                             elide: Text.ElideRight
                         }
 
@@ -2570,7 +2989,7 @@ ApplicationWindow {
                             anchors.rightMargin: 14
                             text: model.kind === "page" ? qsTr("page") : root.searchWhere(model)
                             color: theme.textFaint
-                            font.pixelSize: 12
+                            font.pixelSize: root.scaled(12)
                         }
 
                         MouseArea {
@@ -2587,11 +3006,11 @@ ApplicationWindow {
                 visible: root.searchMessage !== ""
                 width: parent.width - 28
                 x: 14
-                topPadding: 10
-                bottomPadding: 12
+                topPadding: root.dvalue(10)
+                bottomPadding: root.dvalue(12)
                 text: root.searchMessage
                 color: theme.dangerText
-                font.pixelSize: 13
+                font.pixelSize: root.scaled(13)
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             }
 
@@ -2599,13 +3018,235 @@ ApplicationWindow {
                 visible: root.searchMessage === "" && searchModel.count > 0
                 width: parent.width - 28
                 x: 14
-                topPadding: 8
-                bottomPadding: 10
+                topPadding: root.dvalue(8)
+                bottomPadding: root.dvalue(10)
                 text: qsTr("↑↓ to move · Enter to open · Esc to close")
                 color: theme.textGhost
-                font.pixelSize: 11
+                font.pixelSize: root.scaled(11)
             }
         }
+    }
+
+    // The theme picker, anchored above the sidebar foot it opens from: a filter, the themes with
+    // a preview of their own colours in the font picker's style, and New theme. Opened from the
+    // footer button, Settings' Theme row, and Ctrl+Shift+T alike.
+    Rectangle {
+        id: themePickerPanel
+        objectName: "themePickerPanel"
+        visible: root.themePickerOpen
+        z: 40
+        x: 10
+        y: Math.max(56, sidebar.y + sidebarFooter.y - height - root.dvalue(8))
+        width: 340
+        height: themePickerColumn.implicitHeight + root.dvalue(24)
+        color: theme.page
+        border.color: theme.border
+        radius: root.dvalue(10)
+        clip: true
+
+        Column {
+            id: themePickerColumn
+            x: root.dvalue(14)
+            y: root.dvalue(12)
+            width: parent.width - root.dvalue(28)
+            spacing: root.dvalue(10)
+
+            Label {
+                text: qsTr("Theme")
+                color: theme.text
+                font.pixelSize: root.scaled(15)
+                font.bold: true
+            }
+
+            QuietField {
+                id: themeFilter
+                objectName: "themeFilter"
+                width: parent.width
+                placeholderText: qsTr("Search themes…")
+                onTextChanged: root.fillThemes()
+                onAccepted: {
+                    if (themeListView.currentIndex >= 0 && themePickerModel.count > 0) {
+                        journal.apply_theme(themePickerModel.get(themeListView.currentIndex).id)
+                        root.themePickerOpen = false
+                    }
+                }
+                Keys.onDownPressed: {
+                    if (themePickerModel.count > 0) {
+                        themeListView.currentIndex = Math.min(themeListView.currentIndex + 1,
+                                                              themePickerModel.count - 1)
+                    }
+                }
+                Keys.onUpPressed: {
+                    if (themePickerModel.count > 0) {
+                        themeListView.currentIndex = Math.max(themeListView.currentIndex - 1, 0)
+                    }
+                }
+                Keys.onEscapePressed: root.themePickerOpen = false
+            }
+
+            Rectangle {
+                width: parent.width
+                height: Math.max(root.dvalue(46), Math.min(root.dvalue(300),
+                        themePickerModel.count * root.dvalue(46)))
+                color: theme.page
+                border.color: theme.rule
+                radius: root.dvalue(8)
+                clip: true
+
+                ListView {
+                    id: themeListView
+                    objectName: "themeListView"
+                    anchors.fill: parent
+                    anchors.margins: root.dvalue(4)
+                    clip: true
+                    model: themePickerModel
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    currentIndex: -1
+
+                    delegate: Item {
+                        id: delegateItem
+                        objectName: "themeRow"
+                        width: themeListView.width
+                        height: root.dvalue(46)
+                        property bool hovered: false
+                        readonly property string themeId: model.id
+
+                        HoverHandler {
+                            onHoveredChanged: parent.hovered = hovered
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: model.id === journal.theme || parent.hovered
+                                   ? theme.hover : "transparent"
+                            radius: root.dvalue(6)
+                        }
+
+                        Rectangle {
+                            width: root.dvalue(3)
+                            height: parent.height - root.dvalue(12)
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            radius: root.dvalue(1)
+                            color: model.id === journal.theme ? theme.accent : "transparent"
+                        }
+
+                        Rectangle {
+                            objectName: "themeRowPreview"
+                            x: root.dvalue(12)
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: root.dvalue(44)
+                            height: root.dvalue(28)
+                            color: model.page
+                            border.color: model.border
+                            radius: root.dvalue(6)
+                            clip: true
+
+                            Rectangle {
+                                anchors.top: parent.top
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                width: parent.width * 0.42
+                                color: model.panel
+                            }
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.bottom: parent.bottom
+                                width: parent.width
+                                height: root.dvalue(4)
+                                color: model.accent
+                            }
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: qsTr("Aa")
+                                color: model.text
+                                font.pixelSize: root.scaled(12)
+                                font.bold: true
+                            }
+                        }
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.leftMargin: root.dvalue(66)
+                            anchors.right: editThemeButton.visible ? editThemeButton.left : parent.right
+                            anchors.rightMargin: root.dvalue(10)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: root.dvalue(1)
+
+                            Label {
+                                objectName: "themeRowName"
+                                width: parent.width
+                                text: model.name
+                                color: theme.text
+                                font.pixelSize: root.scaled(13)
+                                elide: Text.ElideRight
+                            }
+
+                            Label {
+                                width: parent.width
+                                text: model.detail
+                                color: theme.textFaint
+                                font.pixelSize: root.scaled(10)
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                themeListView.currentIndex = index
+                                journal.apply_theme(model.id)
+                                root.themePickerOpen = false
+                            }
+                        }
+
+                        QuietButton {
+                            id: editThemeButton
+                            objectName: "themeEditButton"
+                            visible: !model.builtin
+                            anchors.right: parent.right
+                            anchors.rightMargin: root.dvalue(8)
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Edit")
+                            onClicked: root.openThemeEditor(delegateItem.themeId)
+                        }
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        visible: themePickerModel.count === 0
+                        text: qsTr("No themes match.")
+                        color: theme.textFaint
+                        font.pixelSize: root.scaled(12)
+                    }
+                }
+            }
+
+            Item {
+                width: parent.width
+                height: root.dvalue(32)
+
+                QuietButton {
+                    objectName: "newThemeButton"
+                    anchors.left: parent.left
+                    text: qsTr("New theme")
+                    onClicked: root.openThemeEditorNew()
+                }
+
+                QuietButton {
+                    objectName: "closeThemePicker"
+                    anchors.right: parent.right
+                    text: qsTr("Done")
+                    onClicked: root.themePickerOpen = false
+                }
+            }
+        }
+    }
+
+    ListModel {
+        id: themePickerModel
     }
 
     Rectangle {
@@ -2629,7 +3270,7 @@ ApplicationWindow {
             text: journal.page_name
             color: theme.text
             font.family: root.noteFont
-            font.pixelSize: 22
+            font.pixelSize: root.scaled(22)
             font.bold: true
             elide: Text.ElideRight
         }
@@ -2646,7 +3287,7 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 text: journal.page_favourite ? "\u2605" : "\u2606"
                 color: journal.page_favourite ? theme.warning : theme.textGhost
-                font.pixelSize: 18
+                font.pixelSize: root.scaled(18)
             }
 
             MouseArea {
@@ -2674,7 +3315,7 @@ ApplicationWindow {
             id: viewSwitch
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
+            spacing: root.dvalue(6)
 
             QuietButton {
                 objectName: "outlineButton"
@@ -2720,12 +3361,12 @@ ApplicationWindow {
         background: Rectangle {
             color: theme.page
             border.color: theme.border
-            radius: 6
+            radius: root.dvalue(6)
         }
 
         contentItem: Column {
             width: 148
-            spacing: 2
+            spacing: root.dvalue(2)
 
             QuietButton {
                 objectName: "renamePageMenuItem"
@@ -2768,13 +3409,13 @@ ApplicationWindow {
         Row {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 10
+            spacing: root.dvalue(10)
 
             Label {
                 objectName: "remoteStripLabel"
                 text: remoteStrip.current ? remoteStrip.current.label : ""
                 color: theme.textMuted
-                font.pixelSize: 12
+                font.pixelSize: root.scaled(12)
                 font.bold: true
             }
 
@@ -2786,7 +3427,7 @@ ApplicationWindow {
                          : qsTr("no written days"))
                       : ""
                 color: theme.text
-                font.pixelSize: 12
+                font.pixelSize: root.scaled(12)
             }
 
             Label {
@@ -2797,7 +3438,7 @@ ApplicationWindow {
                         .arg(remoteStrip.current.written)
                       : ""
                 color: theme.textGhost
-                font.pixelSize: 12
+                font.pixelSize: root.scaled(12)
             }
         }
     }
@@ -2813,7 +3454,7 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.margins: 28
         model: journal
-        spacing: 3
+        spacing: root.dvalue(3)
         clip: true
         // The results view has no editor to hold the caret, so the list takes the focus while it is
         // showing and Esc leaves from here. A window shortcut would need the window to be active.
@@ -2903,7 +3544,7 @@ ApplicationWindow {
                          : model.text)
                 color: model.kind === "page-header" ? theme.text : theme.textMuted
                 font.family: root.noteFont
-                font.pixelSize: model.kind === "heading" ? 15 : (model.kind === "page-header" ? 22 : 12)
+                font.pixelSize: root.scaled(model.kind === "heading" ? 15 : (model.kind === "page-header" ? 22 : 12))
                 font.bold: true
                 font.capitalization: (model.kind === "heading" || model.kind === "page-header")
                                      ? Font.MixedCase : Font.AllUppercase
@@ -2923,10 +3564,10 @@ ApplicationWindow {
                 visible: root.offersDayRemote(model.kind, model.date)
                 text: qsTr("Remote")
                 height: 24
-                leftPadding: 9
-                rightPadding: 9
-                topPadding: 3
-                bottomPadding: 3
+                leftPadding: root.dvalue(9)
+                rightPadding: root.dvalue(9)
+                topPadding: root.dvalue(3)
+                bottomPadding: root.dvalue(3)
                 variant: model.remote ? "active" : "default"
                 anchors.right: parent.right
                 anchors.bottom: sectionHeading.bottom
@@ -2977,7 +3618,7 @@ ApplicationWindow {
                         anchors.centerIn: parent
                         text: model.collapsed ? "▸" : "▾"
                         color: theme.textGhost
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                     }
 
                     MouseArea {
@@ -2992,7 +3633,7 @@ ApplicationWindow {
                     x: indentSpacer.width + 8.5
                     width: 5
                     height: 5
-                    radius: 2.5
+                    radius: root.dvalue(2.5)
                     anchors.verticalCenter: parent.verticalCenter
                     color: model.collapsed ? theme.accent : theme.textGhost
                 }
@@ -3006,7 +3647,7 @@ ApplicationWindow {
                     x: indentSpacer.width + 4
                     width: 14
                     height: 14
-                    radius: 3
+                    radius: root.dvalue(3)
                     anchors.verticalCenter: parent.verticalCenter
                     color: model.marker === "" ? "transparent" : root.markerColour(model.marker)
                     border.color: root.markerColour(model.marker)
@@ -3017,7 +3658,7 @@ ApplicationWindow {
                         visible: model.marker === "DONE"
                         text: "\u2713"
                         color: theme.page
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.bold: true
                     }
 
@@ -3043,7 +3684,7 @@ ApplicationWindow {
                     x: markerBox.x + markerBox.width + 5
                     width: markerLabel.implicitWidth + 10
                     height: 18
-                    radius: 4
+                    radius: root.dvalue(4)
                     anchors.verticalCenter: parent.verticalCenter
                     color: model.marker === "TODO"
                            ? theme.warningBg
@@ -3054,7 +3695,7 @@ ApplicationWindow {
                         anchors.centerIn: parent
                         text: model.marker
                         color: root.markerColour(model.marker)
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.bold: true
                     }
                 }
@@ -3066,7 +3707,7 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: scheduledChip.implicitWidth + 12
                     height: 20
-                    radius: 4
+                    radius: root.dvalue(4)
                     color: model.overdue ? theme.dangerBg : theme.chipBg
 
                     Label {
@@ -3074,7 +3715,7 @@ ApplicationWindow {
                         anchors.centerIn: parent
                         text: formatDay(model.scheduled)
                         color: model.overdue ? theme.danger : theme.textFaint
-                        font.pixelSize: 11
+                        font.pixelSize: root.scaled(11)
                     }
                 }
 
@@ -3090,7 +3731,7 @@ ApplicationWindow {
                     text: model.text
                     color: model.marker === "DONE" ? theme.textFaint : theme.text
                     font.family: root.noteFont
-                    font.pixelSize: 16
+                    font.pixelSize: root.scaled(16)
                     font.strikeout: model.marker === "DONE"
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
@@ -3307,6 +3948,13 @@ ApplicationWindow {
                                    && (event.modifiers & Qt.ShiftModifier)) {
                             datePopup.openFor(index)
                             event.accepted = true
+                        } else if (event.key === Qt.Key_T
+                                   && (event.modifiers & Qt.ControlModifier)
+                                   && (event.modifiers & Qt.ShiftModifier)) {
+                            // Claimed here like Ctrl+K and Ctrl+B: the key is certain to arrive
+                            // in the delegate, and the editor does nothing with it.
+                            root.toggleThemePicker()
+                            event.accepted = true
                         } else if (event.key === Qt.Key_R
                                    && (event.modifiers & Qt.ControlModifier)
                                    && (event.modifiers & Qt.ShiftModifier)) {
@@ -3384,7 +4032,7 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     color: model.marker === "DONE" ? theme.textFaint : theme.text
                     font.family: root.noteFont
-                    font.pixelSize: 16
+                    font.pixelSize: root.scaled(16)
                     font.strikeout: model.marker === "DONE"
                     wrapMode: TextEdit.Wrap
 
@@ -3428,7 +4076,7 @@ ApplicationWindow {
                     onLinkActivated: (link) => root.openLink(link)
                     color: model.overdue ? theme.danger : theme.text
                     font.family: root.noteFont
-                    font.pixelSize: 16
+                    font.pixelSize: root.scaled(16)
                     elide: Text.ElideRight
                 }
 
@@ -3446,12 +4094,12 @@ ApplicationWindow {
                     visible: rowItem.isAgenda || rowItem.isReference
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    leftPadding: 6
-                    rightPadding: 6
-                    topPadding: 2
-                    bottomPadding: 2
+                    leftPadding: root.dvalue(6)
+                    rightPadding: root.dvalue(6)
+                    topPadding: root.dvalue(2)
+                    bottomPadding: root.dvalue(2)
                     background: Rectangle {
-                        radius: 4
+                        radius: root.dvalue(4)
                         color: model.overdue ? theme.dangerBg : theme.chipBg
                     }
                     text: {
@@ -3470,7 +4118,7 @@ ApplicationWindow {
                         return day + " · from " + (isDate ? formatDay(model.source) : model.source)
                     }
                     color: model.overdue ? theme.danger : theme.textFaint
-                    font.pixelSize: 11
+                    font.pixelSize: root.scaled(11)
 
                 }
 
@@ -3497,7 +4145,7 @@ ApplicationWindow {
                 anchors.left: blockRow.left
                 anchors.leftMargin: editor.x
                 anchors.right: blockRow.right
-                spacing: 6
+                spacing: root.dvalue(6)
 
                 Rectangle {
                     visible: model.diagram !== ""
@@ -3505,7 +4153,7 @@ ApplicationWindow {
                     height: diagramImg.height + 16
                     color: theme.panel
                     border.color: theme.rule
-                    radius: 6
+                    radius: root.dvalue(6)
 
                     Image {
                         id: diagramImg
@@ -3527,17 +4175,17 @@ ApplicationWindow {
                     visible: model.diagramError !== ""
                     text: model.diagramError
                     color: theme.danger
-                    font.pixelSize: 12
+                    font.pixelSize: root.scaled(12)
                     width: parent.width
-                    leftPadding: 10
-                    rightPadding: 10
-                    topPadding: 6
-                    bottomPadding: 6
+                    leftPadding: root.dvalue(10)
+                    rightPadding: root.dvalue(10)
+                    topPadding: root.dvalue(6)
+                    bottomPadding: root.dvalue(6)
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                     background: Rectangle {
                         color: theme.dangerBg
                         border.color: theme.danger
-                        radius: 6
+                        radius: root.dvalue(6)
                     }
                 }
             }
@@ -3588,9 +4236,11 @@ ApplicationWindow {
             }
 
             function onThemeChanged() {
-                if (blockWeb.loaded && blockWeb.initialized) {
-                    blockWeb.runJavaScript("window.lognotesTheme(" + JSON.stringify(journal.theme) + ")")
-                }
+                root.pushBoardTheme()
+            }
+
+            function onThemesChanged() {
+                root.pushBoardTheme()
             }
 
             function onBoardChanged() {
@@ -3613,13 +4263,13 @@ ApplicationWindow {
 
         Column {
             anchors.centerIn: parent
-            spacing: 14
+            spacing: root.dvalue(14)
             width: Math.min(parent.width - 80, 620)
 
             Label {
                 text: qsTr("LogNotes could not open its database.")
                 color: theme.text
-                font.pixelSize: 18
+                font.pixelSize: root.scaled(18)
                 font.bold: true
             }
 
@@ -3638,7 +4288,7 @@ ApplicationWindow {
             }
 
             Row {
-                spacing: 10
+                spacing: root.dvalue(10)
 
                 QuietButton {
                     objectName: "restoreBackupFromError"
@@ -3675,18 +4325,18 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.right: parent.right
         anchors.margins: 14
-        leftPadding: 12
-        rightPadding: 12
-        topPadding: 8
-        bottomPadding: 8
+        leftPadding: root.dvalue(12)
+        rightPadding: root.dvalue(12)
+        topPadding: root.dvalue(8)
+        bottomPadding: root.dvalue(8)
         text: journal.note
         color: theme.textMuted
-        font.pixelSize: 12
+        font.pixelSize: root.scaled(12)
         wrapMode: Text.WordWrap
         background: Rectangle {
             color: theme.panel
             border.color: theme.border
-            radius: 6
+            radius: root.dvalue(6)
         }
     }
 
@@ -3699,13 +4349,13 @@ ApplicationWindow {
 
         contentItem: Column {
             width: 360
-            spacing: 10
+            spacing: root.dvalue(10)
 
             Label {
                 width: parent.width
                 text: qsTr("A board is a named page with a canvas. Its own notes stay editable in the outline.")
                 color: theme.textMuted
-                font.pixelSize: 12
+                font.pixelSize: root.scaled(12)
                 wrapMode: Text.WordWrap
             }
 
@@ -3723,7 +4373,7 @@ ApplicationWindow {
             }
 
             Row {
-                spacing: 8
+                spacing: root.dvalue(8)
                 anchors.right: parent.right
 
                 QuietButton {
@@ -3761,7 +4411,7 @@ ApplicationWindow {
         onClosed: journal.board_clear_pick()
 
         contentItem: Column {
-            spacing: 12
+            spacing: root.dvalue(12)
 
             TextField {
                 id: pickerField
@@ -3818,46 +4468,101 @@ ApplicationWindow {
 
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Escape) {
-                root.closeSettings()
+                if (root.themeEditorOpen) {
+                    root.requestCloseThemeEditor()
+                } else {
+                    root.closeSettings()
+                }
                 event.accepted = true
             }
         }
 
         Flickable {
+            id: settingsFlickable
+            objectName: "settingsFlickable"
             anchors.fill: parent
             anchors.margins: 28
-            contentHeight: settingsColumn.height
+            contentHeight: root.themeEditorOpen ? themeEditor.height : settingsColumn.height
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
             Column {
                 id: settingsColumn
+                visible: !root.themeEditorOpen
                 width: parent.width
-                spacing: 18
+                spacing: root.dvalue(18)
 
                 Label {
                     text: qsTr("Settings")
                     color: theme.text
-                    font.pixelSize: 22
+                    font.pixelSize: root.scaled(22)
                     font.bold: true
                 }
 
                 // ---- the note font
                 Column {
                     width: parent.width
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     Label {
                         text: qsTr("APPEARANCE")
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.letterSpacing: 1.2
                         font.bold: true
                     }
 
                     Row {
                         width: parent.width
-                        spacing: 12
+                        spacing: root.dvalue(12)
+
+                        Label {
+                            objectName: "themeNameLabel"
+                            width: parent.width - themeChangeButton.width
+                                   - newThemeSettingsButton.width - root.dvalue(24)
+                            text: qsTr("Theme: %1").arg(root.activeTheme.name || qsTr("Light"))
+                            color: theme.text
+                            font.pixelSize: root.scaled(13)
+                            elide: Text.ElideRight
+                        }
+
+                        QuietButton {
+                            id: themeChangeButton
+                            objectName: "chooseTheme"
+                            text: qsTr("Change…")
+                            leftPadding: root.dvalue(14)
+                            rightPadding: root.dvalue(14)
+                            topPadding: root.dvalue(7)
+                            bottomPadding: root.dvalue(7)
+                            onClicked: root.openThemePicker()
+                        }
+
+                        QuietButton {
+                            id: newThemeSettingsButton
+                            objectName: "newTheme"
+                            text: qsTr("New theme")
+                            leftPadding: root.dvalue(14)
+                            rightPadding: root.dvalue(14)
+                            topPadding: root.dvalue(7)
+                            bottomPadding: root.dvalue(7)
+                            onClicked: root.openThemeEditorNew()
+                        }
+                    }
+
+                    Label {
+                        objectName: "themeDetailLabel"
+                        width: parent.width
+                        text: qsTr("%1 · based on %2")
+                              .arg(root.densityLabel(root.activeTheme.density || "comfortable"))
+                              .arg(root.activeTheme.base === "dark" ? qsTr("Dark") : qsTr("Light"))
+                        color: theme.textFaint
+                        font.pixelSize: root.scaled(12)
+                        elide: Text.ElideRight
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: root.dvalue(12)
 
                         Label {
                             objectName: "noteFontLabel"
@@ -3868,7 +4573,7 @@ ApplicationWindow {
                                      ? qsTr("Note font: %1").arg(journal.font_family)
                                      : qsTr("Note font: %1 (not installed)").arg(journal.font_family))
                             color: theme.text
-                            font.pixelSize: 13
+                            font.pixelSize: root.scaled(13)
                             elide: Text.ElideRight
                         }
 
@@ -3876,10 +4581,10 @@ ApplicationWindow {
                             id: fontChangeButton
                             objectName: "chooseFont"
                             text: qsTr("Change…")
-                            leftPadding: 14
-                            rightPadding: 14
-                            topPadding: 7
-                            bottomPadding: 7
+                            leftPadding: root.dvalue(14)
+                            rightPadding: root.dvalue(14)
+                            topPadding: root.dvalue(7)
+                            bottomPadding: root.dvalue(7)
                             onClicked: fontDialog.open()
                         }
                     }
@@ -3888,7 +4593,7 @@ ApplicationWindow {
                         width: parent.width
                         text: qsTr("Applies to the note editor and rendered notes.")
                         color: theme.textFaint
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                         wrapMode: Text.WordWrap
                     }
                 }
@@ -3898,25 +4603,25 @@ ApplicationWindow {
                 // ---- where everything is
                 Column {
                     width: parent.width
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     Label {
                         text: qsTr("DATA")
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.letterSpacing: 1.2
                         font.bold: true
                     }
 
                     Row {
                         width: parent.width
-                        spacing: 12
+                        spacing: root.dvalue(12)
 
                         Label {
                             width: parent.width - 140
                             text: journal.data_path
                             color: theme.text
-                            font.pixelSize: 13
+                            font.pixelSize: root.scaled(13)
                             elide: Text.ElideMiddle
                         }
 
@@ -3933,12 +4638,12 @@ ApplicationWindow {
                 // ---- remote work
                 Column {
                     width: parent.width
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     Label {
                         text: qsTr("REMOTE WORK")
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.letterSpacing: 1.2
                         font.bold: true
                     }
@@ -3947,7 +4652,7 @@ ApplicationWindow {
                         visible: remoteHistory.count === 0
                         text: qsTr("No written days yet — mark a journal day Remote to start the log.")
                         color: theme.textFaint
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                         wrapMode: Text.WordWrap
                     }
 
@@ -3967,7 +4672,7 @@ ApplicationWindow {
                                     .arg(modelData.remote)
                                     .arg(modelData.written)
                             color: theme.textMuted
-                            font.pixelSize: 12
+                            font.pixelSize: root.scaled(12)
                         }
                     }
                 }
@@ -3977,25 +4682,25 @@ ApplicationWindow {
                 // ---- the backups
                 Column {
                     width: parent.width
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     Label {
                         text: qsTr("BACKUPS")
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.letterSpacing: 1.2
                         font.bold: true
                     }
 
                     Row {
                         width: parent.width
-                        spacing: 12
+                        spacing: root.dvalue(12)
 
                         Label {
                             width: parent.width - 240
                             text: journal.backup_path
                             color: theme.text
-                            font.pixelSize: 13
+                            font.pixelSize: root.scaled(13)
                             elide: Text.ElideMiddle
                         }
 
@@ -4016,7 +4721,7 @@ ApplicationWindow {
                         visible: backupList.count === 0
                         text: qsTr("No backups yet — one is written each time the notes are opened.")
                         color: theme.textFaint
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                     }
 
                     Repeater {
@@ -4025,24 +4730,24 @@ ApplicationWindow {
 
                         Row {
                             width: settingsColumn.width
-                            spacing: 12
+                            spacing: root.dvalue(12)
 
                             Label {
                                 text: root.backupLabel(modelData.name)
                                 color: theme.textMuted
-                                font.pixelSize: 12
+                                font.pixelSize: root.scaled(12)
                             }
 
                             Label {
                                 text: root.backupKindLabel(modelData.kind)
                                 color: theme.textGhost
-                                font.pixelSize: 11
+                                font.pixelSize: root.scaled(11)
                             }
 
                             Label {
                                 text: root.sizeText(modelData.bytes)
                                 color: theme.textGhost
-                                font.pixelSize: 12
+                                font.pixelSize: root.scaled(12)
                             }
 
                             QuietButton {
@@ -4063,12 +4768,12 @@ ApplicationWindow {
                 // ---- moving the notes in and out
                 Column {
                     width: parent.width
-                    spacing: 10
+                    spacing: root.dvalue(10)
 
                     Label {
                         text: qsTr("MOVE NOTES")
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.letterSpacing: 1.2
                         font.bold: true
                     }
@@ -4077,12 +4782,12 @@ ApplicationWindow {
                         width: parent.width
                         text: qsTr("Export writes every page and day as Markdown, in the folders Logseq reads, and each board as boards/<name>.excalidraw. Block cards are local references: imported into a different graph they show Missing block, while shapes, arrows, and text travel in the document. Import reads such a folder back in.")
                         color: theme.textFaint
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                         wrapMode: Text.WordWrap
                     }
 
                     Row {
-                        spacing: 12
+                        spacing: root.dvalue(12)
 
                         QuietButton {
                             objectName: "exportButton"
@@ -4103,7 +4808,7 @@ ApplicationWindow {
                         visible: text !== ""
                         text: journal.note
                         color: journal.note.startsWith("could not") ? theme.dangerText : theme.textMuted
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                         wrapMode: Text.WordWrap
                     }
                 }
@@ -4113,12 +4818,12 @@ ApplicationWindow {
                 // ---- about
                 Column {
                     width: parent.width
-                    spacing: 6
+                    spacing: root.dvalue(6)
 
                     Label {
                         text: qsTr("ABOUT")
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.letterSpacing: 1.2
                         font.bold: true
                     }
@@ -4127,7 +4832,7 @@ ApplicationWindow {
                         objectName: "aboutVersion"
                         text: qsTr("LogNotes %1").arg(journal.version)
                         color: theme.text
-                        font.pixelSize: 15
+                        font.pixelSize: root.scaled(15)
                         font.bold: true
                     }
 
@@ -4135,18 +4840,473 @@ ApplicationWindow {
                         width: parent.width
                         text: qsTr("A journal-first outliner on a local database. MIT licensed.")
                         color: theme.textMuted
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
                         wrapMode: Text.WordWrap
                     }
 
                     Label {
                         text: qsTr("Platform: %1").arg(Qt.platform.os)
                         color: theme.textFaint
-                        font.pixelSize: 12
+                        font.pixelSize: root.scaled(12)
+                    }
+                }
+            }
+
+            // ---- the theme editor: a sub-view of Settings, not a dialog --------------------
+            Column {
+                id: themeEditor
+                visible: root.themeEditorOpen
+                width: parent.width
+                spacing: root.dvalue(14)
+
+                Row {
+                    spacing: root.dvalue(12)
+
+                    QuietButton {
+                        objectName: "themeEditorBack"
+                        text: qsTr("Back to Settings")
+                        onClicked: root.requestCloseThemeEditor()
+                    }
+                }
+
+                Label {
+                    text: root.themeEditorIsNew ? qsTr("New theme") : qsTr("Edit theme")
+                    color: theme.text
+                    font.pixelSize: root.scaled(22)
+                    font.bold: true
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("A duplicate of a base theme. Colours you do not change inherit from it.")
+                    color: theme.textFaint
+                    font.pixelSize: root.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: root.dvalue(6)
+
+                    Label {
+                        text: qsTr("Name")
+                        color: theme.textMuted
+                        font.pixelSize: root.scaled(12)
+                    }
+
+                    QuietField {
+                        id: themeNameField
+                        objectName: "themeNameField"
+                        width: parent.width
+                        placeholderText: qsTr("Theme name")
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: root.dvalue(6)
+
+                    Label {
+                        text: qsTr("Based on")
+                        color: theme.textMuted
+                        font.pixelSize: root.scaled(12)
+                    }
+
+                    Row {
+                        spacing: root.dvalue(8)
+
+                        QuietButton {
+                            objectName: "themeBaseLight"
+                            text: qsTr("Light")
+                            variant: root.themeEditorBase === "light" ? "active" : "default"
+                            onClicked: {
+                                root.themeEditorBase = "light"
+                                root.refreshTokenRows()
+                            }
+                        }
+
+                        QuietButton {
+                            objectName: "themeBaseDark"
+                            text: qsTr("Dark")
+                            variant: root.themeEditorBase === "dark" ? "active" : "default"
+                            onClicked: {
+                                root.themeEditorBase = "dark"
+                                root.refreshTokenRows()
+                            }
+                        }
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: root.dvalue(6)
+
+                    Label {
+                        text: qsTr("Density")
+                        color: theme.textMuted
+                        font.pixelSize: root.scaled(12)
+                    }
+
+                    Row {
+                        spacing: root.dvalue(8)
+
+                        QuietButton {
+                            objectName: "themeDensityCompact"
+                            text: qsTr("Compact")
+                            variant: root.themeEditorDensity === "compact" ? "active" : "default"
+                            onClicked: root.themeEditorDensity = "compact"
+                        }
+
+                        QuietButton {
+                            objectName: "themeDensityComfortable"
+                            text: qsTr("Comfortable")
+                            variant: root.themeEditorDensity === "comfortable" ? "active" : "default"
+                            onClicked: root.themeEditorDensity = "comfortable"
+                        }
+
+                        QuietButton {
+                            objectName: "themeDensitySpacious"
+                            text: qsTr("Spacious")
+                            variant: root.themeEditorDensity === "spacious" ? "active" : "default"
+                            onClicked: root.themeEditorDensity = "spacious"
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: root.dvalue(12)
+
+                    Label {
+                        objectName: "themeEditorFontLabel"
+                        width: parent.width - themeFontChangeButton.width
+                               - (themeFontInheritButton.visible ? themeFontInheritButton.width + root.dvalue(12) : 0)
+                        text: root.themeFontLabel()
+                        color: theme.text
+                        font.pixelSize: root.scaled(13)
+                        elide: Text.ElideRight
+                    }
+
+                    QuietButton {
+                        id: themeFontChangeButton
+                        objectName: "themeFontChange"
+                        text: qsTr("Change…")
+                        onClicked: {
+                            root.fontPickForTheme = true
+                            fontDialog.open()
+                        }
+                    }
+
+                    QuietButton {
+                        id: themeFontInheritButton
+                        objectName: "themeFontInherit"
+                        visible: root.themeEditorFont !== null
+                        text: qsTr("Inherit")
+                        onClicked: root.themeEditorFont = null
+                    }
+                }
+
+                Repeater {
+                    model: root.themeTokenGroups
+
+                    Column {
+                        width: parent.width
+                        spacing: root.dvalue(6)
+
+                        Label {
+                            text: modelData.group
+                            color: theme.textGhost
+                            font.pixelSize: root.scaled(10)
+                            font.letterSpacing: 1.2
+                            font.bold: true
+                        }
+
+                        Repeater {
+                            model: root.editorRowsFor(modelData.group)
+
+                            Row {
+                                width: parent.width
+                                spacing: root.dvalue(8)
+
+                                Rectangle {
+                                    objectName: "themeTokenSwatch"
+                                    width: root.dvalue(26)
+                                    height: root.dvalue(26)
+                                    radius: root.dvalue(6)
+                                    color: modelData.value
+                                    border.color: theme.border
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            themeColorDialog.tokenKey = modelData.key
+                                            themeColorDialog.color = modelData.value
+                                            themeColorDialog.open()
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    width: root.dvalue(150)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    color: theme.text
+                                    font.pixelSize: root.scaled(13)
+                                    elide: Text.ElideRight
+                                }
+
+                                QuietField {
+                                    objectName: "themeTokenHex"
+                                    width: root.dvalue(110)
+                                    text: modelData.value
+                                    font.pixelSize: root.scaled(13)
+                                    onEditingFinished: root.commitTokenHex(modelData.key, text)
+                                    onAccepted: root.commitTokenHex(modelData.key, text)
+                                }
+
+                                Label {
+                                    objectName: "themeTokenInherited"
+                                    visible: !modelData.overridden
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("inherited")
+                                    color: theme.textFaint
+                                    font.pixelSize: root.scaled(11)
+                                }
+
+                                QuietButton {
+                                    objectName: "themeTokenReset"
+                                    visible: modelData.overridden
+                                    text: qsTr("Reset")
+                                    onClicked: root.resetToken(modelData.key)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    visible: root.themeEditorError !== ""
+                    text: root.themeEditorError
+                    color: theme.dangerText
+                    font.pixelSize: root.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Rectangle {
+                    objectName: "themePreview"
+                    width: parent.width
+                    height: themePreviewColumn.implicitHeight + root.dvalue(28)
+                    color: root.draftToken("page")
+                    border.color: root.draftToken("border")
+                    radius: root.dvalue(8)
+                    clip: true
+
+                    Column {
+                        id: themePreviewColumn
+                        x: root.dvalue(14)
+                        y: root.dvalue(14)
+                        width: parent.width - root.dvalue(28)
+                        spacing: root.dvalue(8)
+
+                        Label {
+                            objectName: "themePreviewHeading"
+                            width: parent.width
+                            text: qsTr("A heading to read by")
+                            color: root.draftToken("text")
+                            font.family: (root.themeEditorFont ? root.themeEditorFont : root.noteFont)
+                            font.pixelSize: root.scaledFor(22, root.editorDensityFactor())
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            objectName: "themePreviewBody"
+                            width: parent.width
+                            text: root.previewBodyHtml()
+                            textFormat: Text.RichText
+                            color: root.draftToken("text")
+                            font.family: (root.themeEditorFont ? root.themeEditorFont : root.noteFont)
+                            font.pixelSize: root.scaledFor(16, root.editorDensityFactor())
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Row {
+                            spacing: root.dvalue(8)
+
+                            Rectangle {
+                                width: todoChip.implicitWidth + root.dvalue(12)
+                                height: root.dvalue(20)
+                                radius: root.dvalue(4)
+                                color: root.draftToken("warningBg")
+
+                                Label {
+                                    id: todoChip
+                                    anchors.centerIn: parent
+                                    text: qsTr("TODO")
+                                    color: root.draftToken("warning")
+                                    font.pixelSize: root.scaledFor(10, root.editorDensityFactor())
+                                    font.bold: true
+                                }
+                            }
+
+                            Rectangle {
+                                width: doingChip.implicitWidth + root.dvalue(12)
+                                height: root.dvalue(20)
+                                radius: root.dvalue(4)
+                                color: root.draftToken("accentBg")
+
+                                Label {
+                                    id: doingChip
+                                    anchors.centerIn: parent
+                                    text: qsTr("DOING")
+                                    color: root.draftToken("accent")
+                                    font.pixelSize: root.scaledFor(10, root.editorDensityFactor())
+                                    font.bold: true
+                                }
+                            }
+
+                            Rectangle {
+                                width: doneChip.implicitWidth + root.dvalue(12)
+                                height: root.dvalue(20)
+                                radius: root.dvalue(4)
+                                color: root.draftToken("successBg")
+
+                                Label {
+                                    id: doneChip
+                                    anchors.centerIn: parent
+                                    text: qsTr("DONE")
+                                    color: root.draftToken("success")
+                                    font.pixelSize: root.scaledFor(10, root.editorDensityFactor())
+                                    font.bold: true
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: codePreview.implicitHeight + root.dvalue(16)
+                            color: root.draftToken("panel")
+                            radius: root.dvalue(6)
+
+                            Label {
+                                id: codePreview
+                                x: root.dvalue(10)
+                                y: root.dvalue(8)
+                                width: parent.width - root.dvalue(20)
+                                text: root.previewCodeHtml()
+                                textFormat: Text.RichText
+                                color: root.draftToken("text")
+                                font.pixelSize: root.scaledFor(14, root.editorDensityFactor())
+                            }
+                        }
+                    }
+                }
+
+                Label {
+                    objectName: "themeContrastWarning"
+                    width: parent.width
+                    visible: root.editorContrast().warnings.length > 0
+                    text: root.editorContrast().warnings.join("\n")
+                    color: theme.warning
+                    font.pixelSize: root.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    objectName: "themeContrastBlocked"
+                    width: parent.width
+                    visible: root.editorContrast().blocked
+                    text: qsTr("Text is too weak on the page or the panel to save (contrast below 2.0).")
+                    color: theme.dangerText
+                    font.pixelSize: root.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: root.dvalue(8)
+
+                    QuietButton {
+                        objectName: "themeEditorCancel"
+                        text: qsTr("Cancel")
+                        onClicked: root.requestCloseThemeEditor()
+                    }
+
+                    QuietButton {
+                        objectName: "themeEditorDelete"
+                        visible: !root.themeEditorIsNew
+                        text: qsTr("Delete theme")
+                        variant: "danger"
+                        onClicked: {
+                            journal.delete_custom_theme(root.themeEditorId)
+                            root.closeThemeEditor()
+                        }
+                    }
+
+                    QuietButton {
+                        objectName: "themeEditorSave"
+                        text: qsTr("Save theme")
+                        variant: "primary"
+                        enabled: !root.editorContrast().blocked && themeNameField.text.trim() !== ""
+                        onClicked: root.saveThemeEditor()
                     }
                 }
             }
         }
+    }
+
+    ThemedDialog {
+        id: themeDiscardDialog
+        objectName: "themeDiscardDialog"
+        width: 408
+        title: qsTr("Discard changes?")
+
+        contentItem: Column {
+            width: 380
+            spacing: root.dvalue(12)
+
+            Label {
+                width: parent.width
+                text: qsTr("This theme has unsaved changes. Discard them and go back?")
+                color: theme.text
+                font.pixelSize: root.scaled(13)
+                wrapMode: Text.WordWrap
+            }
+
+            Item {
+                width: parent.width
+                height: root.dvalue(32)
+
+                Row {
+                    anchors.right: parent.right
+                    spacing: root.dvalue(8)
+
+                    QuietButton {
+                        objectName: "themeDiscardCancel"
+                        text: qsTr("Keep editing")
+                        onClicked: themeDiscardDialog.close()
+                    }
+
+                    QuietButton {
+                        objectName: "themeDiscardConfirm"
+                        text: qsTr("Discard")
+                        variant: "danger"
+                        onClicked: {
+                            themeDiscardDialog.close()
+                            root.closeThemeEditor()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ColorDialog {
+        id: themeColorDialog
+        property string tokenKey: ""
+        onAccepted: root.setToken(tokenKey, root.colorToHex(color))
     }
 
     FolderDialog {
@@ -4181,13 +5341,13 @@ ApplicationWindow {
 
         contentItem: Column {
             width: 412
-            spacing: 12
+            spacing: root.dvalue(12)
 
             Label {
                 width: parent.width
                 text: qsTr("Merge replaces the pages and days this folder names and leaves the rest alone. Replace all clears every block first, so pages the folder does not name become empty.")
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: root.scaled(13)
                 wrapMode: Text.WordWrap
             }
 
@@ -4204,7 +5364,7 @@ ApplicationWindow {
                 Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     QuietButton {
                         objectName: "importCancel"
@@ -4264,7 +5424,9 @@ ApplicationWindow {
         onOpened: {
             fontFilter.text = ""
             root.fillFonts()
-            const current = root.fontIndex(journal.font_family)
+            const current = root.fontIndex(root.fontPickForTheme
+                                           ? (root.themeEditorFont || "")
+                                           : journal.font_family)
             fontList.currentIndex = current >= 0 ? current : 0
             fontDialog.selectedFamily = fontList.currentIndex >= 0
                                         ? fontModel.get(fontList.currentIndex).name : ""
@@ -4274,13 +5436,13 @@ ApplicationWindow {
 
         contentItem: Column {
             width: 536
-            spacing: 12
+            spacing: root.dvalue(12)
 
             Label {
                 width: parent.width
                 text: qsTr("Used for the notes only. The rest of the window keeps the app font.")
                 color: theme.textMuted
-                font.pixelSize: 12
+                font.pixelSize: root.scaled(12)
                 wrapMode: Text.WordWrap
             }
 
@@ -4313,17 +5475,17 @@ ApplicationWindow {
                 height: 104
                 color: theme.panel
                 border.color: theme.rule
-                radius: 8
+                radius: root.dvalue(8)
 
                 Column {
                     anchors.fill: parent
                     anchors.margins: 14
-                    spacing: 6
+                    spacing: root.dvalue(6)
 
                     Label {
                         text: qsTr("PREVIEW")
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: root.scaled(10)
                         font.letterSpacing: 1.2
                         font.bold: true
                     }
@@ -4334,7 +5496,7 @@ ApplicationWindow {
                         text: qsTr("The quick brown fox jumps over the lazy dog.")
                         color: theme.text
                         font.family: fontDialog.previewFamily
-                        font.pixelSize: 18
+                        font.pixelSize: root.scaled(18)
                         elide: Text.ElideRight
                     }
 
@@ -4344,7 +5506,7 @@ ApplicationWindow {
                               ? qsTr("Default (%1)").arg(Qt.application.font.family)
                               : fontDialog.selectedFamily
                         color: theme.textFaint
-                        font.pixelSize: 11
+                        font.pixelSize: root.scaled(11)
                         elide: Text.ElideRight
                     }
                 }
@@ -4355,7 +5517,7 @@ ApplicationWindow {
                 height: Math.min(300, Math.max(120, root.height - 340))
                 color: theme.page
                 border.color: theme.rule
-                radius: 8
+                radius: root.dvalue(8)
                 clip: true
 
                 ListView {
@@ -4387,7 +5549,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             color: fontDialog.selectedFamily === model.name || parent.hovered
                                    ? theme.hover : "transparent"
-                            radius: 6
+                            radius: root.dvalue(6)
                         }
 
                         Rectangle {
@@ -4395,7 +5557,7 @@ ApplicationWindow {
                             height: parent.height - 12
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            radius: 1
+                            radius: root.dvalue(1)
                             color: fontDialog.selectedFamily === model.name
                                    ? theme.accent : "transparent"
                         }
@@ -4406,14 +5568,14 @@ ApplicationWindow {
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 1
+                            spacing: root.dvalue(1)
 
                             Label {
                                 objectName: "fontFamilyItem"
                                 width: parent.width
                                 text: model.label
                                 color: theme.text
-                                font.pixelSize: 13
+                                font.pixelSize: root.scaled(13)
                                 elide: Text.ElideRight
                             }
 
@@ -4422,7 +5584,7 @@ ApplicationWindow {
                                 visible: model.detail !== ""
                                 text: model.detail
                                 color: theme.textFaint
-                                font.pixelSize: 10
+                                font.pixelSize: root.scaled(10)
                                 elide: Text.ElideRight
                             }
                         }
@@ -4439,7 +5601,7 @@ ApplicationWindow {
                     visible: fontModel.count === 0
                     text: qsTr("No fonts match.")
                     color: theme.textFaint
-                    font.pixelSize: 12
+                    font.pixelSize: root.scaled(12)
                 }
             }
 
@@ -4458,13 +5620,13 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Enter applies. Esc cancels.")
                     color: theme.textGhost
-                    font.pixelSize: 11
+                    font.pixelSize: root.scaled(11)
                 }
 
                 Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     QuietButton {
                         objectName: "cancelFont"
@@ -4502,7 +5664,7 @@ ApplicationWindow {
 
         contentItem: Column {
             width: 380
-            spacing: 12
+            spacing: root.dvalue(12)
 
             QuietField {
                 id: renamePageField
@@ -4528,13 +5690,13 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Enter renames. Esc cancels.")
                     color: theme.textGhost
-                    font.pixelSize: 11
+                    font.pixelSize: root.scaled(11)
                 }
 
                 Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     QuietButton {
                         objectName: "cancelRenamePage"
@@ -4561,7 +5723,7 @@ ApplicationWindow {
 
         contentItem: Column {
             width: 400
-            spacing: 12
+            spacing: root.dvalue(12)
 
             Label {
                 width: parent.width
@@ -4571,7 +5733,7 @@ ApplicationWindow {
                       : qsTr("Delete %1 and its blocks? This can be undone.")
                         .arg(root.pageActionName)
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: root.scaled(13)
                 wrapMode: Text.WordWrap
             }
 
@@ -4588,7 +5750,7 @@ ApplicationWindow {
                 Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     QuietButton {
                         objectName: "cancelDeletePage"
@@ -4619,14 +5781,14 @@ ApplicationWindow {
 
         contentItem: Column {
             width: 380
-            spacing: 12
+            spacing: root.dvalue(12)
 
             Label {
                 width: parent.width
                 text: qsTr("The notes now open will be replaced by %1. The current database is kept in the backups folder first.")
                       .arg(root.pendingRestoreName)
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: root.scaled(13)
                 wrapMode: Text.WordWrap
             }
 
@@ -4643,7 +5805,7 @@ ApplicationWindow {
                 Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     QuietButton {
                         objectName: "cancelRestore"
@@ -4673,13 +5835,13 @@ ApplicationWindow {
 
         contentItem: Column {
             width: 380
-            spacing: 12
+            spacing: root.dvalue(12)
 
             Label {
                 width: parent.width
                 text: qsTr("That folder already holds notes with the same kind of names. Exporting will replace them. Board cards are local references and may show Missing block when imported into a different graph; the drawing itself travels in boards/.")
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: root.scaled(13)
                 wrapMode: Text.WordWrap
             }
 
@@ -4696,7 +5858,7 @@ ApplicationWindow {
                 Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                    spacing: root.dvalue(8)
 
                     QuietButton {
                         objectName: "cancelExport"

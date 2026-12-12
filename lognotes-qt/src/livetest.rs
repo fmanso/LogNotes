@@ -498,9 +498,13 @@ pub fn run() -> ! {
         ),
     );
 
-    // The theme button switches the whole window, and remembers it.
+    // The theme button opens the picker, and picking a theme switches the whole window and
+    // remembers it.
     // Scenario: sidebar-navigation / The theme control is pinned at the foot / Switch the theme
     let toggled = driver::click_named(&QString::from("themeButton"), 0);
+    driver::wait_ms(300);
+    let picker_shown = driver::visible(&QString::from("themePickerPanel"));
+    let picked_dark = driver::click_named(&QString::from("themeRow"), 1);
     driver::settle();
     shot("16b-dark-theme");
     let stored_theme = Store::open(root.join("lognotes.db"))
@@ -510,6 +514,8 @@ pub fn run() -> ! {
     check(
         "the theme button switches to dark",
         toggled
+            && picker_shown
+            && picked_dark
             && driver::journal_property(&QString::from("theme")).to_string() == "dark"
             && stored_theme.as_deref() == Some("dark"),
         format!(
@@ -518,6 +524,8 @@ pub fn run() -> ! {
         ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("themeRow"), 0);
     driver::settle();
     check(
         "and back to light",
@@ -526,6 +534,29 @@ pub fn run() -> ! {
             "theme={}",
             driver::journal_property(&QString::from("theme"))
         ),
+    );
+
+    // Scenario: custom-themes / Choosing and editing themes in the window / Quick picker from the keyboard
+    driver::click_block(0);
+    driver::wait_ms(300);
+    driver::press_key(key::T, modifier::CTRL | modifier::SHIFT);
+    driver::wait_ms(400);
+    check(
+        "ctrl+shift+t opens the theme picker from a block editor",
+        driver::visible(&QString::from("themePickerPanel"))
+            && driver::focus_name().to_string() == "themeFilter",
+        format!(
+            "focus={} panel={}",
+            driver::focus_name(),
+            driver::visible(&QString::from("themePickerPanel"))
+        ),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    check(
+        "escape closes the quick picker",
+        !driver::visible(&QString::from("themePickerPanel")),
+        "ctrl+shift+t then escape".to_string(),
     );
 
     // A named source page gives the reference jump a destination outside the page already open.
@@ -1638,6 +1669,211 @@ pub fn run() -> ! {
         format!("note={:?}", driver::note_font().to_string()),
     );
 
+    // ---- custom themes: create in the editor, apply from the picker, denser, fallbacks -------
+    shot("30e-theme-light");
+    let set_hex = |index: i32, hex: &str| {
+        // States and Code rows sit below the fold; scroll them into reach first.
+        let _ = driver::scroll_named(
+            &QString::from("settingsFlickable"),
+            if index >= 11 { 650.0 } else { 0.0 },
+        );
+        driver::wait_ms(200);
+        driver::click_named(&QString::from("themeTokenHex"), index);
+        driver::wait_ms(200);
+        driver::press_key(key::A, modifier::CTRL);
+        driver::type_text(&QString::from(hex));
+        driver::press_key(key::RETURN, modifier::NONE);
+        driver::settle();
+    };
+    let set_name = |name: &str| {
+        driver::click_named(&QString::from("themeNameField"), 0);
+        driver::wait_ms(200);
+        driver::press_key(key::A, modifier::CTRL);
+        driver::type_text(&QString::from(name));
+        driver::settle();
+    };
+
+    driver::click_named(&QString::from("newTheme"), 0);
+    driver::settle();
+    shot("30h-theme-editor");
+    check(
+        "new theme opens the editor sub-view in settings",
+        driver::visible(&QString::from("themeNameField"))
+            && driver::visible(&QString::from("settingsPage")),
+        "the editor replaced the settings list".to_string(),
+    );
+    set_name("Livetest Theme");
+
+    // Token rows, in group order: Surfaces 0..6, Text 7..10, States 11..21 (accent is 11),
+    // Code 22..26. Editing the accent shows in the preview at once; reset returns it to the
+    // inherited Light value.
+    // Scenario: custom-themes / Choosing and editing themes in the window / Editor preview and reset
+    set_hex(11, "#7a3a9c");
+    let preview = driver::named_text(&QString::from("themePreviewBody"), 0).to_string();
+    check(
+        "the preview follows a token edit",
+        preview.contains("#7a3a9c"),
+        format!("preview={preview:?}"),
+    );
+    // Only the overridden row's Reset is in the tree's visible set, so it is the first match.
+    driver::click_named(&QString::from("themeTokenReset"), 0);
+    driver::settle();
+    let reset_hex = driver::named_text(&QString::from("themeTokenHex"), 11).to_string();
+    check(
+        "reset returns the token to its inherited value",
+        reset_hex == "#3a6ea5",
+        format!("accent hex after reset={reset_hex:?}"),
+    );
+    set_hex(11, "#7a3a9c");
+
+    // Text at #8a857c on the light page is weak (warned) but readable (save stays open); text at
+    // the page colour itself blocks the save.
+    // Scenario: custom-themes / Weak contrast warns and very weak contrast blocks saving / Warning on a weak pair
+    set_hex(7, "#8a857c");
+    check(
+        "a weak pair warns and save stays available",
+        driver::visible(&QString::from("themeContrastWarning"))
+            && driver::named_bool(&QString::from("themeEditorSave"), &QString::from("enabled")),
+        format!(
+            "warning={} enabled={}",
+            driver::visible(&QString::from("themeContrastWarning")),
+            driver::named_bool(&QString::from("themeEditorSave"), &QString::from("enabled"))
+        ),
+    );
+    // Scenario: custom-themes / Weak contrast warns and very weak contrast blocks saving / Contrast blocking a save
+    set_hex(7, "#faf9f7");
+    check(
+        "text at the page colour blocks the save",
+        !driver::named_bool(&QString::from("themeEditorSave"), &QString::from("enabled"))
+            && driver::visible(&QString::from("themeContrastBlocked")),
+        format!(
+            "enabled={} blocked={}",
+            driver::named_bool(&QString::from("themeEditorSave"), &QString::from("enabled")),
+            driver::visible(&QString::from("themeContrastBlocked"))
+        ),
+    );
+    set_hex(7, "#242424");
+
+    // Esc with changes asks first; confirming discards the draft.
+    // Scenario: custom-themes / Choosing and editing themes in the window / Escape asks before discarding
+    set_name("Discarded Theme");
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(400);
+    check(
+        "escape with changes asks before discarding",
+        driver::visible(&QString::from("themeDiscardConfirm")),
+        "edited the name, then escape".to_string(),
+    );
+    driver::click_named(&QString::from("themeDiscardConfirm"), 0);
+    driver::settle();
+    check(
+        "confirming discards the draft and leaves the editor",
+        !driver::visible(&QString::from("themeNameField")),
+        "the editor sub-view closed".to_string(),
+    );
+
+    // Save a real custom theme and apply it.
+    // Scenario: custom-themes / Choosing and editing themes in the window / Apply a custom theme
+    driver::click_named(&QString::from("newTheme"), 0);
+    driver::settle();
+    set_name("Livetest Theme");
+    set_hex(11, "#7a3a9c");
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("themeEditorSave"), 0);
+    driver::settle();
+    let custom_id = driver::journal_property(&QString::from("theme")).to_string();
+    let stored_custom = Store::open(root.join("lognotes.db"))
+        .expect("the store")
+        .setting("theme")
+        .expect("read the theme setting");
+    let theme_label = driver::named_text(&QString::from("themeNameLabel"), 0).to_string();
+    check(
+        "saving and applying a custom theme switches the window and is remembered",
+        custom_id.starts_with("custom-")
+            && stored_custom.as_deref() == Some(custom_id.as_str())
+            && theme_label.contains("Livetest Theme"),
+        format!("id={custom_id:?} stored={stored_custom:?} label={theme_label:?}"),
+    );
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    shot("30f-theme-custom");
+
+    // A family the theme names but this machine lacks: the row says so, legacy stays untouched.
+    // Scenario: custom-themes / The note font can live inside a theme / Missing family falls back
+    driver::call_journal(
+        &QString::from("apply_font_family"),
+        &QString::from("No Such Font 12345"),
+    );
+    driver::settle();
+    let theme_font_row = driver::named_text(&QString::from("noteFontLabel"), 0).to_string();
+    let legacy_font = Store::open(root.join("lognotes.db"))
+        .expect("the store")
+        .setting("font_family")
+        .expect("read the legacy font setting");
+    check(
+        "a missing theme font falls back and the row says so",
+        theme_font_row.ends_with("(not installed)")
+            && legacy_font.as_deref().unwrap_or("").is_empty(),
+        format!("row={theme_font_row:?} legacy={legacy_font:?}"),
+    );
+    driver::call_journal(&QString::from("apply_font_family"), &QString::from(""));
+    driver::settle();
+
+    // Density is part of the theme: edit it from the picker's Edit button and re-save.
+    // Scenario: custom-themes / Density is part of a theme / Changing density
+    driver::click_named(&QString::from("themeButton"), 0);
+    driver::wait_ms(300);
+    // Only the custom row carries a visible Edit button, so it is the first match.
+    driver::click_named(&QString::from("themeEditButton"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("themeDensitySpacious"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("themeEditorSave"), 0);
+    driver::settle();
+    let themes_json = driver::journal_property(&QString::from("themes")).to_string();
+    check(
+        "changing density to spacious reaches the window scale",
+        themes_json.contains("\"density\":\"spacious\"")
+            && themes_json.contains("\"densityFactor\":1.15"),
+        "the saved theme carries spacious at factor 1.15".to_string(),
+    );
+    driver::close_settings();
+    driver::settle();
+    shot("30g-theme-spacious");
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+
+    // An unknown active id falls back to Light in memory, with a notice, and the journal opens.
+    // Scenario: custom-themes / A broken theme setting falls back to Light / Unknown active id
+    // Scenario: custom-themes / A broken theme setting falls back to Light / Journal still opens
+    driver::call_journal(
+        &QString::from("apply_theme"),
+        &QString::from("no-such-theme"),
+    );
+    driver::settle();
+    check(
+        "an unknown theme id falls back to light with a notice and the journal open",
+        driver::journal_property(&QString::from("theme")).to_string() == "light"
+            && driver::journal_property(&QString::from("note"))
+                .to_string()
+                .contains("not available")
+            && driver::journal_property(&QString::from("error"))
+                .to_string()
+                .is_empty()
+            && driver::journal_property(&QString::from("ready")).to_string() == "true",
+        format!(
+            "theme={} note={:?} error={:?}",
+            driver::journal_property(&QString::from("theme")),
+            driver::journal_property(&QString::from("note")).to_string(),
+            driver::journal_property(&QString::from("error")).to_string()
+        ),
+    );
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+
     // The day's copy was written as the store opened; "Back up now" adds one beside it.
     let count_backups = || {
         driver::journal_property(&QString::from("backups"))
@@ -1695,6 +1931,8 @@ pub fn run() -> ! {
 
     // The page has to hold up in the other theme too.
     driver::click_named(&QString::from("themeButton"), 0);
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("themeRow"), 1);
     driver::settle();
     shot("31b-settings-dark");
     check(
@@ -1706,6 +1944,8 @@ pub fn run() -> ! {
         ),
     );
     driver::click_named(&QString::from("themeButton"), 0);
+    driver::wait_ms(300);
+    driver::click_named(&QString::from("themeRow"), 0);
     driver::settle();
 
     // The import-mode and export-confirmation dialogs normally follow a native file picker, which
@@ -2717,24 +2957,44 @@ pub fn run() -> ! {
             .unwrap_or(false)
     };
 
-    // Scenario: remote-work / The flag is set from the journal and the day page / From the journal heading
+    // The board steps left the column scrolled to an older written day and the caret in that
+    // day, so the first heading toggle in the tree is that day's, not today's. Mark today from
+    // its day page instead (the only toggle there), and derive the strip's expected share from
+    // the store rather than assuming today is the quarter's only written day.
+    // Scenario: remote-work / The flag is set from the journal and the day page / From the day page
     // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
+    driver::call_journal(&QString::from("open_page"), &QString::from(today.as_str()));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     let marked = driver::click_named(&QString::from("remoteToggle"), 0);
     wait_until(remote_today);
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
     driver::settle();
+    let quarter_now = lognotes_core::Store::open(root.join("lognotes.db"))
+        .expect("the store for the quarter")
+        .remote_quarters()
+        .expect("the quarters")
+        .into_iter()
+        .find(|entry| entry.year == year && entry.quarter == quarter)
+        .expect("the current quarter has written days");
+    let expected_percent = format!("{}%", quarter_now.percent().expect("a percentage"));
+    let expected_counts = format!(
+        "{} of {} written days",
+        quarter_now.remote, quarter_now.written
+    );
     let strip_label = driver::named_text(&QString::from("remoteStripLabel"), 0).to_string();
     let strip_percent = driver::named_text(&QString::from("remoteStripPercent"), 0).to_string();
     let strip_counts = driver::named_text(&QString::from("remoteStripCounts"), 0).to_string();
     check(
-        "marking today from the heading stores the flag and the strip shows the quarter",
+        "marking today stores the flag and the strip shows the quarter",
         marked
             && remote_today()
             && driver::visible(&QString::from("remoteToggle"))
             && strip_label == quarter_label
-            && strip_percent == "100.00%"
-            && strip_counts == "1 of 1 written days",
+            && strip_percent == expected_percent
+            && strip_counts == expected_counts,
         format!(
-            "marked={marked} remote={} toggle={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?}",
+            "marked={marked} remote={} toggle={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?} {expected_counts:?}",
             remote_today(),
             driver::visible(&QString::from("remoteToggle"))
         ),
@@ -2746,7 +3006,7 @@ pub fn run() -> ! {
     let history_row = driver::named_text(&QString::from("remoteHistoryRow"), 0).to_string();
     check(
         "Settings lists the current quarter's remote share",
-        history_row.contains(&quarter_label) && history_row.contains("100.00%"),
+        history_row.contains(&quarter_label) && history_row.contains(&expected_percent),
         history_row.clone(),
     );
     shot("35b-remote-settings");
@@ -2797,10 +3057,12 @@ pub fn run() -> ! {
         ),
     );
 
+    driver::call_journal(&QString::from("open_page"), &QString::from(today.as_str()));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
-    // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
+    // Scenario: remote-work / The keyboard toggles the day in view / From a day page
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(|| !remote_today());
     driver::settle();

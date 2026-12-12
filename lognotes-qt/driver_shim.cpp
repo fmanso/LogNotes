@@ -418,6 +418,25 @@ double lognotes_scroll_y(const QString& name) {
     return matches.first()->property("contentY").toDouble();
 }
 
+bool lognotes_scroll_named(const QString& name, double y) {
+    auto* w = window();
+    if (!w) {
+        return false;
+    }
+    QList<QQuickItem*> matches;
+    collect_named(w->contentItem(), name, matches);
+    if (matches.isEmpty()) {
+        return false;
+    }
+    // A request past the end means the end: Flickable does not clamp a programmatic
+    // contentY on its own, and an unclamped overshoot puts every item off screen.
+    const double limit = matches.first()->property("contentHeight").toDouble()
+                         - matches.first()->height();
+    const double clamped = y < 0.0 ? 0.0 : (limit > 0.0 && y > limit ? limit : y);
+    matches.first()->setProperty("contentY", clamped);
+    return true;
+}
+
 bool lognotes_close() {
     auto* w = window();
     return w ? w->close() : false;

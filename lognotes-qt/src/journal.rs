@@ -968,6 +968,10 @@ impl qobject::Journal {
     }
 
     fn start(mut self: Pin<&mut Self>) {
+        // The window draws before the store answers (error pane included): seed the built-in
+        // palette so no colour is ever the transparent fallback.
+        self.as_mut()
+            .set_themes(QString::from(theme::builtins_json().as_str()));
         self.as_mut().fill_paths();
         self.as_mut().set_dump_state(ai::initial_state());
 
@@ -1775,6 +1779,8 @@ impl qobject::Journal {
         }
 
         if let Some(error) = &outcome.error {
+            self.as_mut()
+                .set_themes(QString::from(outcome.themes.as_str()));
             self.as_mut().set_error(QString::from(error.as_str()));
             self.as_mut().set_ready(false);
             self.as_mut().bump_revision();

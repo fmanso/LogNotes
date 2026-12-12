@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Excalidraw } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { controller } from "./controller";
-import { mockDocument } from "./bridge";
+import { DARK_THEME, LIGHT_THEME, mockDocument } from "./bridge";
 import { blockIdOf } from "./scene";
 import { BlockCard } from "./BlockCard";
 import "./styles.css";
@@ -32,7 +32,7 @@ function App() {
     <div className="ln-app">
       <Excalidraw
         initialData={state.initialData}
-        theme={state.theme}
+        theme={state.theme.isDark ? "dark" : "light"}
         excalidrawAPI={controller.attach}
         validateEmbeddable={validateEmbeddable}
         renderEmbeddable={(element, appState) => {
@@ -44,7 +44,7 @@ function App() {
             <BlockCard
               elementId={element.id}
               blockId={blockId}
-              theme={state.theme}
+              theme={state.theme.isDark ? "dark" : "light"}
               selected={Boolean(appState.selectedElementIds[element.id])}
               onOpen={controller.openBlock}
               onRelink={controller.pickBlock}
@@ -103,8 +103,8 @@ if (!window.qt) {
       return;
     }
     const theme = window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
+      ? DARK_THEME
+      : LIGHT_THEME;
     window.lognotesInit?.(mockDocument(), theme);
   }, 0);
 }
