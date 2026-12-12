@@ -64,6 +64,29 @@ fn recents_list_the_newest_opening_first() {
 }
 
 #[test]
+fn showing_a_page_without_a_visit_keeps_recent_order() {
+    let mut store = store();
+    let first = store.ensure_page("First").expect("store.ensure_page");
+    let second = store.ensure_page("Second").expect("store.ensure_page");
+    store.record_visit(first).expect("store.record_visit");
+    store.record_visit(second).expect("store.record_visit");
+
+    // The history path ensures the page exists but does not record a visit.
+    assert_eq!(
+        store.ensure_page("First").expect("store.ensure_page"),
+        first
+    );
+
+    let recent: Vec<String> = store
+        .recent_pages(8)
+        .expect("recent_pages")
+        .into_iter()
+        .map(|page| page.name)
+        .collect();
+    assert_eq!(recent, ["Second", "First"]);
+}
+
+#[test]
 fn opening_a_page_again_moves_it_back_to_the_top() {
     let mut store = store();
     let first = store.ensure_page("First").expect("store.ensure_page");

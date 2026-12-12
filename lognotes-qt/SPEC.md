@@ -34,6 +34,52 @@ The C++ in this crate is one hand-written shim beside the generated glue: `drive
 window under the `driver` feature. The markdown shim went with the old syntax highlighter; everything else is
 cxx-qt's.
 
+## QML file map
+
+`main.qml` is the entry point and the only root object: the `ApplicationWindow`, one `Theme` instance, the
+window state and functions, the shortcut table, the file and folder pickers, and the column's `ListView`.
+Everything else is an uppercase component in the same `qml/` directory, registered beside `main.qml` in
+`build.rs` with `QmlModule::qml_files`. The module URI and the `qrc:/qt/qml/com/lognotes/app/qml/main.qml`
+entry point do not change, so the driver still grabs the one root window.
+
+| File | Owns |
+| --- | --- |
+| `Theme.qml` | the one palette, keyed by `darkTheme` |
+| `QuietButtonBase.qml`, `QuietFieldBase.qml`, `ThemedDialogBase.qml`, `WindowControlBase.qml` | the four leaf controls: the quiet button, the themed field, the themed dialog frame, and the Windows window glyphs |
+| `SlashMenu.qml`, `LinkMenu.qml`, `PageMenu.qml`, `SearchPanel.qml` | the slash command popup, `[[`/`#` completion with `+N more`, the page actions menu, and the search results panel |
+| `DatePopup.qml` | the calendar and the one date decision (schedule, insert, clear, open) |
+| `DumpDialog.qml` | the dump preview, its line model and selection |
+| `SettingsPage.qml` | Appearance, Data, Remote work, Backups, Move notes and About |
+| `FontDialog.qml` | the font filter, model, preview and apply |
+| `NewBoardDialog.qml`, `BlockPicker.qml`, `ImportModeChooser.qml` | board creation with its inline validation and copy, card add/relink search, and the import mode choice |
+| `RenamePageDialog.qml`, `DeletePageDialog.qml`, `ConfirmRestore.qml`, `ConfirmReplace.qml`, `ShortcutsHelpDialog.qml` | the remaining in-app dialogs |
+| `StatusOverlay.qml` | the unreadable-store pane and the two note lines |
+| `TopBar.qml` | the wordmark, sidebar toggle, search field (with its debounce), and the Windows controls |
+| `Sidebar.qml` | pinned destinations, Back/Forward, Favourites, Recent and the theme toggle |
+| `PageHeader.qml` | the page title, star, page menu trigger and, on a board, Block + |
+| `RemoteStrip.qml` | the quarter label, share and written-day counts |
+| `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
+| `BlockRow.qml` | one column row: heading, indentation and guides, fold, marker, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
+
+The root owns the state that must survive a delegate rebuild or that several surfaces share: the theme
+choice, note font and font families, `focusRow`/`focusCursor`/`wantsFocus`/`rebuilding`/`focusRetries`,
+`editingRow`, `focusTerm`/`pendingTerm`, the unsaved map, the slash and link menus' state, search state, the
+sidebar collections, the history stacks, the settings and pending import/export/restore values, the dump
+state, and the one-turn shortcut claim. Every window-level `Shortcut` stays on the root, because it sees keys
+outside a focused editor.
+
+A component receives `host` (the window), `theme` (the palette) and, when it talks to the model, `journal`.
+It owns its own visual tree, local ids, local models and local working state; it never reaches into a sibling
+component's ids. The leaf controls keep a one-line inline adapter in `main.qml` so their call sites pass the
+root's host and palette without repeating them.
+
+`BlockRow.qml` exposes exactly the surface the root reads: `blockEditor` (the editor `TextEdit`), `isBlock`,
+`isHeading`, `isAgenda`, `isReference`, `isResultPage`, `rowDepth`, `rowBlockId`, `rowDate`, `rowText`,
+`rowRemote`, `rowFoldable`, `rowCollapsed`, `rowPlaceholder`, and `stopPendingSave()`. The root does not
+depend on any other id inside the delegate. The per-row debounce, the editing/rendered switch, the fold,
+marker, scheduled chip, agenda check, reference source label, result row and diagram all live in the
+delegate.
+
 The store is opened *inside* the worker thread, from a path `main` publishes before the window loads, so
 the GUI thread never has an open handle to pass around — or to leak into a delegate.
 
@@ -72,8 +118,9 @@ written), `remote_history` (the same objects for every quarter with written days
 `page_remote` (whether the day page in view is remote).
 
 Two more belong to the quick switcher: `hits` is the last search answer as
-`{"error": "…", "hits": […]}` (its own change signal is what rebuilds the list, so no counter is needed),
-and `focus_row` is the row a search hit asked the caret to go to, -1 when none.
+`{"error": "…", "query": "…", "total": 0, "hits": […]}` (its own change signal is what rebuilds the list,
+so no counter is needed), and `focus_row` is the row a search hit asked the caret to go to, -1 when none.
+`query` is the exact dispatched query the answer belongs to.
 
 `board` is the board's Excalidraw document as text, empty outside a board. `board_blocks` is the map the
 canvas needs to draw its cards, keyed by block id: each entry has `blockId`, `html`, `marker`, `scheduled`,
@@ -90,19 +137,26 @@ materialises a day (`ensure_journal_page` + insert). This is a view-layer rule, 
 
 ## Three views
 
-The model shows the journal column, one page, or one page's board — a named page, or a journal day reached by
-its date. `open_page(name)` / `show_journal()` set the mode, which is carried to the worker with every job so
-each snapshot is built for the view that asked for it: a page snapshot is its blocks plus `references(page)`,
-and for a date that page is the journal day itself; a journal snapshot is days plus the agenda. A board is a
-`Mode::Board(name)` snapshot, and `Mode::Outline(name)` forces a board page to its blocks. Opening a page that
-has a board lands on the canvas; `show_outline` is the control back. So a day has two views — where it sits
-in the column, and its own page — and only the column carries the agenda.
+The model shows the journal column, one page, or a board's canvas — a named page, a board, or a journal day
+reached by its date. `open_page(name)` / `show_journal()` set the mode, which is carried to the worker with
+every job so each snapshot is built for the view that asked for it: a page snapshot is its blocks plus
+`references(page)`, and for a date that page is the journal day itself; a journal snapshot is days plus the
+agenda. `Mode` keeps `Journal`, `Page(name)` and `Search(query)` only. The canvas routing lives in the
+`Mode::Page` snapshot: the worker reads the page's board row and returns the canvas view when it has one,
+the outline otherwise. `journal.view` still reports `"board"` for a canvas page, so QML keeps working.
+`open_page` is the one open path, used by Favourites, Recent, Ctrl+K results and `[[links]]`; opening never
+creates a board and never converts either type. `create_board` is the only creator and persists
+`Mode::Page(name)`. There is no view switch: a board never shows blocks, and a page never shows the canvas.
+So a day has two views — where it sits in the column, and its own page — and only the column carries the
+agenda.
 
-The page list for the switcher rides along with each snapshot as a JSON array (`page_names`), so opening the
-switcher costs no round trip. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
+The page names ride along with each snapshot as a JSON array (`page_names`) for the dump context, and
+`board_names` rides beside it as the board pages' names for the New board dialog and the type mark. Link
+completion does not ride on `page_names`: QML asks the worker per keystroke and paints the ranked answer
+core returns in `completion`. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
 caret in the new view's first block once its snapshot lands — without that, the caret is nowhere and typing
 after a switch goes into the void. A board snapshot replaces the row list with zero rows and a new `board`
-value; `main.qml` loads it into the embedded Excalidraw view.
+value; `BoardView.qml` loads it into the embedded Excalidraw view.
 
 ## The board canvas
 
@@ -129,9 +183,16 @@ canvas owns its undo: Excalidraw's `Ctrl+Z` never crosses into the app's history
 plain debounced write, not an app undo step; deleting the page captures the document, so one app undo
 restores the page and its canvas.
 
-`Board +` creates a board; `Block +` opens the native block picker, which searches with the same `search`
-query the switcher uses, then asks the canvas to add a card at the viewport center. The same picker is
-opened in relink mode by a missing card. The live test opens a board, adds a card, edits the block on its
+The New board dialog creates a board; `Block +` opens the native block picker, which searches with the
+same `search` query the switcher uses, then asks the canvas to add a card at the viewport center. The same
+picker is opened in relink mode by a missing card.
+
+The New board dialog validates before it writes. An empty name, a name with brackets or a line break, a
+date, and a name that is already a page each put a short message under the field and leave the dialog
+open; the name of an existing board opens that board and closes the dialog; a fresh name calls
+`create_board`. Its copy reads "A board is a canvas. Its cards point at blocks that live on pages and
+days." A board row shows a small `▦` after its name in Favourites, Recent and Ctrl+K page hits, while a
+page row shows none; the glyph is decoration and the row's accessible name ends in `, board`. The live test opens a board, adds a card, edits the block on its
 page, clicks the card, draws an arrow, deletes the block, sees `Missing block`, undoes, exports, imports, and
 screenshots light and dark.
 
@@ -144,8 +205,8 @@ delivers results by queueing a closure back onto the object's thread, so model r
 changes only ever happen on the GUI thread. Commands are `Update`, `Materialize`, `Submit`, `Indent`, `Outdent`, `Delete`, `Undo`, `Redo`, `SetRemote`, and the
 board's `BoardCreate` — each a thin translation to exactly one core call. The canvas document does not use
 the command path: `Job::SaveDocument` writes it without a snapshot, because the canvas already shows it, and
-`Job::Blocks` answers the card map without rebuilding the column. `Submit`, `SetMarkerWithContent`, and
-`SetScheduledWithContent` are single commands so one `Ctrl+Z` takes a whole user action back. `SetRemote`
+`Job::Blocks` answers the card map without rebuilding the column. `Submit`, `SetMarkerWithContent`,
+`SetScheduledWithContent`, `IndentWithContent`, and `OutdentWithContent` are single commands so one `Ctrl+Z` takes a whole user action back. `SetRemote`
 writes outside app undo but still answers with a fresh snapshot, so the heading and the summary update.
 
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
@@ -213,9 +274,12 @@ and it keeps the database path the only OS-specific location in the codebase.
   the placeholder row on a named page carries the page's *name* in its `date` field, and materialising it as
   a journal day failed — `Materialize` and `Submit` now carry a destination, day or page, chosen from the
   view's mode.
-- **Ctrl+K is claimed in the delegate.** `TextEdit` binds it to delete-to-end-of-line, so the window
-  shortcut alone would delete the block's text instead of opening the switcher whenever the caret is in a
-  block. The delegate's key handler takes it first, and the window shortcut covers the rest.
+- **Ctrl+K is a window shortcut, claimed in the delegate.** `TextEdit` binds it to delete-to-end-of-line,
+  so the delegate's key handler takes the key; the window-level `Shortcut` (`WindowShortcut`) calling
+  `focusSearch()` covers everywhere outside a block. Which of the two sees a press inside a block
+  first is not reliable (and the shortcut is not delivered at all while the window is inactive), so
+  both claim the press through `claimShortcutAction()` — one action per press, in either order. The
+  same split covers `Ctrl+B`, `Ctrl+Shift+S`, and `Ctrl+Shift+R`.
 - **Focus is taken in the same event, not on the next frame.** A keystroke typed the instant a block is
   clicked has to land in it, and a frame's delay silently eats it — this is what made starting a fence
   feel broken. `beginEdit` and the caret restore after a rebuild both call the focus path directly and
@@ -243,7 +307,14 @@ and it keeps the database path the only OS-specific location in the codebase.
 - **A slash opens the block's commands.** Typing `/` where it begins a word — start of the block or after
 a space, so `and/or` and a URL never trigger it — opens a menu beside the caret that filters as you type:
 `TODO`/`DOING`/`DONE`/`Remove status`, `Scheduled`/`Clear date`, `Today`/`Tomorrow`/`Pick a date`,
-`Code block`, `Time`.
+`Code block`, `Time`, `Fold/Unfold block`, `Delete block`, `Indent block`, `Outdent block`.
+`Fold/Unfold block` is one static entry matched by fold/unfold/collapse/expand; it reuses
+`toggleFold()`, so folding stays outside undo and only the token's removal is an edit. `Delete
+block` refuses on the day placeholder (keeping the typed text and answering in the note line, the
+way `Esc` keeps a token) and lands the caret on the previous or next editable block past the
+deleted subtree. `Indent block`/`Outdent block` strip the token and move the level through
+`indent_with_content`/`outdent_with_content`, one undo step for both halves like the marker and
+schedule below.
 `Up`/`Down` move, `Enter` or a click runs one, `Esc` leaves the token as typed. Picking replaces the token
 with the command's effect, and each command is one undo step.
 `Code block` is the one command that writes markdown: it puts a closed fence on lines of its own and leaves
@@ -287,13 +358,13 @@ the caret on the empty body line, because a fence is the only way the block can 
   in the app. The built-in palette is seeded into the model at `start`, so the error pane never draws
   with the transparent fallback.
 - **The bar and the sidebar are the shell.** The top bar holds the wordmark, sidebar toggle, and search;
-  Windows also has its window controls. The sidebar pins Journal, New board, Go to date, and Settings
-  above the scrolling Favourites and Recent collections, with the theme control pinned at the foot:
-  it names the active theme with a sun/moon icon derived from `isDark` and opens the anchored theme
-  picker. `Ctrl+Shift+T` in a block editor opens the same picker.
-  Typing in the search field opens results below it, and `Ctrl+K` focuses it. Named pages share a fixed
-  header in outline and board views with the title, star, page menu, and view buttons; the board view
-  also has Block +. Journal days keep their in-column date headings and Remote controls.
+  Windows also has its window controls. The sidebar pins Journal, Back, Forward, New board, Go to date,
+  and Settings above the scrolling Favourites and Recent collections, with the theme control pinned at the
+  foot: it names the active theme with a sun/moon icon derived from `isDark` and opens the anchored theme
+  picker. `Ctrl+Shift+T` in a block editor opens the same picker. Typing in the search field opens results
+  below it, and `Ctrl+K` focuses it. Named pages share a fixed header with the title, star, and page menu;
+  on a board it also carries Block +, with no view switch. Journal days keep their in-column date headings
+  and Remote controls.
 - **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
@@ -322,21 +393,49 @@ the caret on the empty body line, because a fence is the only way the block can 
   (`Qt.callLater`) and the delegate that was destroyed reports its blur while the flag is still set.
   The search field hands focus back when a hit is activated — leaving it there meant the next keystroke
   landed in the search box instead of the page that had just opened.
-- **`Ctrl+K` and `Ctrl+B` are handled in the delegate, not by a window shortcut.** A window shortcut runs
-  before the focused item but does not consume the key, so a delegate that acted as well fired twice, and one
-  that only consumed depended on the shortcut having been delivered — which it is not when the window is not
-  active. The delegate does the work and takes the key; `TextEdit` would otherwise bind them to
-  delete-to-end-of-line and bold. A window `Shortcut` runs before the
-  focused item sees the key but does not consume it, and `TextEdit` binds the same keys to
-  delete-to-end-of-line and bold — so a delegate that *acted* as well toggled twice, and one that did
-  nothing let the editor eat the key. The delegate now accepts the key without acting: one action, and
-  nothing for the editor to do with it.
+- **`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+S`, `Ctrl+Shift+R`, `Alt+Left`, and `Alt+Right` are window
+  shortcuts, with claiming delegates.** A window `Shortcut` does not consume the key for the focused item,
+  and `TextEdit` binds `Ctrl+K` to delete-to-end-of-line, `Ctrl+B` to bold, and `Alt+Left`/`Alt+Right` to
+  word movement — so delegate and shortcut acting both would fire twice, and neither acting would let the
+  editor eat the key. Both therefore go through `claimShortcutAction()`, a one-turn flag cleared on the
+  next frame: the first to see the press acts (one toggle, one picker, one Back, never bold — bold is
+  typed `**` text — and never a deleted line or a moved word), the second stands down. While a modal
+  dialog is open the shortcuts stand down (`modalDialogOpen()`), so they never act behind a dialog; Back
+  and Forward also stand down while Settings or the shortcuts help is open. The board canvas is the
+  remaining gap: with keyboard focus inside the embedded `WebEngineView`, its web content may take the
+  key before QML sees it, which no window shortcut can reach without changing the board.
+- **The column keeps a session history.** Back and forward stacks of destinations live in the window,
+  never in the store, settings, or app undo, so a restart starts empty. An entry names the destination
+  (journal, a page — in its outline or on its canvas — a day page, full search results with their query)
+  and stores the caret's block id, the editor offset, and the journal's loaded days and first visible row;
+  each stack holds 50. Only a change to a different destination pushes and clears Forward: links, the
+  sidebar, the search field, the date picker, a board card, the full-results step, and Esc out of the full
+  results. Editing, folding, the theme, the sidebar toggle, Settings, and the help do not push. A page and
+  its canvas are one destination named by the page, so opening the same name does not push a second entry.
+  Back and Forward scan the stack for the first entry whose page still exists; a page deleted since its
+  visit is skipped and never reopened or recreated, and when none remains the journal returns with its
+  loaded days. A restore calls `show_page`, which records no visit, so Recent order changes only when a
+  page is opened through a click, a link, Ctrl+K, Favourites or another normal `open_page` route. Leaving
+  flushes the pending editor text, and leaving a board drains the canvas through the same
+  `lognotesFlush`/250 ms path closing uses.
+  On return the block id resolves in the new snapshot and takes the caret at its offset; a block that is
+  gone or folded away falls back to the first editable block in the same view. Full search results reopen
+  their query without inventing a caret. The board card's `openBlock` is published as a view request
+  (`board_open`) so QML, where the stacks live, can record the board before opening the card's block.
+  Mouse X1/X2 are left out: QML has no window-level mouse filter that would not compete with the canvas
+  for every press.
 - **The list keeps no off-screen delegates.** `cacheBuffer: 0` on the column, because every save rebuilds
   the model and a cached delegate from before the rebuild lingers in the tree — invisible on screen,
   but findable by anything that walks it, which is how the live test first clicked a stale star.
 - **Search is one overlay over the whole graph.** `Ctrl+K` opens a modal with one field; typing asks core
   (120 ms after the last keystroke) and the answer lands in `hits`, which QML turns into a `ListModel` of
-  page hits and then block hits, each with where it lives — `today`, a date, or a page name. `Up`/`Down`
+  page hits and then block hits, each with where it lives — `today`, a date, or a page name. QML prepends
+  at most one leading page-kind hit: a strict date with no written-day hit reads `Go to “YYYY-MM-DD”`,
+  and a fresh valid name with no hits reads `Create page “X”`; neither is offered for brackets or a line
+  break, and a matching hit suppresses the create row. The answer echoes the dispatched query (`query`),
+  and QML adds a leading row only while that answer's query matches the trimmed field; typing another
+  character removes the stale row until the new answer arrives. Both rows are kind `"page"`, so the group
+  label, the trailing `page`, the board-mark check and `searchActivate` need no special case. `Up`/`Down`
   and `Enter` drive it, `Esc` closes it. Opening a block hit asks for its page or day and for the caret to
   go to `focus_row`; the caret is then put on the match by looking for the query in that row's text, since
   core returns where the block is, not where in the block the words are.
@@ -377,6 +476,21 @@ the caret on the empty body line, because a fence is the only way the block can 
   puts the caret in the block, through the same `open_block` path a search hit uses; a `[[link]]` inside
   the row still goes to *that* page. The target sits over the label rather than inside it, because a
   MouseArea nested in a Label is not reliably hit.
+- **The shell speaks its names, and the notes have a size.** Every custom control carries an `Accessible`
+  name and role: the fold control says Fold/Unfold by state, the marker box says the marker, the star says
+  Star/Unstar with the page name, and the glyph-only buttons (page menu, sidebar toggle, theme, window
+  controls, date-picker arrows) carry written names. The star, the page menu, Block + on a board, the
+  top-bar toggle and the pinned sidebar controls join the Tab chain in visual order and activate with
+  Enter or Space; `QuietButton` and the custom items paint a 2 DIP `theme.accent` ring while focused.
+  Tab and Backtab inside a block editor are still indent and outdent, so the route out is `Ctrl+K` and then
+  Tab. Favourites and Recent are one Tab station with Up/Down; a long collection does not flood the chain.
+  Settings offers a note text size beside the font family, 12 to 24 DIP with a visible value and minus/plus
+  buttons, stored as `note_size` and read by the worker in every snapshot. The editor, rendered notes,
+  agenda, references and search block results bind `font.pixelSize` to `journal.note_size`; chrome and
+  headings do not scale. A marker box or dump selection icon that is drawn smaller than 24 DIP grows its
+  mouse or tap target around the same centre (the marker's 5 DIP each way still leaves the text start
+  alone). There is no screen-reader run in this environment: the coverage is the properties, the keyboard
+  path, and CI.
 - **A read-only row is rendered, not styled.** The agenda and reference rows are `Label`s with rich text
   from the `html` role: the scan's dim spans are dropped, so the row reads as finished text, and its links
   navigate on a plain click.
@@ -394,9 +508,13 @@ agenda. The Journal button returns to the column with the same days loaded.
 ## Remote work
 
 A journal day is marked **Remote** from its heading in the column or from its day page's header; both write
-the same date-keyed flag, outside app undo. `Ctrl+Shift+R` toggles the day of the block that holds the caret
-(the delegate exposes `rowDate`/`rowRemote`), or, on a day page, the open date through `page_remote`; a board
-has no day, so the key does nothing there. Marking an empty day stores the flag and creates no page row.
+the same date-keyed flag, outside app undo. `Ctrl+Shift+R` is a window shortcut: it toggles the day of the
+block that holds the caret (the delegate exposes `rowDate`/`rowRemote`), the open date on a day page through
+`page_remote`, or — with no editor focused — the day of the current block row in the journal. Where no day
+is in view (a board, a named page, Settings, or the search results) it changes no flag and refuses in the
+note line (`show_note`, the surface a refused rename already uses), never in the error pane; in Settings
+the page scrolls to that note so the refusal is actually seen. Marking an empty day stores the flag and
+creates no page row.
 
 A slim strip above the journal column shows the current calendar quarter's label, the two-decimal remote
 share, and `N of M written days`; a quarter with no written days says so instead of showing `0.00%`. The
@@ -407,11 +525,24 @@ WORK**, newest first.
 
 ## Writing links
 
-Typing `[[` opens a completion list beside the caret over the page names and written days in the snapshot,
-exact and prefix matches first, at most eight rows. Up/Down move the highlight, Enter or a click inserts
-`[[Name]]` and puts the caret after it, and Esc leaves the text exactly as typed. A non-empty query with no
-match still closes as `[[query]]`, so saving creates the page. The list takes no focus, so typing keeps
-working, and it does not open inside inline code or a fence.
+Typing `[[` opens a completion list beside the caret, and so does an unterminated `#tag` token: the bridge's
+`link_query` (core's `open_completion`) names the kind, the range to replace, and the query, and QML asks
+the worker for that kind's candidates. The ranking is core's `completion_candidates` query, never a filter
+in QML: exact case-insensitive, then prefix, then substring matches, most recently opened first inside
+each level (the sidebar's visit counter; never-opened last), ties by name — so an empty query leads with
+recency. At most eight names come back with the total match count; when there are more, a non-selectable
+`+N more` row says so and Up/Down/Enter keep working on the eight shown. When a `[[` query matches no
+name, the menu adds one leading, selectable row that reads `Create page “X”` (`linkCreateName`); Enter or
+a click inserts `[[X]]`, and a matching name suppresses the row so a page called `Proyecto` can never be
+created beside `Proyecto Alfa`. A query with brackets or a line break is not offered for creation. A `#`
+menu only ever offers names writable as one tag token — a page with spaces is never inserted as
+`#Dos Palabras` — while a written day is offered in both, its date being a legal tag, and `#` never gets a
+create row. Up/Down move the highlight over the create row and the names, Enter or a click inserts
+`[[Name]]` or `#Name` and puts the caret after it (no brackets round a tag), and Esc leaves the text
+exactly as typed. A non-empty query with no match still closes as `[[query]]` or `#query`, so saving
+creates the page; an empty query closes inserting nothing. The list takes no focus, so typing keeps
+working, and it does not open inside inline code or a fence. While the slash menu is up it wins, as
+before, and the completion menus stand down.
 
 ## Moving the caret
 
@@ -421,12 +552,40 @@ text. Headings, agenda rows, references and result rows are skipped, and the fir
 leaves the key to the editor. Shift keeps its selection meaning, and an open slash or link menu owns Up and
 Down while it is up.
 
+## Keyboard shortcuts
+
+`Ctrl+K` focuses search and `Ctrl+B` toggles the sidebar from anywhere in the window (outside a modal
+dialog, and except where the board canvas's web content holds keyboard focus); `Ctrl+Z` /
+`Ctrl+Shift+Z` were already window shortcuts. `Ctrl+Shift+S` opens the schedule picker for the live
+`editingRow`, or — with no editor focused — for `focusRow`, provided that row exists on screen and is a
+block; it never invents a row, and in Settings (or on the board, or in the search results) it opens
+nothing. The help entry names that current-block scope ("the block being edited, or the current
+block row"); it does not spell out the Settings/board/search-results exclusions above, or the
+modal-dialog and text-field stand-downs, which govern here. `Ctrl+.` folds the current block under
+the same scope and claiming, with one difference: a leaf or a missing current row refuses in the
+note line instead of vanishing, and behind a modal dialog it does nothing at all.
+
+The shortcuts help is a `ThemedDialog` like the rename dialog. `Ctrl+/` opens it anywhere a modal
+dialog is not already open and the board canvas does not hold keyboard focus; `?` opens it
+only when focus is outside every text entry, because that shortcut is disabled — not merely guarded —
+while one holds focus, so `?` still types in a block or a field. Opening it remembers the focused item
+and row; `Esc` (or Close, or a press outside) closes it and `restoreShortcutsFocus()` puts focus back
+on that item, or on the remembered block row when the item is gone — the unsaved-text flush on blur can
+rebuild the model under the dialog, which is how the remembered editor disappears. Entries are grouped
+Global, Editor, Search, and Menus, and the dialog takes no action of its own.
+
 ## Folding
 
 A block with children shows a chevron; clicking it persists `collapsed` and omits the descendants from the
 snapshot, so reopening the page or restarting the app keeps them hidden. Folding is view state, like a star
 or a visit: it does not enter the undo history, and one undo never unfolds something the user folded. If the
-caret was inside the folded subtree, it moves to the folded block.
+caret was inside the folded subtree, it moves to the folded block. The chevron's mouse target is 24x24 DIP
+centred on the chevron (the item grows into the guide gutter; the chevron and the text do not move).
+`Ctrl+.` toggles the same fold for the current block — the live editing row, else `focusRow` — through
+`toggleFold()` and `claimShortcutAction()`, exactly once between its window shortcut and delegate claim. It
+flushes pending text first (stop the debounce, edit when the text differs), refuses a leaf or a missing
+current row in the note line, and stands down behind a modal dialog, in Settings, on the board, in the
+search results, and while a text field holds focus.
 
 ## Page actions
 
@@ -564,6 +723,11 @@ dependency; it is shipped beside the app because the MCP configuration points at
   rebuild can land the caret one row off.
 - `cursorPosition` from QML is a UTF-16 offset while the core splits at UTF-8 byte boundaries; they agree
   for BMP text and diverge for characters outside it (emoji), where a split lands on the nearest boundary.
+- While keyboard focus is inside the board canvas, the embedded web view's page may take the key event
+  before QML does, so the window shortcuts (`Ctrl+K`, `Ctrl+B`, `Ctrl+Shift+R`, `Ctrl+/`, `Ctrl+.`,
+  `Alt+Left`, `Alt+Right`) may not reach the shell until focus leaves the canvas. The canvas keeps its
+  own keys and undo; reaching the shell shortcuts from the canvas would mean teaching the bundle to
+  forward them, which this change does not do.
 
 ## Live testing
 
@@ -610,7 +774,11 @@ to open the command menu and Enter to run what it highlights, narrowing it with 
 the next command with Down, Esc leaving the token as typed, `/scheduled` through the calendar and one
 Ctrl+Z taking its date and its text back together, and clicking the date link it wrote to open that day as a
 page. Settings then backs up now, exports, imports a folder in Merge and Replace-all modes, restores a second
-database and checks the pre-restore copy, and closes with a pending debounce. Each step is checked against the
+database and checks the pre-restore copy, drives `#` tag completion (opening and filtering, Enter inserting
+`#Name` with the caret after it while the menu never takes focus, Esc leaving the text, no menu inside
+inline code or a fence, a spaced page not offered, a new tag creating its page, a written day offered as
+a tag), `[[` ranking where the more recently opened prefix wins, and a `+N more` row when matches pass
+the eight-row limit, and closes with a pending debounce. Each step is checked against the
 stored rows and depths, and every step saves a PNG so a human (or a reviewing agent) can see the rendered
 window rather than trust a passing assertion.
 

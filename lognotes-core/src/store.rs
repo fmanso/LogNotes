@@ -14,10 +14,10 @@ use crate::board::{self, Board, CardBlock};
 use crate::error::{Error, Result};
 use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
-use crate::markdown::LinkKind;
+use crate::markdown::{CompletionKind, LinkKind};
 use crate::model::{
-    AgendaRow, BlockHit, BlockRecord, BlockRow, JournalDay, Marker, NewBlock, Page, PageKind,
-    ReferenceKind, ReferenceRow, RemoteQuarter, Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, JournalDay, Marker, NewBlock,
+    Page, PageKind, ReferenceKind, ReferenceRow, RemoteQuarter, Renamed, SearchResults,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -423,6 +423,17 @@ impl Store {
         ensure_page_on(&self.conn, name)
     }
 
+    /// The named pages that have a board row, in name order. One query, never a per-page lookup.
+    pub fn board_names(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.name FROM page p JOIN board ON board.page_id = p.id ORDER BY p.name_key",
+        )?;
+        let names = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(names)
+    }
+
     /// Every page, for the page switcher — written journal days included, because a date is a name a
     /// block can link to. A day nobody wrote has no row and so cannot be found this way: scrolling the
     /// column is what reaches it.
@@ -635,23 +646,37 @@ impl Store {
         self.board_of_page(page.id)
     }
 
-    /// Turn a named page into a board, or return it when it already is one. Creation is outside undo,
-    /// like page creation: a page is an address. A journal day is refused.
+    /// Create a page and its board, or return the board of a name that already has one. A page never
+    /// becomes a board: a name that is already a plain page is refused. Creation is outside undo, like
+    /// page creation: a page is an address. A journal day is refused.
     pub fn create_board(&mut self, name: &str) -> Result<Page> {
-        let page_id = ensure_page_on(&self.conn, name)?;
-        let page = self.page(page_id)?;
-        if page.kind == PageKind::Journal {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(Error::BadPageName);
+        }
+        if let Some(page) = self.page_by_name(trimmed)? {
+            if page.kind == PageKind::Journal {
+                return Err(Error::BoardOnJournal);
+            }
+            if read_board(&self.conn, page.id)?.is_some() {
+                return Ok(page);
+            }
+            return Err(Error::PageExists(page.name));
+        }
+        if is_date_name(trimmed) {
             return Err(Error::BoardOnJournal);
         }
-        if read_board(&self.conn, page_id)?.is_none() {
-            let now = now();
-            self.conn.execute(
-                "INSERT INTO board (page_id, background, created_at, updated_at)
-                 VALUES (?1, 'grid', ?2, ?2)",
-                params![page_id, now],
-            )?;
-        }
-        Ok(page)
+
+        let tx = self.conn.transaction()?;
+        let page_id = ensure_page_on(&tx, trimmed)?;
+        let now = now();
+        tx.execute(
+            "INSERT INTO board (page_id, background, created_at, updated_at)
+             VALUES (?1, 'grid', ?2, ?2)",
+            params![page_id, now],
+        )?;
+        tx.commit()?;
+        self.page(page_id)
     }
 
     /// The stored canvas document for a board page.
@@ -784,6 +809,27 @@ impl Store {
 
     /// Nest a block under its previous sibling. The first sibling has nowhere to go, so this is a no-op.
     pub fn indent(&mut self, block_id: i64) -> Result<()> {
+        match self.indent_action(block_id)? {
+            Some(action) => self.exec(action),
+            None => Ok(()),
+        }
+    }
+
+    /// Nest a block and rewrite its text together, as one undo step: what the `/indent` slash
+    /// command does when it takes the token it replaced out of the text in the same gesture.
+    /// Where the block has nowhere to indent to, the text write is the whole step.
+    pub fn indent_with_content(&mut self, block_id: i64, content: &str) -> Result<()> {
+        let mut actions = vec![Action::SetContent {
+            block_id,
+            content: content.to_string(),
+        }];
+        if let Some(action) = self.indent_action(block_id)? {
+            actions.push(action);
+        }
+        self.exec(Action::Composite(actions))
+    }
+
+    fn indent_action(&self, block_id: i64) -> Result<Option<Action>> {
         let record = block_record(&self.conn, block_id)?;
         let previous: Option<i64> = self
             .conn
@@ -796,7 +842,7 @@ impl Store {
             )
             .optional()?;
         let Some(previous) = previous else {
-            return Ok(());
+            return Ok(None);
         };
         let new_parent = block_record(&self.conn, previous)?.id;
         let last_child: Option<String> = self
@@ -807,28 +853,48 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        self.exec(Action::SetPosition {
+        Ok(Some(Action::SetPosition {
             block_id,
             page_id: record.page_id,
             parent_id: Some(new_parent),
             order_key: key_between(last_child.as_deref(), None)?,
-        })
+        }))
     }
 
     /// Lift a block out of its parent, placing it just after the parent. A top-level block is a no-op.
     pub fn outdent(&mut self, block_id: i64) -> Result<()> {
+        match self.outdent_action(block_id)? {
+            Some(action) => self.exec(action),
+            None => Ok(()),
+        }
+    }
+
+    /// Lift a block out and rewrite its text together, as one undo step — the `/outdent` slash
+    /// command's shape, mirror of `indent_with_content`.
+    pub fn outdent_with_content(&mut self, block_id: i64, content: &str) -> Result<()> {
+        let mut actions = vec![Action::SetContent {
+            block_id,
+            content: content.to_string(),
+        }];
+        if let Some(action) = self.outdent_action(block_id)? {
+            actions.push(action);
+        }
+        self.exec(Action::Composite(actions))
+    }
+
+    fn outdent_action(&self, block_id: i64) -> Result<Option<Action>> {
         let record = block_record(&self.conn, block_id)?;
         let Some(parent_id) = record.parent_id else {
-            return Ok(());
+            return Ok(None);
         };
         let parent = block_record(&self.conn, parent_id)?;
         let next = self.next_sibling_key(parent.page_id, parent.parent_id, &parent.order_key)?;
-        self.exec(Action::SetPosition {
+        Ok(Some(Action::SetPosition {
             block_id,
             page_id: parent.page_id,
             parent_id: parent.parent_id,
             order_key: key_between(Some(&parent.order_key), next.as_deref())?,
-        })
+        }))
     }
 
     /// Walk the marker cycle: none → TODO → DOING → DONE → none.
@@ -1022,6 +1088,7 @@ impl Store {
              JOIN block b ON b.id = f.rowid
              JOIN page p ON p.id = b.page_id
              WHERE block_fts MATCH ?1
+               AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)
              ORDER BY bm25(block_fts)
              LIMIT ?2",
         )?;
@@ -1047,7 +1114,11 @@ impl Store {
                 |row| row.get(0),
             )?;
             let block_total: i64 = self.conn.query_row(
-                "SELECT COUNT(*) FROM block_fts WHERE block_fts MATCH ?1",
+                "SELECT COUNT(*) FROM block_fts
+                 JOIN block b ON b.id = block_fts.rowid
+                 JOIN page p ON p.id = b.page_id
+                 WHERE block_fts MATCH ?1
+                   AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)",
                 params![fts_query],
                 |row| row.get(0),
             )?;
@@ -1126,6 +1197,71 @@ impl Store {
             .query_map([], read_page)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(pages)
+    }
+
+    /// The names completion can offer for `query`: exact matches first, then prefixes, then
+    /// substrings, most recently opened first inside each level — the same visit counter
+    /// `recent_pages` reads — then by name. Never-opened pages rank after opened ones in their
+    /// level. An empty query puts every name in the prefix level, so recency leads there too.
+    ///
+    /// A tag completion only offers names writable as one `#tag` token; a link completion offers
+    /// every page, written journal days included either way. At most `limit` names come back,
+    /// with the total match count beside them.
+    pub fn completion_candidates(
+        &self,
+        query: &str,
+        kind: CompletionKind,
+        limit: usize,
+    ) -> Result<CompletionMatches> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, name_key, visit_order FROM page")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let needle = page_key(query);
+        let mut ranked: Vec<(u8, Option<i64>, String, String)> = Vec::new();
+        for (name, name_key, visit_order) in rows {
+            if kind == CompletionKind::Tag && !tag_representable(&name) {
+                continue;
+            }
+            let level = if name_key == needle {
+                0
+            } else if name_key.starts_with(&needle) {
+                1
+            } else if name_key.contains(&needle) {
+                2
+            } else {
+                continue;
+            };
+            ranked.push((level, visit_order, name_key, name));
+        }
+        ranked.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| match (left.1, right.1) {
+                    (Some(a), Some(b)) => b.cmp(&a),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                })
+                .then_with(|| left.2.cmp(&right.2))
+        });
+
+        let total = ranked.len();
+        let names = ranked
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, _, name)| name)
+            .collect();
+        Ok(CompletionMatches { names, total })
     }
 
     /// Named pages opened most recently, newest first — the sidebar's Recent.
@@ -1419,6 +1555,11 @@ impl Store {
                 "a project must be a named page, not a journal day".to_string(),
             ));
         }
+        if read_board(&self.conn, page.id)?.is_some() {
+            return Err(Error::InvalidConsolidation(
+                "a project cannot be a board".to_string(),
+            ));
+        }
         if let Some(since) = since {
             ensure_date(since)?;
         }
@@ -1517,6 +1658,11 @@ impl Store {
         if page.kind != PageKind::Page {
             return Err(Error::InvalidConsolidation(
                 "a project must be a named page, not a journal day".to_string(),
+            ));
+        }
+        if read_board(&self.conn, page.id)?.is_some() {
+            return Err(Error::InvalidConsolidation(
+                "a project cannot be a board".to_string(),
             ));
         }
 
@@ -2512,6 +2658,17 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
             })
         }
         Action::Insert { record } => {
+            if read_board(conn, record.page_id)?.is_some() {
+                let page_name: String = conn
+                    .query_row(
+                        "SELECT name FROM page WHERE id = ?1",
+                        [record.page_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or(Error::NotFound(record.page_id))?;
+                return Err(Error::BlockOnBoard(format!("the page «{page_name}»")));
+            }
             insert_row(conn, record)?;
             reindex(conn, record.id)?;
             Ok(Action::Delete {
@@ -3452,6 +3609,41 @@ fn now() -> String {
 mod tests {
     use super::*;
     use crate::export::{Bullet, ParsedPage};
+
+    #[test]
+    fn the_note_size_setting_round_trips_and_stays_in_range() {
+        // Scenario: accessibility / Note text scales / The size is remembered
+        let mut store = Store::open_in_memory().expect("a store");
+        let missing = store.setting("note_size").expect("read the setting");
+        assert_eq!(
+            crate::note_size_from_setting(missing.as_deref()),
+            crate::NOTE_SIZE_DEFAULT,
+            "a store that never wrote a size uses the default"
+        );
+
+        store
+            .set_setting("note_size", "22")
+            .expect("write the setting");
+        let stored = store.setting("note_size").expect("read it back");
+        assert_eq!(stored.as_deref(), Some("22"));
+        assert_eq!(crate::note_size_from_setting(stored.as_deref()), 22);
+
+        assert_eq!(
+            crate::note_size_from_setting(Some("99")),
+            crate::NOTE_SIZE_MAX,
+            "a value above the range clamps to the top"
+        );
+        assert_eq!(
+            crate::note_size_from_setting(Some("3")),
+            crate::NOTE_SIZE_MIN,
+            "a value below the range clamps to the bottom"
+        );
+        assert_eq!(
+            crate::note_size_from_setting(Some("large")),
+            crate::NOTE_SIZE_DEFAULT,
+            "an unreadable value falls back to the default"
+        );
+    }
 
     // Scenario: markdown-portability / Import is one atomic action / A write fails
     #[test]

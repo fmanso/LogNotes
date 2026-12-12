@@ -55,7 +55,8 @@ rounded corners remain.
 The top bar SHALL hold the window's controls at its right end: minimize, maximize or restore, and close.
 They SHALL be drawn from the active light or dark theme rather than the system palette, and SHALL follow
 the same hover treatment as the bar's other buttons. The maximize control SHALL show the restore action
-while the window is maximized.
+while the window is maximized. Each control SHALL have a written accessible name — `Minimize`, `Maximize`,
+`Restore`, or `Close` — and the role of a button, so a glyph alone is never its name.
 
 #### Scenario: Controls in the light theme
 
@@ -77,12 +78,19 @@ while the window is maximized.
 - **WHEN** the window is maximized
 - **THEN** the middle control offers restore, and clicking it returns the window to its previous size
 
+#### Scenario: The controls have written names
+
+- **WHEN** the window controls are on screen in either state
+- **THEN** each announces `Minimize`, `Maximize` or `Restore`, and `Close` rather than its drawn glyph
+
 ### Requirement: The top bar holds search and chrome only
 
 The top bar SHALL hold the wordmark, the sidebar toggle, the search field, and - on Windows - the
 window controls, and no other commands. The search field SHALL extend from the wordmark to the
 window controls, and the window controls SHALL NOT push it below the width its placeholder needs at
-the default window size.
+the default window size. `Ctrl+K` SHALL focus the search field from anywhere in the window —
+a rendered block, the page header, the sidebar, or Settings included — except where the embedded
+board canvas holds keyboard focus and its web content takes the key.
 
 #### Scenario: Search reaches the window controls
 
@@ -94,3 +102,9 @@ the default window size.
 
 - **WHEN** the window is at its default size
 - **THEN** the search field shows its full placeholder without clipping
+
+#### Scenario: Ctrl+K focuses search outside an editor
+
+- **WHEN** the user presses `Ctrl+K` with focus outside a block editor, on a rendered block or in
+  Settings among other places
+- **THEN** the search field takes focus

@@ -133,6 +133,14 @@ pub struct BlockHit {
     pub matched: Option<(usize, usize)>,
 }
 
+/// What link and tag completion can offer for a query: the names to show, in rank order, and
+/// how many matched in all — so the menu can say there is more instead of going quiet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompletionMatches {
+    pub names: Vec<String>,
+    pub total: usize,
+}
+
 /// What the quick switcher found: pages by name first, then blocks by their text.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchResults {
@@ -182,6 +190,20 @@ pub struct NewBlock {
     pub marker: Option<Marker>,
     pub scheduled_date: Option<String>,
     pub children: Vec<NewBlock>,
+}
+
+/// The note text size in device-independent pixels, as Settings offers it.
+pub const NOTE_SIZE_MIN: u32 = 12;
+pub const NOTE_SIZE_MAX: u32 = 24;
+pub const NOTE_SIZE_DEFAULT: u32 = 16;
+
+/// The size a stored `note_size` value means: bounded to what Settings offers, and the default when the
+/// value is missing or unreadable.
+pub fn note_size_from_setting(value: Option<&str>) -> u32 {
+    value
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .map(|size| size.clamp(NOTE_SIZE_MIN, NOTE_SIZE_MAX))
+        .unwrap_or(NOTE_SIZE_DEFAULT)
 }
 
 /// A block exactly as stored, used to restore a deleted subtree.

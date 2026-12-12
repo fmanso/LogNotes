@@ -5,6 +5,9 @@ use std::path::PathBuf;
 use lognotes_core::markdown::Ink;
 use lognotes_core::{EMPTY_DOCUMENT, Error, Marker, Store};
 
+#[path = "fixtures/mod.rs"]
+mod fixtures;
+
 fn ink() -> Ink<'static> {
     Ink {
         link: "",
@@ -31,7 +34,25 @@ fn temp_database(name: &str) -> PathBuf {
     dir.join("lognotes.db")
 }
 
-// Scenario: whiteboard-canvas / A named page can become a board / Create a board
+#[test]
+fn board_names_lists_only_boards_in_name_order() {
+    let mut store = store();
+    assert!(store.board_names().expect("names").is_empty());
+
+    store.ensure_page("Plain page").expect("a page");
+    store
+        .ensure_journal_page("2026-12-09")
+        .expect("a journal day");
+    store.create_board("Zebra board").expect("a board");
+    store.create_board("alpha board").expect("a board");
+
+    assert_eq!(
+        store.board_names().expect("names"),
+        ["alpha board", "Zebra board"]
+    );
+}
+
+// Scenario: whiteboard-canvas / A board is its own page / Create a board
 #[test]
 fn a_free_name_creates_a_page_and_its_board() {
     let mut store = store();
@@ -42,7 +63,7 @@ fn a_free_name_creates_a_page_and_its_board() {
     assert_eq!(row.background, "grid");
 }
 
-// Scenario: whiteboard-canvas / A named page can become a board / Journal day refused
+// Scenario: whiteboard-canvas / A board is its own page / Journal day refused
 // Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Journal day
 #[test]
 fn a_board_page_is_not_a_board_on_a_journal_day() {
@@ -149,21 +170,103 @@ fn deleting_a_board_page_and_undoing_restores_the_document() {
     assert_eq!(store.board_document(page).expect("the document"), document);
 }
 
-// Scenario: whiteboard-canvas / A named page can become a board / Convert a page
-// Scenario: whiteboard-canvas / A board opens on its canvas / Owned cards
+// Scenario: whiteboard-canvas / A board is its own page / A page is refused
 #[test]
-fn converting_a_page_keeps_its_blocks_in_the_outline_and_opens_empty() {
+fn an_existing_page_never_becomes_a_board() {
     let mut store = store();
     let page = store.ensure_page("Auth flow").expect("a page");
     let block = store.insert_block(page, None, "Login").expect("a block");
 
-    let board = board(&mut store, "Auth flow");
+    assert!(
+        matches!(store.create_board("Auth flow"), Err(Error::PageExists(_))),
+        "an existing page is not a board name"
+    );
 
     let blocks = store.page_blocks(page).expect("blocks");
-    assert_eq!(blocks.len(), 1, "the page keeps its outline");
+    assert_eq!(blocks.len(), 1, "the page keeps its blocks");
     assert_eq!(blocks[0].id, block);
+    assert!(
+        store.board_of_page(page).expect("a lookup").is_none(),
+        "the page did not gain a board"
+    );
+}
+
+// Scenario: whiteboard-canvas / A board opens on its canvas / A board cannot hold blocks
+// Scenario: note-storage / A board page cannot hold blocks / Insert on a board
+#[test]
+fn inserting_a_block_on_a_board_is_refused_and_writes_nothing() {
+    let mut store = store();
+    let page = board(&mut store, "Auth flow");
+
+    let error = store
+        .insert_block(page, None, "not on the canvas")
+        .expect_err("a board cannot hold blocks");
+
+    assert!(
+        matches!(error, Error::BlockOnBoard(ref phrase) if phrase == "the page «Auth flow»"),
+        "the refusal names the page: {error}"
+    );
     assert_eq!(
-        store.board_document(board).expect("a document"),
+        error.to_string(),
+        "a board cannot hold blocks: the page «Auth flow»"
+    );
+    assert!(
+        store.page_blocks(page).expect("blocks").is_empty(),
+        "no block row was written"
+    );
+    assert_eq!(
+        store.board_document(page).expect("a document"),
+        EMPTY_DOCUMENT,
+        "the canvas is unchanged"
+    );
+    assert!(
+        store.page_by_name("Auth flow").expect("a lookup").is_some(),
+        "the board page still exists"
+    );
+    assert!(
+        store.board_of_page(page).expect("a lookup").is_some(),
+        "the board row still exists"
+    );
+}
+
+// Scenario: whiteboard-canvas / A board opens on its canvas / Legacy block delete
+// Scenario: note-storage / A board page cannot hold blocks / Legacy block delete and undo
+#[test]
+fn deleting_a_legacy_block_on_a_board_still_works_and_undo_restores_it() {
+    let (path, page, block) = fixtures::legacy_board_with_block("legacy-delete", "legacy block");
+    let mut store = Store::open(&path).expect("the legacy graph");
+    assert_eq!(store.page_blocks(page).expect("blocks").len(), 1);
+
+    store
+        .delete_block(block)
+        .expect("legacy data's block is still deletable");
+    assert!(store.page_blocks(page).expect("blocks").is_empty());
+
+    store.undo().expect("an undo");
+    let blocks = store.page_blocks(page).expect("blocks");
+    assert_eq!(blocks.len(), 1, "undo restored the legacy block");
+    assert_eq!(blocks[0].id, block);
+    drop(store);
+    let _ = std::fs::remove_dir_all(path.parent().expect("a folder"));
+}
+
+// Scenario: whiteboard-canvas / A board is its own page / An existing board
+#[test]
+fn creating_an_existing_board_returns_the_same_row() {
+    let mut store = store();
+    let first = board(&mut store, "Auth flow");
+
+    let second = store.create_board("auth flow").expect("the same board");
+
+    assert_eq!(second.id, first, "the same board opens");
+    assert_eq!(second.name, "Auth flow");
+    assert_eq!(
+        store.pages().expect("pages").len(),
+        1,
+        "no second page or board row"
+    );
+    assert_eq!(
+        store.board_document(first).expect("a document"),
         EMPTY_DOCUMENT
     );
 }
@@ -190,14 +293,17 @@ fn renaming_a_board_keeps_its_document() {
     );
 }
 
-// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Cards on another board
+// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Cards are not page links
 // Scenario: whiteboard-portability / A board document round-trips within LogNotes / Different graph
 #[test]
 fn deleting_a_board_is_allowed_while_another_board_holds_a_card() {
     let mut store = store();
     let auth = board(&mut store, "Auth flow");
     let other = board(&mut store, "Other");
-    let block = store.insert_block(auth, None, "Login").expect("a block");
+    // A card names a block on a plain page: a board page cannot own blocks, and a card is not a
+    // `[[link]]` reference to the board that holds it.
+    let source = store.ensure_page("Project Alpha").expect("a page");
+    let block = store.insert_block(source, None, "Login").expect("a block");
     let document = format!(
         r#"{{"type":"excalidraw","version":2,"elements":[{{"id":"c","type":"embeddable","link":"lognotes://block/{block}","customData":{{"blockId":{block}}}}}],"appState":{{}}}}"#
     );
@@ -209,13 +315,14 @@ fn deleting_a_board_is_allowed_while_another_board_holds_a_card() {
         .delete_page(auth)
         .expect("a card is not a block_link reference");
     assert!(
-        store.board_blocks(&[block], &ink()).expect("a block map")[0].is_none(),
-        "the card on the other board is now missing"
+        store.board_blocks(&[block], &ink()).expect("a block map")[0].is_some(),
+        "the card still reads its block on the plain page"
     );
 
     store.undo().expect("an undo");
+    assert!(store.page(auth).is_ok(), "undo restored the deleted board");
     assert!(
         store.board_blocks(&[block], &ink()).expect("a block map")[0].is_some(),
-        "the restored block reads again"
+        "the card still reads its block after undo"
     );
 }

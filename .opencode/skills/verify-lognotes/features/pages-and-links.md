@@ -7,6 +7,8 @@ the quick switcher, a link click, or the date control.
 ## Sub-features
 
 - `link-complete` offers pages while typing `[[` and can create a new one.
+- `tag-complete` offers single-token pages while typing `#`, inserts `#Name` on Enter, and can create a new one.
+- `completion-ranking` ranks by exact/prefix/substring, most recently opened first inside a level, and shows `+N more` past eight rows.
 - `page-open` opens a page from the quick switcher or from a link click.
 - `page-references` shows journal blocks that link the page and an unlinked mentions group.
 - `page-recent` lists the opened page under Recent.
@@ -21,6 +23,8 @@ the quick switcher, a link click, or the date control.
 ## How to get to it (user POV)
 
 - Type `[[` in a block to see page completion, then pick or finish a name.
+- Type `#` in a block to see tag completion over single-token names, then pick or finish a name.
+- Open two pages sharing a prefix newest-first by recency, then type the prefix in `[[` to see the ranking.
 - Press Ctrl+K, type a page name, and press Enter.
 - Click the `My Project` link in a block at rest.
 - Click a star on the page header to favourite it.
@@ -41,6 +45,20 @@ Preconditions:
 - **Create from a link.** Shot `14-links-typed`. Read
   `PASS typing [[ offers the pages in the graph`, `PASS completion inserts a complete link`, and
   `PASS a new name commits and creates its page`. Shot `33b-link-complete`.
+- **Tag completion.** Read `PASS typing # offers the single-token pages beside the caret without taking focus`,
+  `PASS typing more after # narrows the tag list`,
+  `PASS enter inserts #Name with the caret after it and no brackets`,
+  `PASS esc leaves a typed #tag exactly as typed`,
+  `PASS a page with spaces is not offered under #`,
+  `PASS enter on an unmatched #tag closes it as #query and saving creates the page`,
+  `PASS typing # inside inline code opens no tag menu`, and
+  `PASS typing # inside a fence opens no tag menu`. Shots `35f-tag-complete`, `35h-tag-in-fence`.
+- **Ranking and limit.** Read `PASS a more recently opened prefix beats alphabetical order in [[ completion`,
+  `PASS down then enter inserts the second completion`,
+  `PASS more matches than the limit show a +N more row`, and
+  `PASS down and enter still pick among the names shown past the +N row`. Shots `35e-link-ranking`, `35g-link-more`.
+- **Written days in completion.** Read `PASS a written day is offered in [[ completion` and
+  `PASS a written day is offered as a #tag`.
 - **Open from the quick switcher.** Read
   `PASS the page created by the link can be opened from search` and
   `PASS the page shows blocks and references`. Shot `16-page-view`.

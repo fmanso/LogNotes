@@ -233,10 +233,54 @@ pub struct OpenLink {
     pub query: String,
 }
 
+/// Which completion token sits under the caret: a `[[` link or a `#tag`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionKind {
+    Link,
+    Tag,
+}
+
+impl CompletionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CompletionKind::Link => "link",
+            CompletionKind::Tag => "tag",
+        }
+    }
+}
+
+/// An unclosed completion token under the caret, with the kind named so the caller never has to
+/// infer the mode from the typed text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenCompletion {
+    pub kind: CompletionKind,
+    pub start: usize,
+    pub end: usize,
+    pub query: String,
+}
+
 /// The unclosed `[[` the caret sits after, outside code, or `None`.
 ///
 /// The start and end are byte offsets. The bridge turns them into UTF-16 positions for QML.
 pub fn open_link(text: &str, byte_offset: usize) -> Option<OpenLink> {
+    let open = open_completion(text, byte_offset)?;
+    if open.kind != CompletionKind::Link {
+        return None;
+    }
+    Some(OpenLink {
+        start: open.start,
+        end: open.end,
+        query: open.query,
+    })
+}
+
+/// The unclosed `[[` or `#tag` the caret sits after, outside code, or `None`.
+///
+/// A `[[` wins when both could apply, so a `#` typed inside a link query stays part of that query.
+/// The tag token follows the scanner's own rules — one token, no whitespace, stopping at the same
+/// punctuation `tag_end` stops at — so a `#tag` the completion offers is one the scanner would
+/// record. The start and end are byte offsets; the bridge turns them into UTF-16 positions.
+pub fn open_completion(text: &str, byte_offset: usize) -> Option<OpenCompletion> {
     let offset = byte_offset.min(text.len());
     if !text.is_char_boundary(offset) || in_fence(text, offset) {
         return None;
@@ -251,15 +295,37 @@ pub fn open_link(text: &str, byte_offset: usize) -> Option<OpenLink> {
         return None;
     }
 
-    let start = text[..offset].rfind("[[")?;
+    if let Some(start) = text[..offset].rfind("[[")
+        && !in_code(start)
+    {
+        let query = &text[start + 2..offset];
+        if !query.contains("]]") && !query.contains('\n') && !query.contains('\r') {
+            return Some(OpenCompletion {
+                kind: CompletionKind::Link,
+                start,
+                end: offset,
+                query: query.to_string(),
+            });
+        }
+    }
+
+    let start = text[..offset].rfind('#')?;
     if in_code(start) {
         return None;
     }
-    let query = &text[start + 2..offset];
-    if query.contains("]]") || query.contains('\n') || query.contains('\r') {
+    let query = &text[start + 1..offset];
+    if query
+        .chars()
+        .any(|character| character.is_whitespace() || is_tag_break(character))
+    {
         return None;
     }
-    Some(OpenLink {
+    // `tag_end` trims trailing punctuation off a tag, so a caret past it is past the token.
+    if query.ends_with(['.', ',', ';', ':']) {
+        return None;
+    }
+    Some(OpenCompletion {
+        kind: CompletionKind::Tag,
         start,
         end: offset,
         query: query.to_string(),
@@ -1189,5 +1255,59 @@ mod tests {
             open_link("```\n[[My\n", 12).is_none(),
             "a fence is not a link"
         );
+    }
+
+    #[test]
+    fn an_open_tag_is_found_outside_code() {
+        let text = "see #My";
+        let open = open_completion(text, text.len()).expect("the token");
+        assert_eq!(open.kind, CompletionKind::Tag);
+        assert_eq!(open.start, 4);
+        assert_eq!(open.end, text.len());
+        assert_eq!(open.query, "My");
+        assert!(
+            open_link(text, text.len()).is_none(),
+            "a tag is not a link query"
+        );
+
+        let empty = open_completion("words #", 7).expect("a bare hash opens an empty query");
+        assert_eq!(empty.query, "");
+        assert_eq!(empty.kind, CompletionKind::Tag);
+
+        // A link already under the caret keeps the `#` as part of its query.
+        let inside = open_completion("[[My #ta", 8).expect("the link token");
+        assert_eq!(inside.kind, CompletionKind::Link);
+        assert_eq!(inside.query, "My #ta");
+
+        let after_a_link = open_completion("[[My]] #ta", 11).expect("the tag after a link");
+        assert_eq!(after_a_link.kind, CompletionKind::Tag);
+        assert_eq!(after_a_link.query, "ta");
+    }
+
+    #[test]
+    fn a_tag_token_follows_the_scanner_rules() {
+        assert!(
+            open_completion("`#My`", 4).is_none(),
+            "a tag in inline code is not offered"
+        );
+        assert!(
+            open_completion("```\n#My\n```", 7).is_none(),
+            "a tag in a fence is not offered"
+        );
+        assert!(
+            open_completion("#My Project", 11).is_none(),
+            "a tag does not cross whitespace"
+        );
+        assert!(
+            open_completion("# heading", 9).is_none(),
+            "a heading marker is not a tag query"
+        );
+        assert!(
+            open_completion("words #My,", 10).is_none(),
+            "the caret past the comma is past the token the scanner records"
+        );
+        let last = open_completion("#first#second", 14).expect("the last token");
+        assert_eq!(last.query, "second");
+        assert_eq!(last.start, 6);
     }
 }
