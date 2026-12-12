@@ -14,6 +14,7 @@ mod bridge;
 mod diagnostics;
 mod diagram;
 mod journal;
+mod theme;
 mod window;
 
 #[cfg(feature = "driver")]

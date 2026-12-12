@@ -26,6 +26,7 @@ use serde_json::json;
 
 use crate::ai;
 use crate::diagram::{Diagrams, Drawn};
+use crate::theme::{self, ResolvedTheme};
 use qobject::{Journal, QHash_i32_QByteArray, Role};
 
 /// Where the database lives, set by `main` before the window loads.
@@ -68,35 +69,6 @@ const CHUNK_DAYS: u32 = 14;
 
 /// How far ahead the agenda looks. The rule itself lives in `lognotes`.
 const AGENDA_HORIZON_DAYS: u32 = 7;
-
-/// The colours the rendered HTML uses — fence tokens and links: the app's own palette, and the only place
-/// HTML colour is chosen. They are passed into the renderer because Qt's rich text takes colours inline
-/// only, and because Qt's default link colour is a stock blue that belongs to neither theme.
-const INK_LIGHT: markdown::Ink<'_> = markdown::Ink {
-    link: "#3a6ea5",
-    keyword: "#3a6ea5",
-    string: "#4a7c59",
-    comment: "#a39c90",
-    number: "#a4443c",
-    highlight: "#f3e6c8",
-};
-
-const INK_DARK: markdown::Ink<'_> = markdown::Ink {
-    link: "#8fb6e8",
-    keyword: "#8fb6e8",
-    string: "#8fc79c",
-    comment: "#8f8a80",
-    number: "#e0948a",
-    highlight: "#4a3f28",
-};
-
-fn ink(theme: &str) -> &'static markdown::Ink<'static> {
-    if theme == "dark" {
-        &INK_DARK
-    } else {
-        &INK_LIGHT
-    }
-}
 
 /// How many recently opened pages the sidebar remembers.
 const SIDEBAR_RECENT: usize = 8;
@@ -169,6 +141,9 @@ pub mod qobject {
         #[qproperty(QString, theme)]
         /// The note font's family, from the store's settings; empty means the app default.
         #[qproperty(QString, font_family)]
+        /// Every theme as JSON, built-ins first, each with its resolved tokens, `isDark`, and
+        /// density factor. The palette's single source, computed on the worker.
+        #[qproperty(QString, themes)]
         #[qproperty(QString, view)]
         /// The page or board in view, so the shell can title it and act on it; empty in the journal
         /// and in search.
@@ -442,8 +417,19 @@ pub mod qobject {
         fn apply_window_theme(self: Pin<&mut Self>, dark: bool);
 
         /// Choose the family the notes are set in, and remember it; empty restores the app default.
+        /// The worker routes the write: the legacy setting under a built-in theme, the theme's
+        /// own `fontFamily` token under a custom one.
         #[qinvokable]
         fn apply_font_family(self: Pin<&mut Self>, name: &QString);
+
+        /// Save one custom-theme draft (JSON: id, name, base, token overrides, fontFamily,
+        /// density), creating or replacing the theme with that id. Outside app undo.
+        #[qinvokable]
+        fn save_custom_theme(self: Pin<&mut Self>, draft: &QString);
+
+        /// Delete one custom theme by id; deleting the active theme falls back to Light.
+        #[qinvokable]
+        fn delete_custom_theme(self: Pin<&mut Self>, id: &QString);
 
         /// Show every match for `query`, in the column area — what the preview's "all results" row
         /// opens.
@@ -573,10 +559,12 @@ pub struct JournalRust {
     /// The last search answer, as `{"error": "…", "hits": […]}`. Its own signal is what tells the view
     /// to rebuild, so no counter is needed.
     hits: QString,
-    /// "light" or "dark", from the store's settings.
+    /// The active theme's id, from the store's settings; "light" when that id is unavailable.
     theme: QString,
     /// The note font's family, from the store's settings; empty means the app default.
     font_family: QString,
+    /// Every theme as JSON, built-ins first, with resolved tokens.
+    themes: QString,
     /// Which view the rows describe: "journal", "page", "board" or "search".
     view: QString,
     /// The board's Excalidraw document. Empty outside a board.
@@ -671,6 +659,12 @@ enum Command {
     },
     SetFontFamily {
         name: String,
+    },
+    SaveCustomTheme {
+        json: String,
+    },
+    DeleteCustomTheme {
+        id: String,
     },
     SetFavourite {
         name: String,
@@ -839,8 +833,10 @@ struct Outcome {
     page: Option<PageView>,
     /// The sidebar as `{"favourites": […], "recent": […]}`.
     sidebar: String,
-    /// "light" or "dark", from the store's settings.
+    /// The active theme's effective id: the stored id when it resolves, else "light".
     theme: String,
+    /// Every theme as JSON, with resolved tokens, for the palette and the pickers.
+    themes: String,
     /// The note font's family, from the store's settings; empty means the app default.
     font_family: String,
     /// Which view these rows describe: "journal", "page", "board" or "search".
@@ -1591,11 +1587,11 @@ impl qobject::Journal {
     }
 
     fn apply_theme(mut self: Pin<&mut Self>, name: &QString) {
-        let name = if name.to_string() == "dark" {
-            "dark"
-        } else {
-            "light"
-        };
+        let name = name.to_string().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let name = name.as_str();
         // Show it at once; the write only has to reach the store before the next launch.
         self.as_mut().set_theme(QString::from(name));
 
@@ -1638,6 +1634,20 @@ impl qobject::Journal {
         });
     }
 
+    fn save_custom_theme(mut self: Pin<&mut Self>, draft: &QString) {
+        self.as_mut().dispatch(Some(Command::SaveCustomTheme {
+            json: draft.to_string(),
+        }));
+    }
+
+    fn delete_custom_theme(mut self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string().trim().to_string();
+        if !id.is_empty() {
+            self.as_mut()
+                .dispatch(Some(Command::DeleteCustomTheme { id }));
+        }
+    }
+
     fn toggle_favourite(mut self: Pin<&mut Self>, name: &QString, favourite: bool) {
         let name = name.to_string();
         if name.trim().is_empty() {
@@ -1668,7 +1678,8 @@ impl qobject::Journal {
     }
 
     fn apply_more(mut self: Pin<&mut Self>, outcome: Outcome) {
-        let agenda = agenda_rows(&outcome.agenda, &outcome.theme);
+        let active_theme = theme::active_from_json(&outcome.themes, &outcome.theme);
+        let agenda = agenda_rows(&outcome.agenda, &active_theme);
         let mut rows = Vec::new();
         for (index, day) in outcome.days.iter().enumerate() {
             if !shows_day(index, &day.blocks) {
@@ -1678,7 +1689,7 @@ impl qobject::Journal {
                 &day.journal_date,
                 &day.blocks,
                 &outcome.diagrams,
-                &outcome.theme,
+                &active_theme,
                 day.remote,
             ));
             if index == 0 && !agenda.is_empty() {
@@ -1814,6 +1825,8 @@ impl qobject::Journal {
                 .set_theme(QString::from(outcome.theme.as_str()));
             self.as_mut()
                 .set_font_family(QString::from(outcome.font_family.as_str()));
+            self.as_mut()
+                .set_themes(QString::from(outcome.themes.as_str()));
             self.as_mut().set_view(QString::from("board"));
             self.as_mut().set_board(QString::from(document.as_str()));
             self.as_mut().set_page_favourite(outcome.page_favourite);
@@ -1829,7 +1842,8 @@ impl qobject::Journal {
         let pending = self.pending_focus;
         let focus;
         {
-            let agenda = agenda_rows(&outcome.agenda, &outcome.theme);
+            let active_theme = theme::active_from_json(&outcome.themes, &outcome.theme);
+            let agenda = agenda_rows(&outcome.agenda, &active_theme);
             let mut rows = Vec::new();
             if outcome.view == "search" {
                 rows.extend(outcome.search_rows.iter().cloned());
@@ -1846,13 +1860,13 @@ impl qobject::Journal {
                         &page.name,
                         &page.blocks,
                         &outcome.diagrams,
-                        &outcome.theme,
+                        &active_theme,
                         page.remote,
                     )
                     .into_iter()
                     .skip(1),
                 );
-                rows.extend(reference_rows(&page.references, &outcome.theme));
+                rows.extend(reference_rows(&page.references, &active_theme));
                 focus = outcome
                     .focus_row
                     .unwrap_or_else(|| row_of_block(&rows, pending));
@@ -1873,6 +1887,8 @@ impl qobject::Journal {
                     .set_theme(QString::from(outcome.theme.as_str()));
                 self.as_mut()
                     .set_font_family(QString::from(outcome.font_family.as_str()));
+                self.as_mut()
+                    .set_themes(QString::from(outcome.themes.as_str()));
                 self.as_mut().set_view(QString::from(outcome.view));
                 self.as_mut().set_page_favourite(outcome.page_favourite);
                 self.as_mut().set_page_linked(
@@ -1897,7 +1913,7 @@ impl qobject::Journal {
                     &day.journal_date,
                     &day.blocks,
                     &outcome.diagrams,
-                    &outcome.theme,
+                    &active_theme,
                     day.remote,
                 ));
                 if index == 0 && !agenda.is_empty() {
@@ -1930,6 +1946,8 @@ impl qobject::Journal {
             .set_theme(QString::from(outcome.theme.as_str()));
         self.as_mut()
             .set_font_family(QString::from(outcome.font_family.as_str()));
+        self.as_mut()
+            .set_themes(QString::from(outcome.themes.as_str()));
         self.as_mut().set_view(QString::from(outcome.view));
         self.as_mut().set_page_favourite(outcome.page_favourite);
         self.as_mut().set_page_linked(0);
@@ -2041,8 +2059,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 }
                             }
                         }
-                        let theme = theme_name(&opened);
-                        let outcome = snapshot(&mut opened, &dates, &mode, &mut diagrams, &theme);
+                        let outcome = snapshot(&mut opened, &dates, &mode, &mut diagrams);
                         store = Some(opened);
                         deliver(queue, outcome);
                     }
@@ -2058,6 +2075,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 page: None,
                                 sidebar: "{\"favourites\":[],\"recent\":[]}".to_string(),
                                 theme: "light".to_string(),
+                                themes: theme::builtins_json(),
                                 font_family: String::new(),
                                 view: "journal",
                                 board: None,
@@ -2097,15 +2115,16 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     journal.apply_settings(queued, backups)
                 });
                 if let Some(next) = next {
-                    let theme = theme_name(store);
-                    let outcome = snapshot(store, &dates, &next, &mut diagrams, &theme);
+                    let outcome = snapshot(store, &dates, &next, &mut diagrams);
                     deliver(queue, outcome);
                 }
             }
             Job::Search { query, queue } => {
                 let json = match store.as_ref() {
                     Some(store) => match store.search(&query, SEARCH_PAGES, SEARCH_BLOCKS) {
-                        Ok(results) => search_json(&results, ink(&theme_name(store))),
+                        Ok(results) => {
+                            search_json(&results, &theme::resolve_bundle(store).active.ink())
+                        }
                         Err(error) => search_failed(&error.to_string()),
                     },
                     None => search_failed("the database is not open"),
@@ -2182,13 +2201,11 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                         queue.clone().queue(move |journal: Pin<&mut Journal>| {
                                             journal.apply_settings(note, backups)
                                         });
-                                    let theme = theme_name(store.as_ref().expect("just opened"));
                                     let outcome = snapshot(
                                         store.as_mut().expect("just opened"),
                                         &dates,
                                         &mode,
                                         &mut diagrams,
-                                        &theme,
                                     );
                                     deliver(queue, outcome);
                                 }
@@ -2281,8 +2298,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     .clone()
                     .queue(move |journal: Pin<&mut Journal>| journal.apply_settings(note, backups));
                 if reload {
-                    let theme = theme_name(store);
-                    let outcome = snapshot(store, &dates, &mode, &mut diagrams, &theme);
+                    let outcome = snapshot(store, &dates, &mode, &mut diagrams);
                     deliver(queue, outcome);
                 }
             }
@@ -2303,9 +2319,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             crate::diagnostics::info(&line);
                         }
                     }
-                    let theme = theme_name(store);
-                    let outcome =
-                        snapshot(store, &current_dates, &current_mode, &mut diagrams, &theme);
+                    let outcome = snapshot(store, &current_dates, &current_mode, &mut diagrams);
                     deliver(queue, outcome);
                 }
                 let _ = reply.send(answer.result);
@@ -2322,11 +2336,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     });
                     continue;
                 };
-                let theme = theme_name(store);
                 let outcome = match store.replace_block_with_tree(&request) {
                     Ok(replaced) => {
                         let mut outcome =
-                            snapshot(store, &current_dates, &current_mode, &mut diagrams, &theme);
+                            snapshot(store, &current_dates, &current_mode, &mut diagrams);
                         outcome.note = Some(format!(
                             "Replaced the dump with {} blocks",
                             replaced.inserted
@@ -2337,7 +2350,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     }
                     Err(error) => {
                         let mut outcome =
-                            snapshot(store, &current_dates, &current_mode, &mut diagrams, &theme);
+                            snapshot(store, &current_dates, &current_mode, &mut diagrams);
                         let message = error.to_string();
                         outcome.note = Some(message.clone());
                         outcome.dump_state = Some(ai::state_error(&message, ""));
@@ -2367,8 +2380,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 let Some(store) = store.as_mut() else {
                     continue;
                 };
-                let theme = theme_name(store);
-                let json = block_map_json(store, &ids, &mut diagrams, &theme);
+                let json = block_map_json(store, &ids, &mut diagrams);
                 let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_blocks(json));
             }
             Job::LoadMore { dates, mode, queue } => {
@@ -2377,8 +2389,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 let Some(store) = store.as_mut() else {
                     continue;
                 };
-                let theme = theme_name(store);
-                let outcome = snapshot(store, &dates, &mode, &mut diagrams, &theme);
+                let outcome = snapshot(store, &dates, &mode, &mut diagrams);
                 let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_more(outcome));
             }
             Job::Run {
@@ -2392,7 +2403,14 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 let Some(store) = store.as_mut() else {
                     continue;
                 };
-                let board_command = matches!(command.as_ref(), Some(Command::BoardCreate { .. }));
+                let soft_command = matches!(
+                    command.as_ref(),
+                    Some(
+                        Command::BoardCreate { .. }
+                            | Command::SaveCustomTheme { .. }
+                            | Command::DeleteCustomTheme { .. }
+                    )
+                );
                 let run = match command {
                     Some(command) => run_command(store, command),
                     None => Ok(()),
@@ -2408,14 +2426,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     }
                 }
                 let outcome = match run {
-                    Ok(()) => {
-                        let theme = theme_name(store);
-                        snapshot(store, &dates, &mode, &mut diagrams, &theme)
-                    }
-                    Err(error) if board_command => {
+                    Ok(()) => snapshot(store, &dates, &mode, &mut diagrams),
+                    Err(error) if soft_command => {
                         // A refused gesture must not replace the canvas with the fatal error pane.
-                        let theme = theme_name(store);
-                        let mut outcome = snapshot(store, &dates, &mode, &mut diagrams, &theme);
+                        let mut outcome = snapshot(store, &dates, &mode, &mut diagrams);
                         outcome.note = Some(error);
                         outcome
                     }
@@ -2426,8 +2440,12 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         diagrams: HashMap::new(),
                         page: None,
                         sidebar: sidebar_json(store),
-                        theme: theme_name(store),
-                        font_family: font_family_name(store),
+                        theme: theme::resolve_bundle(store).active.id,
+                        themes: theme::resolve_bundle(store).to_json(),
+                        font_family: theme::effective_font_family(
+                            store,
+                            &theme::resolve_bundle(store),
+                        ),
                         view: "journal",
                         board: None,
                         search_rows: Vec::new(),
@@ -2514,6 +2532,7 @@ fn failed_outcome(error: String) -> Outcome {
         page: None,
         sidebar: "{\"favourites\":[],\"recent\":[]}".to_string(),
         theme: "light".to_string(),
+        themes: theme::builtins_json(),
         font_family: String::new(),
         view: "journal",
         board: None,
@@ -2552,7 +2571,9 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
             Ok(())
         }
         Command::SetTheme { name } => store.set_setting("theme", &name).map_err(fail),
-        Command::SetFontFamily { name } => store.set_setting("font_family", &name).map_err(fail),
+        Command::SetFontFamily { name } => theme::apply_font(store, &name),
+        Command::SaveCustomTheme { json } => theme::save_custom(store, &json).map(|_| ()),
+        Command::DeleteCustomTheme { id } => theme::delete_custom(store, &id),
         Command::SetFavourite { name, favourite } => {
             let page = store.ensure_page(&name).map_err(fail)?;
             store.set_favourite(page, favourite).map_err(fail)
@@ -2628,7 +2649,8 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
 /// The full results of a query, as rows: a heading, then the pages whose name matched and the blocks
 /// whose text did. Block rows carry the block and where it lives, so their "from …" label can go there.
 fn search_outcome(store: &Store, query: &str) -> Outcome {
-    let colours = ink(&theme_name(store));
+    let bundle = theme::resolve_bundle(store);
+    let colours = bundle.active.ink();
     let found = store
         .search(query, ALL_PAGES, ALL_BLOCKS)
         .unwrap_or_default();
@@ -2645,7 +2667,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
                 date: String::new(),
                 block_id: -1,
                 depth: 0,
-                html: markdown::to_html(&page.name, colours),
+                html: markdown::to_html(&page.name, &colours),
                 text: page.name.clone(),
                 marker: None,
                 scheduled: None,
@@ -2669,8 +2691,8 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
                 journal_date: hit.journal_date.clone(),
                 kind: ReferenceKind::Mention,
             };
-            let mut row = reference_row(&entry, Kind::ReferenceRow, &theme_name(store));
-            row.html = highlighted(&hit.snippet, hit.matched, colours);
+            let mut row = reference_row(&entry, Kind::ReferenceRow, &bundle.active);
+            row.html = highlighted(&hit.snippet, hit.matched, &colours);
             rows.push(row);
         }
     }
@@ -2683,13 +2705,14 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         diagrams: HashMap::new(),
         page: None,
         sidebar: sidebar_json(store),
-        theme: theme_name(store),
-        font_family: font_family_name(store),
+        theme: bundle.active.id.clone(),
+        themes: bundle.to_json(),
+        font_family: theme::effective_font_family(store, &bundle),
         view: "search",
         board: None,
         search_rows: rows,
         page_favourite: false,
-        note: None,
+        note: bundle.notice.clone(),
         page_names: page_names_json(store),
         dump_state: None,
         focus_row: None,
@@ -2719,18 +2742,14 @@ fn page_for(store: &mut Store, destination: &Destination) -> Result<i64, String>
     }
 }
 
-fn snapshot(
-    store: &mut Store,
-    dates: &[String],
-    mode: &Mode,
-    diagrams: &mut Diagrams,
-    theme: &str,
-) -> Outcome {
+fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Diagrams) -> Outcome {
+    let bundle = theme::resolve_bundle(store);
+    let theme = &bundle.active;
     if let Mode::Search(query) = mode {
         return search_outcome(store, query);
     }
     if let Mode::Board(name) = mode {
-        return board_outcome(store, name, theme);
+        return board_outcome(store, name);
     }
     if let Mode::Page(name) | Mode::Outline(name) = mode {
         let page = store.page_by_name(name).ok().flatten();
@@ -2739,7 +2758,7 @@ fn snapshot(
                 .as_ref()
                 .is_some_and(|page| store.board_of_page(page.id).ok().flatten().is_some())
         {
-            return board_outcome(store, name, theme);
+            return board_outcome(store, name);
         }
         let (blocks, references) = match &page {
             Some(page) => (
@@ -2793,15 +2812,16 @@ fn snapshot(
                 (None, Some(page)) => store.is_favourite(page.id).ok().unwrap_or(false),
                 (None, None) => false,
             },
-            note: None,
+            note: bundle.notice.clone(),
             page_names: page_names_json(store),
             dump_state: None,
             focus_row: None,
             mode: mode.clone(),
             page: Some(view),
             sidebar: sidebar_json(store),
-            theme: theme.to_string(),
-            font_family: font_family_name(store),
+            theme: bundle.active.id.clone(),
+            themes: bundle.to_json(),
+            font_family: theme::effective_font_family(store, &bundle),
             ready: true,
             can_undo: store.can_undo(),
             can_redo: store.can_redo(),
@@ -2841,13 +2861,14 @@ fn snapshot(
         diagrams: drawn,
         page: None,
         sidebar: sidebar_json(store),
-        theme: theme.to_string(),
-        font_family: font_family_name(store),
+        theme: bundle.active.id.clone(),
+        themes: bundle.to_json(),
+        font_family: theme::effective_font_family(store, &bundle),
         view: "journal",
         board: None,
         search_rows: Vec::new(),
         page_favourite: false,
-        note: None,
+        note: bundle.notice.clone(),
         page_names: page_names_json(store),
         dump_state: None,
         focus_row: None,
@@ -2860,9 +2881,11 @@ fn snapshot(
     }
 }
 
-fn block_map_json(store: &Store, ids: &[i64], diagrams: &mut Diagrams, theme: &str) -> String {
+fn block_map_json(store: &Store, ids: &[i64], diagrams: &mut Diagrams) -> String {
+    let bundle = theme::resolve_bundle(store);
+    let theme = &bundle.active;
     let mut map = serde_json::Map::new();
-    let cards = store.board_blocks(ids, ink(theme)).unwrap_or_default();
+    let cards = store.board_blocks(ids, &theme.ink()).unwrap_or_default();
     for (index, card) in cards.into_iter().enumerate() {
         let Some(id) = ids.get(index).copied() else {
             continue;
@@ -2946,7 +2969,8 @@ fn board_web_url() -> String {
     QUrl::from_local_file(&QString::from(path.to_string_lossy().as_ref())).to_string()
 }
 
-fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
+fn board_outcome(store: &mut Store, name: &str) -> Outcome {
+    let bundle = theme::resolve_bundle(store);
     let Some(board) = store.board_by_name(name).ok().flatten() else {
         return failed_outcome(format!("no board named {name}"));
     };
@@ -2960,13 +2984,14 @@ fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
         diagrams: HashMap::new(),
         page: None,
         sidebar: sidebar_json(store),
-        theme: theme.to_string(),
-        font_family: font_family_name(store),
+        theme: bundle.active.id.clone(),
+        themes: bundle.to_json(),
+        font_family: theme::effective_font_family(store, &bundle),
         view: "board",
         board: Some(board),
         search_rows: Vec::new(),
         page_favourite,
-        note: None,
+        note: bundle.notice.clone(),
         page_names: page_names_json(store),
         dump_state: None,
         focus_row: None,
@@ -2981,7 +3006,11 @@ fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
 
 /// Draw the diagrams of every block that has a mermaid fence. Content-hashed, so a snapshot that changes
 /// one block elsewhere in the column redraws nothing.
-fn drawn_for(blocks: &[BlockRow], diagrams: &mut Diagrams, theme: &str) -> HashMap<i64, Drawn> {
+fn drawn_for(
+    blocks: &[BlockRow],
+    diagrams: &mut Diagrams,
+    theme: &ResolvedTheme,
+) -> HashMap<i64, Drawn> {
     let mut drawn = HashMap::new();
     for block in blocks {
         if let Some(diagram) = diagrams.for_text(&block.content, theme) {
@@ -3022,9 +3051,10 @@ fn day_rows(
     date: &str,
     blocks: &[BlockRow],
     drawn: &HashMap<i64, Drawn>,
-    theme: &str,
+    theme: &ResolvedTheme,
     remote: bool,
 ) -> Vec<Row> {
+    let colours = theme.ink();
     let mut rows = vec![heading(date, remote)];
 
     if blocks.is_empty() {
@@ -3050,7 +3080,7 @@ fn day_rows(
             depth: block.depth,
             // A block is shown as this until it is clicked, so it keeps its line breaks — a fence has to
             // still read as a block of code.
-            html: markdown::to_html_block(&block.content, ink(theme)),
+            html: markdown::to_html_block(&block.content, &colours),
             text: block.content.clone(),
             marker: block.marker,
             scheduled: block.scheduled_date.clone(),
@@ -3088,7 +3118,7 @@ fn page_header(name: &str, journal_date: Option<&str>, remote: bool) -> Row {
 }
 
 /// The reference panels: explicit links first, then a collapsed group of plain mentions.
-fn reference_rows(references: &[ReferenceRow], theme: &str) -> Vec<Row> {
+fn reference_rows(references: &[ReferenceRow], theme: &ResolvedTheme) -> Vec<Row> {
     let mut rows = Vec::new();
     let linked: Vec<&ReferenceRow> = references
         .iter()
@@ -3143,14 +3173,14 @@ fn section_row(kind: Kind, text: &str) -> Row {
     }
 }
 
-fn reference_row(entry: &ReferenceRow, kind: Kind, theme: &str) -> Row {
+fn reference_row(entry: &ReferenceRow, kind: Kind, theme: &ResolvedTheme) -> Row {
     Row {
         kind,
         date: String::new(),
         block_id: entry.block.id as i32,
         depth: 0,
         // A summary row has no editor, so its styling comes ready-made as HTML.
-        html: markdown::to_html(&entry.block.content, ink(theme)),
+        html: markdown::to_html(&entry.block.content, &theme.ink()),
         text: entry.block.content.clone(),
         marker: entry.block.marker,
         scheduled: None,
@@ -3239,25 +3269,6 @@ fn json_string(value: &str) -> String {
     out
 }
 
-fn theme_name(store: &Store) -> String {
-    store
-        .setting("theme")
-        .ok()
-        .flatten()
-        .filter(|name| name == "dark")
-        .unwrap_or_else(|| "light".to_string())
-}
-
-fn font_family_name(store: &Store) -> String {
-    store
-        .setting("font_family")
-        .ok()
-        .flatten()
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_default()
-}
-
 /// The current quarter and every quarter with written days, newest first. The current quarter is always
 /// present, with zero counts when it has no written days, so the strip has something to show.
 fn remote_summary(store: &Store) -> (RemoteQuarter, Vec<RemoteQuarter>) {
@@ -3309,7 +3320,8 @@ fn sidebar_json(store: &Store) -> String {
 }
 
 /// The scheduled section that sits directly under today's blocks. Absent entirely when nothing is due.
-fn agenda_rows(agenda: &[AgendaRow], theme: &str) -> Vec<Row> {
+fn agenda_rows(agenda: &[AgendaRow], theme: &ResolvedTheme) -> Vec<Row> {
+    let colours = theme.ink();
     if agenda.is_empty() {
         return Vec::new();
     }
@@ -3338,7 +3350,7 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &str) -> Vec<Row> {
             date: entry.block.scheduled_date.clone().unwrap_or_default(),
             block_id: entry.block.id as i32,
             depth: 0,
-            html: markdown::to_html(&entry.block.content, ink(theme)),
+            html: markdown::to_html(&entry.block.content, &colours),
             text: entry.block.content.clone(),
             marker: entry.block.marker,
             scheduled: entry.block.scheduled_date.clone(),
@@ -3432,7 +3444,13 @@ mod tests {
 
     #[test]
     fn an_empty_day_renders_a_heading_and_one_placeholder() {
-        let rows = day_rows("2026-04-13", &[], &HashMap::new(), "light", false);
+        let rows = day_rows(
+            "2026-04-13",
+            &[],
+            &HashMap::new(),
+            &theme::active_from_json(&theme::builtins_json(), "light"),
+            false,
+        );
 
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].kind, Kind::Heading);
@@ -3448,7 +3466,7 @@ mod tests {
             "2026-04-13",
             &[block(7, 0, "one"), block(8, 1, "two")],
             &HashMap::new(),
-            "light",
+            &theme::active_from_json(&theme::builtins_json(), "light"),
             false,
         );
 
@@ -3478,7 +3496,10 @@ mod tests {
             overdue: true,
         }];
 
-        let rows = agenda_rows(&agenda, "light");
+        let rows = agenda_rows(
+            &agenda,
+            &theme::active_from_json(&theme::builtins_json(), "light"),
+        );
 
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].kind, Kind::AgendaHeader);
@@ -3491,7 +3512,13 @@ mod tests {
 
     #[test]
     fn nothing_scheduled_means_no_section_at_all() {
-        assert!(agenda_rows(&[], "light").is_empty());
+        assert!(
+            agenda_rows(
+                &[],
+                &theme::active_from_json(&theme::builtins_json(), "light")
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -3510,6 +3537,26 @@ mod tests {
 
     fn session() -> Store {
         Store::open_in_memory().expect("in-memory store")
+    }
+
+    // Scenario: custom-themes / Themes persist without a schema change / Switching stays outside undo
+    #[test]
+    fn switching_theme_stays_outside_undo() {
+        let mut store = session();
+        run_test(
+            &mut store,
+            Command::SetTheme {
+                name: "dark".to_string(),
+            },
+        )
+        .expect("switch the theme");
+        run_test(&mut store, Command::Undo).expect("undo, with nothing to undo");
+        assert_eq!(
+            store.setting("theme").expect("the setting").as_deref(),
+            Some("dark"),
+            "undo does not take the theme back"
+        );
+        assert!(!store.can_undo(), "switching recorded no history");
     }
 
     #[test]
@@ -3549,7 +3596,6 @@ mod tests {
             &[],
             &Mode::Page("2027-01-01".to_string()),
             &mut diagrams,
-            "light",
         );
         let page = outcome.page.expect("a day page");
         assert_eq!(page.journal_date.as_deref(), Some("2027-01-01"));
@@ -3712,7 +3758,6 @@ mod tests {
             &[],
             &Mode::Page("2026-04-13".into()),
             &mut diagrams,
-            "light",
         );
         let page = outcome.page.expect("a page view");
         assert_eq!(page.journal_date.as_deref(), Some("2026-04-13"));
@@ -3737,7 +3782,6 @@ mod tests {
             &[],
             &Mode::Page("My Project".into()),
             &mut diagrams,
-            "light",
         );
         let page = outcome.page.expect("a page view");
         assert_eq!(page.journal_date, None);
@@ -3989,7 +4033,7 @@ mod tests {
             "2026-04-13",
             &day.blocks,
             &HashMap::new(),
-            "light",
+            &theme::active_from_json(&theme::builtins_json(), "light"),
             day.remote,
         );
         assert!(rows[0].remote, "the heading carries the flag");
@@ -4001,7 +4045,6 @@ mod tests {
             &[],
             &Mode::Page("2026-04-13".into()),
             &mut diagrams,
-            "light",
         );
         assert!(
             outcome.page.expect("a page view").remote,

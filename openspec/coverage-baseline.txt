@@ -97,6 +97,17 @@ remote-work / The journal shows the current quarter / Not on a page
 remote-work / The keyboard toggles the day in view / From a day page
 remote-work / The keyboard toggles the day in view / From a board
 
+# custom-themes
+custom-themes / The note font can live inside a theme / Missing family falls back
+custom-themes / Density is part of a theme / Board cards do not scale
+custom-themes / Choosing and editing themes in the window / Apply a custom theme
+custom-themes / Choosing and editing themes in the window / Quick picker from the keyboard
+custom-themes / Choosing and editing themes in the window / Editor preview and reset
+custom-themes / Choosing and editing themes in the window / Escape asks before discarding
+custom-themes / Weak contrast warns and very weak contrast blocks saving / Warning on a weak pair
+custom-themes / A broken theme setting falls back to Light / Journal still opens
+whiteboard-canvas / The board follows the window theme and keyboard / Custom palette colours new cards
+
 # window-chrome
 window-chrome / The window draws its own frame on Windows / No title bar on Windows
 window-chrome / The window still behaves like a window / Drag the top bar
