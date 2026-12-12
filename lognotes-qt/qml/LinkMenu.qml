@@ -10,7 +10,8 @@ Popup {
     property Theme theme
     objectName: "linkPopup"
     parent: Overlay.overlay
-    visible: host.linkRow >= 0 && host.linkItems.length > 0
+    visible: host.linkRow >= 0
+             && (host.linkItems.length > 0 || host.linkCreateName !== "")
     focus: false
     modal: false
     closePolicy: Popup.CloseOnPressOutside
@@ -42,6 +43,45 @@ Popup {
         width: parent.width
         spacing: 1
 
+        Rectangle {
+            objectName: "linkCreateRow"
+            visible: host.linkCreateName !== ""
+            width: linkMenu.width - 10
+            height: 27
+            radius: 6
+            color: host.linkCreateName !== "" && host.linkSelected === 0
+                   ? theme.hover : "transparent"
+
+            Accessible.role: Accessible.ListItem
+            Accessible.name: qsTr("Create page “%1”").arg(host.linkCreateName)
+            Accessible.selected: host.linkSelected === 0
+
+            Label {
+                objectName: "linkCreateLabel"
+                anchors.left: parent.left
+                anchors.leftMargin: 8
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Create page “%1”").arg(host.linkCreateName)
+                color: theme.text
+                font.pixelSize: 13
+                elide: Text.ElideRight
+            }
+
+            TapHandler {
+                onSingleTapped: host.commitLink(host.linkCreateName)
+            }
+
+            HoverHandler {
+                onHoveredChanged: {
+                    if (hovered) {
+                        host.linkSelected = 0
+                    }
+                }
+            }
+        }
+
         Repeater {
             model: host.linkItems
 
@@ -50,11 +90,12 @@ Popup {
                 width: linkMenu.width - 10
                 height: 27
                 radius: 6
-                color: index === host.linkSelected ? theme.hover : "transparent"
+                readonly property int offset: host.linkCreateName !== "" ? 1 : 0
+                color: index + offset === host.linkSelected ? theme.hover : "transparent"
 
                 Accessible.role: Accessible.ListItem
                 Accessible.name: host.linkKind === "tag" ? "#" + modelData : modelData
-                Accessible.selected: index === host.linkSelected
+                Accessible.selected: index + offset === host.linkSelected
 
                 Label {
                     objectName: "linkName"
@@ -76,7 +117,7 @@ Popup {
                 HoverHandler {
                     onHoveredChanged: {
                         if (hovered) {
-                            host.linkSelected = index
+                            host.linkSelected = index + offset
                         }
                     }
                 }

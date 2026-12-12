@@ -4751,6 +4751,63 @@ pub fn run() -> ! {
     driver::wait_ms(100);
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
+    driver::type_text(&QString::from("[[Brand New Page"));
+    wait_until(|| {
+        driver::named_text(&QString::from("linkCreateLabel"), 0).to_string()
+            == "Create page “Brand New Page”"
+    });
+    // Scenario: link-authoring / Typing `[[` opens page completion / No match offers a create row
+    check(
+        "a [[ query with no match offers a create row",
+        driver::visible(&QString::from("linkCreateRow"))
+            && driver::named_text(&QString::from("linkCreateLabel"), 0).to_string()
+                == "Create page “Brand New Page”",
+        format!(
+            "row={} label={:?}",
+            driver::visible(&QString::from("linkCreateRow")),
+            driver::named_text(&QString::from("linkCreateLabel"), 0)
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    let create_row = row_with("[[Brand New Page]]");
+    let created_link = driver::editor_text(create_row).to_string();
+    let page_created = Store::open(root.join("lognotes.db"))
+        .expect("the store")
+        .page_by_name("Brand New Page")
+        .expect("a lookup")
+        .is_some();
+    check(
+        "the [[ create row inserts the link without creating the page",
+        created_link.contains("[[Brand New Page]]") && !page_created,
+        format!("editor={created_link:?} page_created={page_created}"),
+    );
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Canvas"));
+    wait_until(|| driver::named_text(&QString::from("linkName"), 0).to_string() == "Canvas Source");
+    // Scenario: link-authoring / Typing `[[` opens page completion / No match offers a create row
+    check(
+        "a matching name suppresses the create row",
+        driver::visible(&QString::from("linkName"))
+            && driver::named_text(&QString::from("linkName"), 0).to_string() == "Canvas Source"
+            && !driver::visible(&QString::from("linkCreateRow")),
+        format!(
+            "first={:?} create={}",
+            driver::named_text(&QString::from("linkName"), 0),
+            driver::visible(&QString::from("linkCreateRow"))
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
     driver::type_text(&QString::from("`#Fresh`"));
     driver::settle();
     // Scenario: link-authoring / Typing `#` opens tag completion / Inside code
@@ -4789,6 +4846,113 @@ pub fn run() -> ! {
         format!("focus={}", driver::focus_name()),
     );
     shot("35h-tag-in-fence");
+
+    // ---- Ctrl+K leading rows: go to a date and create a page without a button -----------------
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("U5 Fresh Page"));
+    wait_until(|| {
+        driver::named_text(&QString::from("searchTitle"), 0).to_string()
+            == "Create page “U5 Fresh Page”"
+    });
+    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / Create a page from Ctrl+K
+    check(
+        "Ctrl+K offers a create row for a fresh name",
+        driver::named_text(&QString::from("searchTitle"), 0).to_string()
+            == "Create page “U5 Fresh Page”",
+        format!(
+            "first={:?} count={} field={:?} hits={}",
+            driver::named_text(&QString::from("searchTitle"), 0),
+            driver::search_count(),
+            driver::named_string(&QString::from("searchField"), &QString::from("text")),
+            driver::journal_property(&QString::from("hits"))
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::journal_property(&QString::from("page_name")).to_string() == "U5 Fresh Page"
+    });
+    driver::type_text(&QString::from("first block on a new page"));
+    driver::settle();
+    let fresh = Store::open(root.join("lognotes.db")).expect("the store");
+    let fresh_page = fresh
+        .page_by_name("U5 Fresh Page")
+        .expect("a lookup")
+        .expect("the page was created");
+    let fresh_blocks = fresh.page_blocks(fresh_page.id).expect("blocks");
+    check(
+        "Enter on the Ctrl+K create row opens a writable new page",
+        fresh_blocks
+            .iter()
+            .any(|block| block.content == "first block on a new page"),
+        format!(
+            "page={:?} blocks={:?}",
+            fresh_page.name,
+            fresh_blocks
+                .iter()
+                .map(|block| &block.content)
+                .collect::<Vec<_>>()
+        ),
+    );
+
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("2026-12-31"));
+    wait_until(|| {
+        driver::named_text(&QString::from("searchTitle"), 0).to_string() == "Go to “2026-12-31”"
+    });
+    // Scenario: journal-navigation / An unwritten day opens without creating a row / Go to a date from Ctrl+K
+    check(
+        "Ctrl+K offers a go-to row for a strict date",
+        driver::named_text(&QString::from("searchTitle"), 0).to_string() == "Go to “2026-12-31”",
+        format!(
+            "first={:?}",
+            driver::named_text(&QString::from("searchTitle"), 0)
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::journal_property(&QString::from("page_name")).to_string() == "2026-12-31"
+    });
+    let date_store = Store::open(root.join("lognotes.db")).expect("the store");
+    let date_page = date_store
+        .page_by_name("2026-12-31")
+        .expect("a lookup")
+        .is_some();
+    let date_day = date_store
+        .journal_page("2026-12-31")
+        .expect("a lookup")
+        .is_some();
+    check(
+        "the Ctrl+K date row opens the day without writing a row",
+        !date_page && !date_day,
+        format!("page={date_page} journal={date_day}"),
+    );
+
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Bad ] Name"));
+    driver::wait_ms(300);
+    let bracket_title = driver::named_text(&QString::from("searchTitle"), 0).to_string();
+    check(
+        "a Ctrl+K query with a bracket gets no create row",
+        !bracket_title.starts_with("Create page ") && !bracket_title.starts_with("Go to “"),
+        format!("count={} title={bracket_title:?}", driver::search_count()),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
+
+    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / No page-creation control
+    check(
+        "page creation has no sidebar button",
+        !driver::visible(&QString::from("newPageButton")),
+        format!(
+            "visible={}",
+            driver::visible(&QString::from("newPageButton"))
+        ),
+    );
 
     // Open today again from the quick switcher. A page opened this way resets the remembered
     // caret and puts it in the day's first block, which is where the close test below types;

@@ -180,6 +180,9 @@ ApplicationWindow {
     property int searchSelected: -1
     property string searchMessage: ""
     property bool searchOpen: false
+    // The query the current hit list was built for: a new answer with the same JSON does not emit
+    // `hitsChanged`, so the text-change timer re-applies the list only while this is stale.
+    property string searchAppliedQuery: ""
     // Where the block hits start, so the list can label its two groups.
     property int searchFirstBlock: -1
 
@@ -653,41 +656,7 @@ ApplicationWindow {
         }
 
         function onHitsChanged() {
-            let body = { error: "", total: 0, hits: [] }
-            try {
-                body = JSON.parse(journal.hits)
-            } catch (error) {
-                body = { error: qsTr("The search answer could not be read."), total: 0, hits: [] }
-            }
-
-            searchModel.clear()
-            for (const hit of body.hits) {
-                searchModel.append(hit)
-            }
-            blockPicker.offerHits(body.hits)
-            // The preview is a preview: when there is more, the last row says so and opens the rest.
-            if (body.total > body.hits.length) {
-                searchModel.append({
-                    "kind": "all",
-                    "title": qsTr("All results (%1)").arg(body.total),
-                    "where": qsTr("ctrl+⏎"),
-                    "blockId": -1,
-                    "page": "",
-                    "date": ""
-                })
-            }
-            root.searchSelected = searchModel.count > 0 ? 0 : -1
-            root.searchFirstBlock = -1
-            for (let i = 0; i < searchModel.count; i++) {
-                if (searchModel.get(i).kind === "block") {
-                    root.searchFirstBlock = i
-                    break
-                }
-            }
-            root.searchMessage = body.error !== ""
-                    ? body.error
-                    : (searchModel.count === 0 && searchField.text.trim() !== ""
-                       ? qsTr("Nothing matches “%1”").arg(searchField.text) : "")
+            root.applySearchHits()
         }
 
         function onCompletionChanged() {
@@ -756,6 +725,32 @@ ApplicationWindow {
                 if (!root.focusBlock(root.focusRow)) {
                     Qt.callLater(root.focusBlock, root.focusRow)
                 }
+            }
+        }
+    }
+
+    // A new answer that equals the previous one does not change `hits`, so its signal cannot rebuild
+    // the leading row. Re-apply once the search debounce has had time; `searchAppliedQuery` keeps a
+    // real answer from being applied twice and losing the user's selection.
+    Connections {
+        target: searchField
+        function onTextChanged() {
+            const query = searchField.text.trim()
+            if (query === "") {
+                root.searchAppliedQuery = ""
+            } else if (query !== root.searchAppliedQuery) {
+                searchRefresh.restart()
+            }
+        }
+    }
+
+    Timer {
+        id: searchRefresh
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (searchField.text.trim() !== root.searchAppliedQuery) {
+                root.applySearchHits()
             }
         }
     }
@@ -1084,6 +1079,13 @@ ApplicationWindow {
         return /^\d{4}-\d{2}-\d{2}$/.test(name)
     }
 
+    // A page name cannot carry brackets or a line break: the `[[` token parser cuts at them, and
+    // Ctrl+K must not offer to create a name it could never write back as a link.
+    function invalidPageQuery(query) {
+        return query.includes("[") || query.includes("]")
+                || query.includes("\n") || query.includes("\r")
+    }
+
     // The stored spelling of a board name, or "" when the name is not a board. Names are unique by
     // name_key, so the comparison is case-insensitive.
     function boardNameFor(name) {
@@ -1155,6 +1157,7 @@ ApplicationWindow {
     property int linkEnd: -1
     property string linkQuery: ""
     property var linkItems: []
+    property string linkCreateName: ""
     property int linkTotal: 0
     property int linkSelected: -1
     // Set when an empty answer is about to hide the popup: that close is the list going empty,
@@ -1269,6 +1272,7 @@ ApplicationWindow {
         root.linkEditor = null
         root.linkKind = ""
         root.linkItems = []
+        root.linkCreateName = ""
         root.linkTotal = 0
         root.linkSelected = -1
         root.linkIgnoreClose = false
@@ -1284,16 +1288,23 @@ ApplicationWindow {
         if (root.linkRow < 0 || body.kind !== root.linkKind || body.query !== root.linkQuery) {
             return
         }
-        if ((body.names || []).length === 0 && linkMenu.opened) {
+        const names = body.names || []
+        const trimmed = root.linkQuery.trim()
+        const create = body.kind === "link" && names.length === 0
+                && trimmed !== "" && !root.invalidPageQuery(trimmed) ? trimmed : ""
+        // The menu only closes here when there is nothing to paint: names or a create row.
+        if (names.length === 0 && create === "" && linkMenu.opened) {
             root.linkIgnoreClose = true
         }
-        root.linkItems = body.names || []
+        root.linkItems = names
         root.linkTotal = body.total || 0
-        root.linkSelected = root.linkQuery === "" || root.linkItems.length === 0 ? -1 : 0
+        root.linkCreateName = create
+        root.linkSelected = create !== ""
+                ? 0 : (root.linkQuery === "" || names.length === 0 ? -1 : 0)
         if (root.linkEditor !== null) {
             root.linkAnchor = root.caretAnchor(root.linkEditor)
         }
-        if (root.linkItems.length > 0 && !linkMenu.opened) {
+        if ((names.length > 0 || create !== "") && !linkMenu.opened) {
             linkMenu.open()
         }
     }
@@ -1626,6 +1637,71 @@ ApplicationWindow {
     // ---- the quick switcher ------------------------------------------------------------------
     // Ctrl+K over anything: page names first, then blocks whose text matches.
     // Typing in the bar is what opens the results; Ctrl+K only puts the caret there.
+    function applySearchHits() {
+        let body = { error: "", total: 0, hits: [] }
+        try {
+            body = JSON.parse(journal.hits)
+        } catch (error) {
+            body = { error: qsTr("The search answer could not be read."), total: 0, hits: [] }
+        }
+
+        const query = searchField.text.trim()
+        const hits = body.hits.slice()
+        // A leading row is a page-kind hit: the group label, the trailing "page", the board
+        // mark (a create title is never a board name) and searchActivate already handle it.
+        const hasDatePage = hits.some(hit => hit.kind === "page" && hit.page === query)
+        if (root.isDateName(query) && !hasDatePage) {
+            hits.unshift({
+                "kind": "page",
+                "title": qsTr("Go to “%1”").arg(query),
+                "where": "page",
+                "blockId": -1,
+                "page": query,
+                "date": ""
+            })
+        } else if (query !== "" && !root.invalidPageQuery(query)
+                   && body.error === "" && body.hits.length === 0) {
+            hits.unshift({
+                "kind": "page",
+                "title": qsTr("Create page “%1”").arg(query),
+                "where": "page",
+                "blockId": -1,
+                "page": query,
+                "date": ""
+            })
+        }
+
+        searchModel.clear()
+        for (const hit of hits) {
+            searchModel.append(hit)
+        }
+        blockPicker.offerHits(body.hits)
+        // The preview is a preview: when there is more, the last row says so and opens the rest.
+        if (body.total > body.hits.length) {
+            searchModel.append({
+                "kind": "all",
+                "title": qsTr("All results (%1)").arg(body.total),
+                "where": qsTr("ctrl+⏎"),
+                "blockId": -1,
+                "page": "",
+                "date": ""
+            })
+        }
+        root.searchSelected = searchModel.count > 0 ? 0 : -1
+        root.searchFirstBlock = -1
+        for (let i = 0; i < searchModel.count; i++) {
+            if (searchModel.get(i).kind === "block") {
+                root.searchFirstBlock = i
+                break
+            }
+        }
+        root.searchAppliedQuery = query
+        root.searchMessage = body.error !== ""
+                ? body.error
+                : (searchModel.count === 0 && query !== ""
+                   ? qsTr("Nothing matches “%1”").arg(searchField.text) : "")
+    }
+
     function focusSearch() {
         root.closeSlash()
         root.editingRow = -1

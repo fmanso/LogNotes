@@ -26,7 +26,8 @@ each opening exactly what it opened from the top bar and showing its active stat
 ### Requirement: Creation and date navigation are first-class destinations
 
 The sidebar SHALL offer New board and Go to date in the same pinned section, not behind a menu, each
-opening the same dialog or picker it opened before.
+opening the same dialog or picker it opened before. Page creation SHALL be the `[[` create row and the
+Ctrl+K leading row, not a sidebar control.
 
 #### Scenario: New board from the sidebar
 
@@ -37,6 +38,16 @@ opening the same dialog or picker it opened before.
 
 - **WHEN** the user chooses Go to date in the sidebar and picks a day
 - **THEN** that day opens as a page, as the overflow menu's item did
+
+#### Scenario: Create a page from Ctrl+K
+
+- **WHEN** the user types a fresh name in Ctrl+K
+- **THEN** the first row reads `Create page “…”` and Enter opens the new page
+
+#### Scenario: No page-creation control
+
+- **WHEN** the sidebar is shown
+- **THEN** it offers Journal, New board, Go to date and Settings, and has no New page button
 
 ### Requirement: The collections scroll beneath the destinations
 

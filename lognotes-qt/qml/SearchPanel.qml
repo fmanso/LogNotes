@@ -82,6 +82,7 @@ Rectangle {
                     color: index === host.searchSelected ? theme.hover : "transparent"
 
                     Label {
+                        objectName: "searchTitle"
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         anchors.leftMargin: 14

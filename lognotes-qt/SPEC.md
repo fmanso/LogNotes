@@ -408,9 +408,13 @@ the caret on the empty body line, because a fence is the only way the block can 
   but findable by anything that walks it, which is how the live test first clicked a stale star.
 - **Search is one overlay over the whole graph.** `Ctrl+K` opens a modal with one field; typing asks core
   (120 ms after the last keystroke) and the answer lands in `hits`, which QML turns into a `ListModel` of
-  page hits and then block hits, each with where it lives — `today`, a date, or a page name. `Up`/`Down`
-  and `Enter` drive it, `Esc` closes it. Opening a block hit asks for its page or day and for the caret to
-  go to `focus_row`; the caret is then put on the match by looking for the query in that row's text, since
+  page hits and then block hits, each with where it lives — `today`, a date, or a page name. QML prepends
+  at most one leading page-kind hit: a strict date with no written-day hit reads `Go to “YYYY-MM-DD”`,
+  and a fresh valid name with no hits reads `Create page “X”`; neither is offered for brackets or a line
+  break, and a matching hit suppresses the create row. Both rows are kind `"page"`, so the group label,
+  the trailing `page`, the board-mark check and `searchActivate` need no special case. `Up`/`Down` and
+  `Enter` drive it, `Esc` closes it. Opening a block hit asks for its page or day and for the caret to go
+  to `focus_row`; the caret is then put on the match by looking for the query in that row's text, since
   core returns where the block is, not where in the block the words are.
 - **One button style, one popup palette.** `QuietButton` is the window's only button: an outlined control in
   the page's own colours. `main` forces the Quick Controls style to `Basic` before the application object
@@ -501,11 +505,15 @@ the worker for that kind's candidates. The ranking is core's `completion_candida
 in QML: exact case-insensitive, then prefix, then substring matches, most recently opened first inside
 each level (the sidebar's visit counter; never-opened last), ties by name — so an empty query leads with
 recency. At most eight names come back with the total match count; when there are more, a non-selectable
-`+N more` row says so and Up/Down/Enter keep working on the eight shown. A `#` menu only ever offers
-names writable as one tag token — a page with spaces is never inserted as `#Dos Palabras` — while a
-written day is offered in both, its date being a legal tag. Up/Down move the highlight, Enter or a click
-inserts `[[Name]]` or `#Name` and puts the caret after it (no brackets round a tag), and Esc leaves the
-text exactly as typed. A non-empty query with no match still closes as `[[query]]` or `#query`, so saving
+`+N more` row says so and Up/Down/Enter keep working on the eight shown. When a `[[` query matches no
+name, the menu adds one leading, selectable row that reads `Create page “X”` (`linkCreateName`); Enter or
+a click inserts `[[X]]`, and a matching name suppresses the row so a page called `Proyecto` can never be
+created beside `Proyecto Alfa`. A query with brackets or a line break is not offered for creation. A `#`
+menu only ever offers names writable as one tag token — a page with spaces is never inserted as
+`#Dos Palabras` — while a written day is offered in both, its date being a legal tag, and `#` never gets a
+create row. Up/Down move the highlight over the create row and the names, Enter or a click inserts
+`[[Name]]` or `#Name` and puts the caret after it (no brackets round a tag), and Esc leaves the text
+exactly as typed. A non-empty query with no match still closes as `[[query]]` or `#query`, so saving
 creates the page; an empty query closes inserting nothing. The list takes no focus, so typing keeps
 working, and it does not open inside inline code or a fence. While the slash menu is up it wins, as
 before, and the completion menus stand down.

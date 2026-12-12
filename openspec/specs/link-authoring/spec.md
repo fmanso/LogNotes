@@ -21,6 +21,11 @@ When the caret follows an unclosed `[[` outside code, the app SHALL offer the pa
 - **WHEN** a journal day has been written
 - **THEN** its date is part of the names the completion searches
 
+#### Scenario: No match offers a create row
+- **WHEN** the user types `[[Brand New Page` and no page matches
+- **THEN** a selectable row reads `Create page “Brand New Page”`, Enter inserts `[[Brand New Page]]`, and a
+  matching name suppresses the row
+
 #### Scenario: Inside code
 - **WHEN** `[[` is typed inside inline code or a fenced block
 - **THEN** no completion appears
