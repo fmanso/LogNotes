@@ -2717,6 +2717,8 @@ pub fn run() -> ! {
             .unwrap_or(false)
     };
 
+    // Scenario: remote-work / The flag is set from the journal and the day page / From the journal heading
+    // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
     let marked = driver::click_named(&QString::from("remoteToggle"), 0);
     wait_until(remote_today);
     driver::settle();
@@ -2751,6 +2753,7 @@ pub fn run() -> ! {
     driver::close_settings();
     driver::settle();
 
+    // Scenario: remote-work / The flag is set from the journal and the day page / From the day page
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::click_named(&QString::from("remoteToggle"), 0);
@@ -2797,6 +2800,7 @@ pub fn run() -> ! {
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
+    // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(|| !remote_today());
     driver::settle();

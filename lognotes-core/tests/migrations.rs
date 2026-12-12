@@ -78,6 +78,7 @@ fn fixtures_open_at_the_version_they_declare() {
 
 // Scenario: note-storage / Schema upgrades are atomic / An older file upgrades
 // Scenario: note-storage / Schema v5 stores board documents / Version 3 goes through both steps
+// Scenario: note-storage / Schema v6 stores the remote flag / Version 3 and 4 go through every step
 #[test]
 fn older_graphs_reach_the_current_schema_with_their_data() {
     for name in ["v1", "v2", "v3", "v4", "v5"] {
@@ -409,6 +410,7 @@ fn a_failed_v5_step_rolls_back_and_the_next_open_retries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: note-storage / Schema v6 stores the remote flag / Version 5 upgrades
 #[test]
 fn a_v5_database_upgrades_to_v6_with_an_empty_remote_table() {
     let dir = temp("v5-remote");
@@ -434,6 +436,7 @@ fn a_v5_database_upgrades_to_v6_with_an_empty_remote_table() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: note-storage / Schema v6 stores the remote flag / A failed step
 #[test]
 fn a_failed_v6_step_rolls_back_to_v5_and_the_next_open_retries() {
     let dir = temp("rollback-v6");
@@ -462,6 +465,7 @@ fn a_failed_v6_step_rolls_back_to_v5_and_the_next_open_retries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: note-storage / Schema v6 stores the remote flag / Fresh database
 #[test]
 fn a_fresh_database_is_created_at_v6_with_the_remote_table() {
     let dir = temp("fresh-v6");

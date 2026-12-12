@@ -91,6 +91,12 @@ whiteboard-cards / Canvas content that is not a block stays on the canvas / Shap
 # whiteboard-portability
 whiteboard-portability / Export warns that the canvas is not in the folder / Canvas loss warning
 
+# remote-work
+remote-work / A journal day carries a remote flag / A named page is not a workday
+remote-work / The journal shows the current quarter / Not on a page
+remote-work / The keyboard toggles the day in view / From a day page
+remote-work / The keyboard toggles the day in view / From a board
+
 # window-chrome
 window-chrome / The window draws its own frame on Windows / No title bar on Windows
 window-chrome / The window still behaves like a window / Drag the top bar

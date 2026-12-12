@@ -4009,6 +4009,7 @@ mod tests {
         );
     }
 
+    // Scenario: remote-work / The journal shows the current quarter / Current quarter
     #[test]
     fn the_remote_json_is_the_object_the_strip_and_settings_read() {
         let quarter = RemoteQuarter {
