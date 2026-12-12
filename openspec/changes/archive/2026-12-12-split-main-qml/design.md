@@ -94,7 +94,7 @@ working state. A component only reads the root state it uses; it never reaches i
 ids.
 
 The leaf controls keep a one-line inline adapter in `main.qml` (`component QuietButton: QuietButtonBase
-{ window: root; theme: theme }`) so the roughly seventy call sites do not change. That adapter is the
+{ host: root; theme: appTheme }`) so the roughly seventy call sites do not change. That adapter is the
 only inline component left in `main.qml`.
 
 ## The block delegate API
@@ -108,7 +108,9 @@ component exposes exactly the surface the root already reads:
 - `property int rowDepth`, `rowBlockId`;
 - `property string rowDate`, `rowText`;
 - `property bool rowRemote`, `rowFoldable`, `rowCollapsed`, `rowPlaceholder`;
-- `function stopPendingSave()` — stops the per-row debounce and flushes through `journal.edit`.
+- `function stopPendingSave()` — stops the per-row debounce. It does not write: the caller flushes, through
+  `journal.edit` in the fold path or through `flushUnsaved`/`journal.save_now` when leaving a view or
+  closing the window, exactly as slice 2 established.
 
 The root never reads any other id inside the delegate. The delegate keeps the per-row debounce, the
 editing/rendered switch, the fold chevron, the marker box and badge, the scheduled chip, the agenda check,

@@ -48,7 +48,7 @@
 
 ## 7. Block row delegate
 
-- [x] 7.1 Move the column delegate to `BlockRow.qml` with `window`, `theme`, `journal`, `rowWidth`, and the
+- [x] 7.1 Move the column delegate to `BlockRow.qml` with `host`, `theme`, `journal`, `rowWidth`, and the
   exposed row properties the root already reads; expose the editor as `blockEditor`.
 - [x] 7.2 Keep the per-row debounce, unsaved map, slash/link anchors, fold, marker, scheduled chip,
   agenda/reference/result rows and diagram in the delegate.
