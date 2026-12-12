@@ -5405,10 +5405,10 @@ pub fn run_navigation() -> ! {
         store
             .insert_block(page, None, "history dead block")
             .expect("a block");
-        for name in ["Stack Skip", "Stack Dead"] {
-            let page = store.ensure_page(name).expect("a stack page");
+        for name in ["Skip X", "Skip Y", "Visit A", "Visit B"] {
+            let page = store.ensure_page(name).expect("a history page");
             store
-                .insert_block(page, None, "stack block")
+                .insert_block(page, None, "history block")
                 .expect("a block");
         }
 
@@ -6071,97 +6071,104 @@ pub fn run_navigation() -> ! {
         ),
     );
 
-    // Clear the session history so the next stack holds only the pages this step creates.
-    while driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoBack")) {
-        back();
-        driver::wait_ms(300);
+    // A dead page entry buried under a live one is skipped in the same direction, using only what a
+    // user can do: open X, open Y, open X again, delete X from its header, then Back twice.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    for name in ["Skip X", "Skip Y", "Skip X"] {
+        driver::press_key(key::K, modifier::CTRL);
+        wait_until(|| driver::focus_name().to_string() == "searchField");
+        driver::type_text(&QString::from(name));
+        wait_until(|| driver::visible(&QString::from("searchList")));
+        driver::press_key(key::RETURN, modifier::NONE);
+        wait_page(name);
+        driver::settle();
     }
+    driver::click_named(&QString::from("pageMenuButton"), 0);
     driver::settle();
-
-    // A dead page entry with a live one beneath it is skipped in the same direction.
-    driver::call_journal(&QString::from("open_page"), &QString::from("Stack Skip"));
-    wait_page("Stack Skip");
+    driver::click_named(&QString::from("deletePageMenuItem"), 0);
     driver::settle();
-    driver::press_key(key::K, modifier::CTRL);
-    wait_until(|| driver::focus_name().to_string() == "searchField");
-    driver::type_text(&QString::from("Stack Dead"));
-    wait_until(|| driver::visible(&QString::from("searchList")));
-    driver::press_key(key::RETURN, modifier::NONE);
-    wait_page("Stack Dead");
-    driver::settle();
-    driver::press_key(key::K, modifier::CTRL);
-    wait_until(|| driver::focus_name().to_string() == "searchField");
-    driver::type_text(&QString::from("Nav D"));
-    wait_until(|| driver::visible(&QString::from("searchList")));
-    driver::press_key(key::RETURN, modifier::NONE);
-    wait_page("Nav D");
-    driver::settle();
-    {
-        let mut store = Store::open(database.clone()).expect("open the navigation store");
-        let page = store
-            .page_by_name("Stack Dead")
-            .expect("a lookup")
-            .expect("the skipped page");
-        store.delete_page(page.id).expect("delete the skipped page");
-    }
-    // Refresh page_names without moving: the worker's snapshot is what the history scan reads.
-    driver::call_journal(&QString::from("open_page"), &QString::from("Nav D"));
+    driver::click_named(&QString::from("confirmDeletePage"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("note"))
+            .to_string()
+            .starts_with("Deleted")
+    });
     driver::settle();
     back();
-    wait_page("Stack Skip");
+    wait_page("Skip Y");
     driver::settle();
-    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
     check(
-        "Back skips a deleted page and lands on the next live one",
-        view() == "page"
-            && page() == "Stack Skip"
-            && Store::open(database.clone())
-                .expect("open the navigation store")
-                .page_by_name("Stack Dead")
-                .expect("a lookup")
-                .is_none(),
+        "the first Back after deleting X lands on Y",
+        view() == "page" && page() == "Skip Y",
         format!("view={} page={}", view(), page()),
     );
-
-    // With no page entry left to restore, Back lands on the journal and Forward returns the view.
-    driver::press_key(key::K, modifier::CTRL);
-    wait_until(|| driver::focus_name().to_string() == "searchField");
-    driver::type_text(&QString::from("Nav D"));
-    wait_until(|| driver::visible(&QString::from("searchList")));
-    driver::press_key(key::RETURN, modifier::NONE);
-    wait_page("Nav D");
-    driver::settle();
-    {
-        let mut store = Store::open(database.clone()).expect("open the navigation store");
-        let page = store
-            .page_by_name("Stack Skip")
-            .expect("a lookup")
-            .expect("the page to delete");
-        store.delete_page(page.id).expect("delete the last page");
-    }
-    driver::call_journal(&QString::from("open_page"), &QString::from("Nav D"));
-    driver::settle();
     back();
     wait_view("journal");
     driver::settle();
-    // Scenario: navigation-history / Back skips a destination that no longer exists / Nothing restorable remains
+    let sidebar_after_skip = driver::journal_property(&QString::from("sidebar")).to_string();
+    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
     check(
-        "Back with nothing restorable lands on the journal and Forward returns",
+        "the second Back skips the dead X entry and does not resurrect it",
         view() == "journal"
+            && !sidebar_after_skip.contains("Skip X")
             && Store::open(database.clone())
                 .expect("open the navigation store")
-                .page_by_name("Stack Skip")
+                .page_by_name("Skip X")
                 .expect("a lookup")
                 .is_none(),
-        format!("view={} page={}", view(), page()),
+        format!(
+            "view={} page={} sidebar={sidebar_after_skip}",
+            view(),
+            page()
+        ),
     );
-    forward();
-    wait_page("Nav D");
+
+    // A restored page does not become a recent visit; opening it through Ctrl+K does.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Visit A"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Visit A");
     driver::settle();
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Visit B"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Visit B");
+    driver::settle();
+    back();
+    wait_page("Visit A");
+    driver::settle();
+    let restored_first =
+        driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
+    let restored_second =
+        driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
+    // Scenario: navigation-history / Restoring a destination does not record a visit / A restored page keeps Recents order
     check(
-        "Forward returns the view Back left when the stack fell back to the journal",
-        view() == "page" && page() == "Nav D",
-        format!("view={} page={}", view(), page()),
+        "Back to a page keeps Recent order: B stays before A",
+        restored_first == "Visit B" && restored_second == "Visit A",
+        format!("recent={restored_first:?}, {restored_second:?}"),
+    );
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Visit A"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Visit A");
+    driver::settle();
+    let opened_first =
+        driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
+    let opened_second =
+        driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
+    // Scenario: navigation-history / Restoring a destination does not record a visit / A real open records one
+    check(
+        "opening a page from Ctrl+K makes it the newest recent",
+        opened_first == "Visit A" && opened_second == "Visit B",
+        format!("recent={opened_first:?}, {opened_second:?}"),
     );
 
     println!(

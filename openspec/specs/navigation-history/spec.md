@@ -74,6 +74,22 @@ loaded days. The current view SHALL still be pushed to the opposite stack once, 
 - **WHEN** every page entry on the stack has been deleted
 - **THEN** Back lands on the journal with the current loaded days, and Forward returns the view it left
 
+### Requirement: Restoring a destination does not record a visit
+
+Back and Forward SHALL show the destination without recording a visit, so Recent order is unchanged.
+Opening a page through a click, a link, Ctrl+K, Favourites or another normal route SHALL still record the
+visit.
+
+#### Scenario: A restored page keeps Recents order
+
+- **WHEN** the user opens A, opens B, and presses Back to A
+- **THEN** Recent still lists B before A
+
+#### Scenario: A real open records one
+
+- **WHEN** the user then opens A through Ctrl+K
+- **THEN** Recent lists A before B
+
 ### Requirement: Layers over the view are not history steps
 
 Editing, folding, indenting, a theme change, the sidebar toggle, opening or closing Settings, and the

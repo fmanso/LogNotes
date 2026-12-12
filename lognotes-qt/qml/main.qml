@@ -445,7 +445,7 @@ ApplicationWindow {
         root.prepareViewChange()
         root.pendingHistoryEntry = entry
         if (entry.kind === "page") {
-            journal.open_page(entry.name)
+            journal.show_page(entry.name)
         } else if (entry.kind === "search") {
             journal.open_search(entry.query)
         } else {

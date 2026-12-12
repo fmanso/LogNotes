@@ -399,8 +399,10 @@ the caret on the empty body line, because a fence is the only way the block can 
   its canvas are one destination named by the page, so opening the same name does not push a second entry.
   Back and Forward scan the stack for the first entry whose page still exists; a page deleted since its
   visit is skipped and never reopened or recreated, and when none remains the journal returns with its
-  loaded days. Leaving flushes the pending editor text, and leaving a board drains the canvas through the
-  same `lognotesFlush`/250 ms path closing uses.
+  loaded days. A restore calls `show_page`, which records no visit, so Recent order changes only when a
+  page is opened through a click, a link, Ctrl+K, Favourites or another normal `open_page` route. Leaving
+  flushes the pending editor text, and leaving a board drains the canvas through the same
+  `lognotesFlush`/250 ms path closing uses.
   On return the block id resolves in the new snapshot and takes the caret at its offset; a block that is
   gone or folded away falls back to the first editable block in the same view. Full search results reopen
   their query without inventing a caret. The board card's `openBlock` is published as a view request

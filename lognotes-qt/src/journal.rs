@@ -375,6 +375,11 @@ pub mod qobject {
         #[qinvokable]
         fn open_page(self: Pin<&mut Self>, name: &QString);
 
+        /// Show a page that already exists without recording a visit. This is the history path:
+        /// Back and Forward must not reorder Recent.
+        #[qinvokable]
+        fn show_page(self: Pin<&mut Self>, name: &QString);
+
         /// Create a board from the New board dialog and open it.
         #[qinvokable]
         fn create_board(self: Pin<&mut Self>, name: &QString);
@@ -1563,6 +1568,15 @@ impl qobject::Journal {
             // lands on a page you can type in rather than on an empty view that refuses a keystroke.
             self.as_mut().dispatch(Some(Command::OpenPage { name }));
         }
+    }
+
+    fn show_page(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string();
+        if name.trim().is_empty() {
+            return;
+        }
+        self.as_mut().rust_mut().mode = Mode::Page(name);
+        self.as_mut().dispatch(None);
     }
 
     fn create_board(mut self: Pin<&mut Self>, name: &QString) {
