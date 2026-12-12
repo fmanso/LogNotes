@@ -3262,9 +3262,6 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme"))
         ),
     );
-    // Leave Settings scrolled as the backup step below expects it.
-    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
-    driver::settle();
 
     // The day's copy was written as the store opened; "Back up now" adds one beside it.
     let count_backups = || {
@@ -3274,6 +3271,11 @@ pub fn run() -> ! {
             .count()
     };
     let before_backup = count_backups();
+    // Scroll the BACKUPS section into view first: where Settings was left scrolled depends on
+    // the steps above, and a click outside the viewport reaches nothing.
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 400.0);
+    driver::settle();
+    shot("31a-before-backup-click");
     driver::click_named(&QString::from("backupNow"), 0);
     wait_until(|| count_backups() > before_backup);
     check(

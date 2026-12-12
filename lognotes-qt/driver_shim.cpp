@@ -430,10 +430,12 @@ bool lognotes_scroll_named(const QString& name, double y) {
         return false;
     }
     // A request past the end means the end: Flickable does not clamp a programmatic
-    // contentY on its own, and an unclamped overshoot puts every item off screen.
+    // contentY on its own, and an unclamped overshoot puts every item off screen. When the
+    // content fits the viewport there is nowhere to scroll, so every request lands at 0;
+    // passing the request through there overshoots by the full amount.
     const double limit = matches.first()->property("contentHeight").toDouble()
                          - matches.first()->height();
-    const double clamped = y < 0.0 ? 0.0 : (limit > 0.0 && y > limit ? limit : y);
+    const double clamped = limit <= 0.0 ? 0.0 : (y < 0.0 ? 0.0 : (y > limit ? limit : y));
     matches.first()->setProperty("contentY", clamped);
     return true;
 }
