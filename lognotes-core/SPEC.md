@@ -141,7 +141,7 @@ ever visible.
 | `set_collapsed(block, bool)` | Persists fold state. Outside the undo history. |
 | `set_remote(date, bool)` | Marks a journal day remote or not. Validates the date, upserts `journal_day`, and never touches `page`. Outside the undo history, like the star; an import writes flags through the private `Action::SetRemote` instead, so they undo with the import. |
 | `apply_consolidation(request)` | Writes one project digest (brief, timeline, last-consolidated date) and its agent tasks as a single composite action. Validates the target, dates, self-links, duplicates, task provenance, and text size before writing. Returns the through date, source days, counts, and block ids. |
-| `create_board(name)` | Finds or creates a named page and attaches a board with the empty document. A page with blocks keeps them in its outline; they are not placed on the canvas. A journal day is refused. Creation is outside undo, like page creation. |
+| `create_board(name)` | Creates a page and its board with the empty document. The name of an existing board returns that board without a second row; the name of a plain page is refused with `PageExists`; a journal day with `BoardOnJournal`. A page never becomes a board. Creation is outside undo, like page creation. |
 | `board_document(page)` | The stored Excalidraw document. A page without a board is `NotABoard`. |
 | `save_board_document(page, document)` | Stores the document after checking it is a JSON object. A plain debounced write, outside app undo; the canvas owns its own history. |
 | `board_blocks(ids, ink)` | The canonical projection for the cards: content, rendered HTML, marker, schedule, page name, journal day. A block that no longer exists returns `None`; the caller renders `Missing block`. |
@@ -179,10 +179,11 @@ mentions do not block. Journal days are never renamed or deleted.
 
 ## Boards
 
-A board is a named page with one Excalidraw document. The store keeps the JSON text and never parses a
-shape; the view draws it. A block card is an `embeddable` element whose `link` is `lognotes://block/<id>` and
-whose `customData.blockId` is the same id. The element stores no block text: the app projects the canonical
-block on every request, so a card cannot drift from its block.
+A board is a named page with one Excalidraw document. A page and a board are separate types: nothing in the
+store converts one into the other, and `create_board` is the only command that writes a board row. The store
+keeps the JSON text and never parses a shape; the view draws it. A block card is an `embeddable` element
+whose `link` is `lognotes://block/<id>` and whose `customData.blockId` is the same id. The element stores no
+block text: the app projects the canonical block on every request, so a card cannot drift from its block.
 
 The document is written by a debounced `save_board_document`, outside app undo. Excalidraw owns the
 canvas's own undo. Deleting a board page captures the document (`BoardCapture`), so one app undo restores

@@ -366,19 +366,12 @@ pub mod qobject {
         #[qinvokable]
         fn first_editable_row_from(self: &Self, start: i32) -> i32;
 
-        /// Open a named page: its blocks and its references. Creates the page if it does not exist.
+        /// Open a named page: its board on the canvas when it has one, its outline otherwise. Opening
+        /// never creates a board and never converts either type.
         #[qinvokable]
         fn open_page(self: Pin<&mut Self>, name: &QString);
 
-        /// Open a page's canvas. A missing board is created on a named page.
-        #[qinvokable]
-        fn open_board(self: Pin<&mut Self>, name: &QString);
-
-        /// Show a page's outline even when the page is a board.
-        #[qinvokable]
-        fn show_outline(self: Pin<&mut Self>, name: &QString);
-
-        /// Create a board on a named page and open it.
+        /// Create a board from the New board dialog and open it.
         #[qinvokable]
         fn create_board(self: Pin<&mut Self>, name: &QString);
 
@@ -596,11 +589,8 @@ impl Row {
 enum Mode {
     #[default]
     Journal,
+    /// A named page. Its board row decides whether the snapshot shows the canvas or the outline.
     Page(String),
-    /// A page forced to its outline, even when the page is a board.
-    Outline(String),
-    /// A page's canvas.
-    Board(String),
     /// The full results of a query: every match, in the column area.
     Search(String),
 }
@@ -701,9 +691,7 @@ enum Destination {
 fn destination(mode: &Mode, row: &Row) -> Destination {
     match mode {
         Mode::Journal | Mode::Search(_) => Destination::Day(row.date.clone()),
-        Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => {
-            Destination::Page(name.clone())
-        }
+        Mode::Page(name) => Destination::Page(name.clone()),
     }
 }
 
@@ -1569,30 +1557,12 @@ impl qobject::Journal {
         }
     }
 
-    fn open_board(mut self: Pin<&mut Self>, name: &QString) {
-        let name = name.to_string();
-        if name.trim().is_empty() {
-            return;
-        }
-        self.as_mut().rust_mut().mode = Mode::Board(name.clone());
-        self.as_mut().dispatch(Some(Command::BoardCreate { name }));
-    }
-
-    fn show_outline(mut self: Pin<&mut Self>, name: &QString) {
-        let name = name.to_string();
-        if name.trim().is_empty() {
-            return;
-        }
-        self.as_mut().rust_mut().mode = Mode::Outline(name.clone());
-        self.as_mut().dispatch(None);
-    }
-
     fn create_board(mut self: Pin<&mut Self>, name: &QString) {
         let name = name.to_string().trim().to_string();
         if name.is_empty() {
             return;
         }
-        self.as_mut().rust_mut().mode = Mode::Board(name.clone());
+        self.as_mut().rust_mut().mode = Mode::Page(name.clone());
         self.as_mut().dispatch(Some(Command::BoardCreate { name }));
     }
 
@@ -1951,7 +1921,7 @@ impl qobject::Journal {
         self.as_mut().rust_mut().mode = outcome.mode.clone();
         let query = match &outcome.mode {
             Mode::Search(query) => query.as_str(),
-            Mode::Journal | Mode::Page(_) | Mode::Outline(_) | Mode::Board(_) => "",
+            Mode::Journal | Mode::Page(_) => "",
         };
         self.as_mut().set_view_query(QString::from(query));
         if let Some(note) = &outcome.note {
@@ -1977,9 +1947,7 @@ impl qobject::Journal {
         self.as_mut()
             .set_page_remote(outcome.page.as_ref().is_some_and(|page| page.remote));
         self.as_mut().set_page_name(match &outcome.mode {
-            Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => {
-                QString::from(name.as_str())
-            }
+            Mode::Page(name) => QString::from(name.as_str()),
             Mode::Journal | Mode::Search(_) => QString::from(""),
         });
 
@@ -1989,7 +1957,7 @@ impl qobject::Journal {
 
         if let Some(board) = &outcome.board {
             let document = board.document.clone();
-            if let Mode::Board(name) = &outcome.mode {
+            if let Mode::Page(name) = &outcome.mode {
                 self.as_mut().rust_mut().board_name = name.clone();
             }
             self.as_mut().begin_reset_model();
@@ -2153,7 +2121,7 @@ fn apply_page_action(
     action: PageActionKind,
 ) -> (String, Option<Mode>) {
     let page_name = match mode {
-        Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => name,
+        Mode::Page(name) => name,
         Mode::Journal | Mode::Search(_) => {
             return ("no page is in view".to_string(), None);
         }
@@ -2168,11 +2136,7 @@ fn apply_page_action(
                         "Renamed to {new_name}; {} blocks rewritten, {} plain mentions left",
                         changed.blocks, changed.mentions
                     );
-                    let next = match mode {
-                        Mode::Board(_) => Mode::Board(new_name),
-                        _ => Mode::Page(new_name),
-                    };
-                    (note, Some(next))
+                    (note, Some(Mode::Page(new_name)))
                 }
                 Err(error) => (error.to_string(), None),
             },
@@ -2615,7 +2579,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 // A named page can disappear under the view (undoing its rename). Fall back to the
                 // journal rather than leaving an empty page you could type into and recreate.
                 let mut mode = mode;
-                if let Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) = &mode {
+                if let Mode::Page(name) = &mode {
                     if !lognotes_core::is_date_name(name)
                         && store.page_by_name(name).ok().flatten().is_none()
                     {
@@ -2956,15 +2920,11 @@ fn snapshot(
     if let Mode::Search(query) = mode {
         return search_outcome(store, query);
     }
-    if let Mode::Board(name) = mode {
-        return board_outcome(store, name, theme);
-    }
-    if let Mode::Page(name) | Mode::Outline(name) = mode {
+    if let Mode::Page(name) = mode {
         let page = store.page_by_name(name).ok().flatten();
-        if matches!(mode, Mode::Page(_))
-            && page
-                .as_ref()
-                .is_some_and(|page| store.board_of_page(page.id).ok().flatten().is_some())
+        if page
+            .as_ref()
+            .is_some_and(|page| store.board_of_page(page.id).ok().flatten().is_some())
         {
             return board_outcome(store, name, theme);
         }
@@ -3200,7 +3160,7 @@ fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
         page_names: page_names_json(store),
         dump_state: None,
         focus_row: None,
-        mode: Mode::Board(name.to_string()),
+        mode: Mode::Page(name.to_string()),
         ready: true,
         can_undo: store.can_undo(),
         can_redo: store.can_redo(),
@@ -4054,6 +4014,66 @@ mod tests {
         assert_eq!(
             page_header(&page.name, page.journal_date.as_deref(), page.remote).date,
             ""
+        );
+    }
+
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    #[test]
+    fn opening_a_page_writes_no_board_and_opening_a_board_writes_no_page() {
+        let mut store = session();
+        let plain = store.ensure_page("Plain").expect("a page");
+        let board_page = store.create_board("Canvas").expect("a board");
+
+        run_test(
+            &mut store,
+            Command::OpenPage {
+                name: "Plain".into(),
+            },
+        )
+        .expect("open the page");
+        assert!(
+            store.board_of_page(plain).expect("a lookup").is_none(),
+            "opening a page created no board row"
+        );
+        let mut diagrams = Diagrams::default();
+        let outcome = snapshot(
+            &mut store,
+            &[],
+            &Mode::Page("Plain".into()),
+            &mut diagrams,
+            "light",
+        );
+        assert_eq!(outcome.view, "page", "a page opens in its outline");
+        assert!(outcome.board.is_none());
+
+        let pages_before = store.pages().expect("pages").len();
+        run_test(
+            &mut store,
+            Command::OpenPage {
+                name: "Canvas".into(),
+            },
+        )
+        .expect("open the board");
+        assert_eq!(
+            store.pages().expect("pages").len(),
+            pages_before,
+            "opening a board created no page row"
+        );
+        let outcome = snapshot(
+            &mut store,
+            &[],
+            &Mode::Page("Canvas".into()),
+            &mut diagrams,
+            "light",
+        );
+        assert_eq!(outcome.view, "board", "a board opens on its canvas");
+        assert!(outcome.board.is_some());
+        assert!(
+            store
+                .board_of_page(board_page.id)
+                .expect("a lookup")
+                .is_some(),
+            "the board row is unchanged"
         );
     }
 

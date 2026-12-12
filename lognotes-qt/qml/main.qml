@@ -226,19 +226,15 @@ ApplicationWindow {
             return { kind: "search", name: "", query: journal.view_query }
         }
         if (journal.view === "page" || journal.view === "board") {
-            return { kind: journal.view, name: journal.page_name, query: "" }
+            return { kind: "page", name: journal.page_name, query: "" }
         }
         return { kind: "journal", name: "", query: "" }
     }
 
-    // A page and its board are one destination: the view switch changes the mode, not the place.
+    // A page and its canvas are one destination: both report kind "page" with the same name, so
+    // opening the same name again is not a new history step.
     function sameDestination(a, b) {
-        if (a.kind === b.kind) {
-            return a.name === b.name && a.query === b.query
-        }
-        const pageKinds = (a.kind === "page" || a.kind === "board")
-                          && (b.kind === "page" || b.kind === "board")
-        return pageKinds && a.name === b.name
+        return a.kind === b.kind && a.name === b.name && a.query === b.query
     }
 
     function caretRow() {
@@ -395,10 +391,8 @@ ApplicationWindow {
     function restoreEntry(entry) {
         root.prepareViewChange()
         root.pendingHistoryEntry = entry
-        if (entry.kind === "board") {
-            journal.open_board(entry.name)
-        } else if (entry.kind === "page") {
-            journal.show_outline(entry.name)
+        if (entry.kind === "page") {
+            journal.open_page(entry.name)
         } else if (entry.kind === "search") {
             journal.open_search(entry.query)
         } else {
@@ -415,7 +409,6 @@ ApplicationWindow {
             return journal.view === "search" && journal.view_query === entry.query
         }
         return journal.page_name === entry.name
-                && (entry.kind === "board" ? journal.view === "board" : journal.view === "page")
     }
 
     // Runs once the restored snapshot has landed: the block id resolves against the new rows, and a
@@ -423,12 +416,16 @@ ApplicationWindow {
     function restoreHistoryView(entry) {
         root.pendingHistoryEntry = null
         root.pendingViewFocus = false
-        if (entry.kind === "board" || entry.kind === "search") {
+        if (entry.kind === "search") {
             root.focusRow = 0
             root.wantsFocus = false
-            if (entry.kind === "search") {
-                list.forceActiveFocus()
-            }
+            list.forceActiveFocus()
+            return
+        }
+        // A board has no rows to focus; the view, not the entry kind, says which one this is.
+        if (journal.view === "board") {
+            root.focusRow = 0
+            root.wantsFocus = false
             return
         }
         let row = entry.blockId >= 0 ? journal.row_for_block(entry.blockId) : -1

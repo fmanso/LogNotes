@@ -148,8 +148,8 @@ JSON text column. The canvas is Excalidraw, embedded in a Qt WebEngine view, so 
 frames, sticky notes, text, selection, and the canvas's own undo come from the library instead of this
 codebase. A block card is an `embeddable` element named by a block id; the document stores no block text, and
 a block may appear as many cards on as many boards as the user wants. Clicking a card opens the block's page
-or journal day with the caret in the block. The page's own blocks stay in the outline and are not placed on
-the canvas automatically.
+or journal day with the caret in the block. A page is never converted into a board and a board never shows
+blocks: its own blocks are not placed on the canvas automatically.
 
 The app and the canvas meet at one `QWebChannel` bridge. JavaScript asks for the block map, saves the
 document, opens a block, and asks for the relink picker; QML pushes the document, the block map, the theme,

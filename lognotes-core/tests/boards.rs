@@ -31,7 +31,7 @@ fn temp_database(name: &str) -> PathBuf {
     dir.join("lognotes.db")
 }
 
-// Scenario: whiteboard-canvas / A named page can become a board / Create a board
+// Scenario: whiteboard-canvas / A board is its own page / Create a board
 #[test]
 fn a_free_name_creates_a_page_and_its_board() {
     let mut store = store();
@@ -42,7 +42,7 @@ fn a_free_name_creates_a_page_and_its_board() {
     assert_eq!(row.background, "grid");
 }
 
-// Scenario: whiteboard-canvas / A named page can become a board / Journal day refused
+// Scenario: whiteboard-canvas / A board is its own page / Journal day refused
 // Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Journal day
 #[test]
 fn a_board_page_is_not_a_board_on_a_journal_day() {
@@ -149,21 +149,63 @@ fn deleting_a_board_page_and_undoing_restores_the_document() {
     assert_eq!(store.board_document(page).expect("the document"), document);
 }
 
-// Scenario: whiteboard-canvas / A named page can become a board / Convert a page
-// Scenario: whiteboard-canvas / A board opens on its canvas / Owned cards
+// Scenario: whiteboard-canvas / A board is its own page / A page is refused
 #[test]
-fn converting_a_page_keeps_its_blocks_in_the_outline_and_opens_empty() {
+fn an_existing_page_never_becomes_a_board() {
     let mut store = store();
     let page = store.ensure_page("Auth flow").expect("a page");
     let block = store.insert_block(page, None, "Login").expect("a block");
 
-    let board = board(&mut store, "Auth flow");
+    assert!(
+        matches!(store.create_board("Auth flow"), Err(Error::PageExists(_))),
+        "an existing page is not a board name"
+    );
 
     let blocks = store.page_blocks(page).expect("blocks");
-    assert_eq!(blocks.len(), 1, "the page keeps its outline");
+    assert_eq!(blocks.len(), 1, "the page keeps its blocks");
+    assert_eq!(blocks[0].id, block);
+    assert!(
+        store.board_of_page(page).expect("a lookup").is_none(),
+        "the page did not gain a board"
+    );
+}
+
+// Scenario: whiteboard-canvas / A board opens on its canvas / Blocks are not placed on the canvas
+#[test]
+fn blocks_on_a_board_page_never_enter_the_document() {
+    let mut store = store();
+    let page = board(&mut store, "Auth flow");
+    let block = store
+        .insert_block(page, None, "not on the canvas")
+        .expect("a block");
+
+    let blocks = store.page_blocks(page).expect("blocks");
+    assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].id, block);
     assert_eq!(
-        store.board_document(board).expect("a document"),
+        store.board_document(page).expect("a document"),
+        EMPTY_DOCUMENT,
+        "a page block is not placed on the canvas by itself"
+    );
+}
+
+// Scenario: whiteboard-canvas / A board is its own page / An existing board
+#[test]
+fn creating_an_existing_board_returns_the_same_row() {
+    let mut store = store();
+    let first = board(&mut store, "Auth flow");
+
+    let second = store.create_board("auth flow").expect("the same board");
+
+    assert_eq!(second.id, first, "the same board opens");
+    assert_eq!(second.name, "Auth flow");
+    assert_eq!(
+        store.pages().expect("pages").len(),
+        1,
+        "no second page or board row"
+    );
+    assert_eq!(
+        store.board_document(first).expect("a document"),
         EMPTY_DOCUMENT
     );
 }

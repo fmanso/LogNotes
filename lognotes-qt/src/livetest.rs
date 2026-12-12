@@ -616,12 +616,13 @@ pub fn run() -> ! {
         driver::visible(&QString::from("favouriteStar")),
         format!("rows={}", driver::row_count()),
     );
+    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
     check(
-        "named pages show the shared header in outline view",
+        "named pages show the shared header with no view switch",
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project"
             && driver::visible(&QString::from("pageMenuButton"))
-            && driver::visible(&QString::from("outlineButton"))
-            && driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
             && !driver::visible(&QString::from("boardBlockButton")),
         format!(
             "heading={:?} menu={} outline={} board={} add={}",
@@ -845,8 +846,8 @@ pub fn run() -> ! {
         ),
     );
 
-    // The Outline/Board switch from the keyboard, both directions. A dedicated page keeps the
-    // board this creates from changing how My Project opens for the rest of the run.
+    // A plain page opens in its outline and the shared header offers no view switch. A dedicated page
+    // keeps the rest of the run's pages independent of this check.
     {
         let mut store =
             Store::open(root.join("lognotes.db")).expect("open the keyboard page store");
@@ -861,33 +862,21 @@ pub fn run() -> ! {
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Keyboard View"
     });
-    driver::press_key(key::K, modifier::CTRL);
-    wait_until(|| driver::focus_name().to_string() == "searchField");
-    tab_until("boardButton", 18);
-    driver::wait_ms(120);
-    let on_board_button = driver::focus_name().to_string() == "boardButton";
-    driver::press_key(key::RETURN, modifier::NONE);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
-    let board_view = driver::journal_property(&QString::from("view")).to_string() == "board";
-    shot("16d-board-keyboard");
-    driver::press_key(key::K, modifier::CTRL);
-    wait_until(|| driver::focus_name().to_string() == "searchField");
-    if driver::focus_name().to_string() == "searchField" {
-        tab_until("outlineButton", 18);
-    }
-    let on_outline_button = driver::focus_name().to_string() == "outlineButton";
-    driver::press_key(key::RETURN, modifier::NONE);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
-    // Scenario: accessibility / The shell controls are in the Tab chain / View switch from the keyboard
+    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
     check(
-        "the outline/board switch works from the keyboard in both directions",
-        on_board_button
-            && board_view
-            && on_outline_button
-            && driver::journal_property(&QString::from("view")).to_string() == "page",
+        "a page opens in its outline and shows no view switch",
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Keyboard View"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("boardBlockButton")),
         format!(
-            "board_button={on_board_button} board={board_view} outline_button={on_outline_button} view={}",
-            driver::journal_property(&QString::from("view"))
+            "view={} heading={:?} outline={} board={} add={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
         ),
     );
 
@@ -3472,8 +3461,9 @@ pub fn run() -> ! {
     );
 
     // ---- a board: document, block map, export, import, and the theme -------------------------
-    // Scenario: whiteboard-canvas / A named page can become a board / Create a board
+    // Scenario: whiteboard-canvas / A board is its own page / Create a board
     // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
     // Scenario: whiteboard-canvas / The canvas is embedded offline / Bridge
     driver::call_journal(&QString::from("open_page"), &QString::from("Canvas Source"));
     wait_until(|| {
@@ -3498,49 +3488,25 @@ pub fn run() -> ! {
     shot("34a-board-empty");
     let document = board_value();
     check(
-        "a board opens under its shared page header",
+        "a board opens under its shared page header with no view switch",
         driver::visible(&QString::from("boardView"))
             && driver::visible(&QString::from("pageHeading"))
-            && driver::visible(&QString::from("outlineButton"))
-            && driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
             && driver::visible(&QString::from("boardBlockButton"))
             && document["type"] == "excalidraw"
             && document["elements"]
                 .as_array()
                 .is_some_and(|elements| elements.is_empty()),
         format!(
-            "heading={:?} view={} document={document}",
+            "heading={:?} view={} outline={} board={} add={} document={document}",
             driver::named_text(&QString::from("pageHeading"), 0).to_string(),
-            driver::journal_property(&QString::from("view"))
-        ),
-    );
-
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Back to the outline
-    driver::click_named(&QString::from("outlineButton"), 0);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
-    shot("34a-board-outline");
-    check(
-        "the outline keeps the shared header and hides the board command",
-        driver::journal_property(&QString::from("view")).to_string() == "page"
-            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
-            && driver::visible(&QString::from("outlineButton"))
-            && driver::visible(&QString::from("boardButton"))
-            && !driver::visible(&QString::from("boardBlockButton")),
-        format!(
-            "view={} heading={:?} outline={} board={} add={}",
             driver::journal_property(&QString::from("view")),
-            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
             driver::visible(&QString::from("outlineButton")),
             driver::visible(&QString::from("boardButton")),
             driver::visible(&QString::from("boardBlockButton"))
         ),
     );
-    driver::click_named(&QString::from("boardButton"), 0);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
-    wait_until(|| {
-        driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
-            == "LogNotes board"
-    });
     driver::wait_ms(300);
 
     // A block from another named page makes the WebChannel card path exercise the shared header.
@@ -3596,16 +3562,23 @@ pub fn run() -> ! {
     // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
     // The native picker searches the graph and asks the canvas to add a second, independent card.
     // Scenario: whiteboard-canvas / A board opens on its canvas / Add a block from the header
+    // Scenario: accessibility / The shell controls are in the Tab chain / Block + from the keyboard
+    driver::click_named(&QString::from("searchField"), 0);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    let reached_add = tab_until("boardBlockButton", 20);
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
     check(
-        "the board keeps its add-card command in the page header",
-        driver::visible(&QString::from("boardBlockButton")),
+        "Block + is in the Tab chain and Enter opens the block picker",
+        reached_add
+            && driver::visible(&QString::from("boardBlockButton"))
+            && driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")),
         format!(
-            "visible={}",
-            driver::visible(&QString::from("boardBlockButton"))
+            "reached={reached_add} visible={} picker={}",
+            driver::visible(&QString::from("boardBlockButton")),
+            driver::named_bool(&QString::from("blockPicker"), &QString::from("visible"))
         ),
     );
-    driver::click_named(&QString::from("boardBlockButton"), 0);
-    wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
     driver::click_named(&QString::from("pickerField"), 0);
     driver::type_text(&QString::from("Canvas source block"));
     wait_until(|| driver::visible(&QString::from("pickerHit")));
@@ -3683,6 +3656,23 @@ pub fn run() -> ! {
         driver::journal_property(&QString::from("view")).to_string() == "board"
             && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
     });
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    check(
+        "a board reached from a Ctrl+K result opens on its canvas with no view switch",
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "view={} heading={:?} outline={} board={} add={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
     wait_until(|| {
         driver::journal_property(&QString::from("board_blocks"))
             .to_string()
@@ -3825,6 +3815,39 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("page_favourite"))
         ),
     );
+
+    // The same board reached from Favourites is still the canvas, never an outline with a switch.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    let on_favourite = tab_until("sidebarRow", 20);
+    let favourite_page = driver::focus_property(&QString::from("rowPage")).to_string();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+    });
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    check(
+        "a board reached from Favourites opens on its canvas with no view switch",
+        on_favourite
+            && favourite_page == "Board Test"
+            && driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "row={on_favourite}/{favourite_page:?} view={} heading={:?} outline={} board={} add={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
+
     // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
     driver::click_named(&QString::from("pageMenuButton"), 0);
     driver::settle();
@@ -4943,6 +4966,10 @@ pub fn run_navigation() -> ! {
                 .expect("a filler block");
         }
 
+        // The board exists before a link names it: a link to a board must find the board, not
+        // create a plain page that could never become one.
+        store.create_board("Board Trip").expect("the board");
+
         let page = store.ensure_page("Nav A").expect("page A");
         store.insert_block(page, None, "alpha origin").expect("A0");
         store.insert_block(page, None, "[[Nav B]]").expect("A1");
@@ -4979,7 +5006,6 @@ pub fn run_navigation() -> ! {
             .expect("the child");
         store.indent(child).expect("indent the child");
 
-        store.create_board("Board Trip").expect("the board");
         let source = store.ensure_page("Card Source").expect("the card's page");
         let canvas_block = store
             .insert_block(source, None, "canvas target")
@@ -5286,29 +5312,56 @@ pub fn run_navigation() -> ! {
     );
     shot("03-navigation-journal");
 
-    // A page's outline/board switch is a mode change, not a destination.
+    // A board link opens its canvas directly, with no view switch, and is one history step.
     driver::call_journal(&QString::from("open_page"), &QString::from("Nav A"));
     wait_page("Nav A");
     driver::settle();
+    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
+    check(
+        "a page opens in its outline with no view switch",
+        view() == "page"
+            && page() == "Nav A"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "view={} page={} outline={} board={} add={}",
+            view(),
+            page(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
     driver::click_link(3);
     wait_view("board");
     wait_page("Board Trip");
     driver::settle();
     driver::wait_ms(300);
-    driver::click_named(&QString::from("outlineButton"), 0);
-    wait_view("page");
-    driver::settle();
-    driver::click_named(&QString::from("boardButton"), 0);
-    wait_view("board");
-    driver::settle();
-    driver::wait_ms(300);
+    // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
+    check(
+        "a board link opens its canvas with no view switch",
+        view() == "board"
+            && page() == "Board Trip"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "view={} page={} outline={} board={} add={}",
+            view(),
+            page(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
     back();
     wait_page("Nav A");
     wait_view("page");
     driver::settle();
-    // Scenario: navigation-history / Layers over the view are not history steps / Outline to Board creates no entry
+    // Scenario: navigation-history / Layers over the view are not history steps / A board link is one history step
     check(
-        "Outline to Board creates no entry, so Back leaves the page",
+        "a board is its own destination, so Back leaves the board",
         page() == "Nav A" && view() == "page",
         format!("view={} page={}", view(), page()),
     );

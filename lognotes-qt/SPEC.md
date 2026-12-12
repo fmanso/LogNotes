@@ -56,7 +56,7 @@ entry point do not change, so the driver still grabs the one root window.
 | `StatusOverlay.qml` | the unreadable-store pane and the two note lines |
 | `TopBar.qml` | the wordmark, sidebar toggle, search field (with its debounce), and the Windows controls |
 | `Sidebar.qml` | pinned destinations, Back/Forward, Favourites, Recent and the theme toggle |
-| `PageHeader.qml` | the page title, star, page menu trigger, Outline/Board switch and Block + |
+| `PageHeader.qml` | the page title, star, page menu trigger and, on a board, Block + |
 | `RemoteStrip.qml` | the quarter label, share and written-day counts |
 | `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
 | `BlockRow.qml` | one column row: heading, indentation and guides, fold, marker, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
@@ -132,13 +132,17 @@ materialises a day (`ensure_journal_page` + insert). This is a view-layer rule, 
 
 ## Three views
 
-The model shows the journal column, one page, or one page's board — a named page, or a journal day reached by
-its date. `open_page(name)` / `show_journal()` set the mode, which is carried to the worker with every job so
-each snapshot is built for the view that asked for it: a page snapshot is its blocks plus `references(page)`,
-and for a date that page is the journal day itself; a journal snapshot is days plus the agenda. A board is a
-`Mode::Board(name)` snapshot, and `Mode::Outline(name)` forces a board page to its blocks. Opening a page that
-has a board lands on the canvas; `show_outline` is the control back. So a day has two views — where it sits
-in the column, and its own page — and only the column carries the agenda.
+The model shows the journal column, one page, or a board's canvas — a named page, a board, or a journal day
+reached by its date. `open_page(name)` / `show_journal()` set the mode, which is carried to the worker with
+every job so each snapshot is built for the view that asked for it: a page snapshot is its blocks plus
+`references(page)`, and for a date that page is the journal day itself; a journal snapshot is days plus the
+agenda. `Mode` keeps `Journal`, `Page(name)` and `Search(query)` only. The canvas routing lives in the
+`Mode::Page` snapshot: the worker reads the page's board row and returns the canvas view when it has one,
+the outline otherwise. `journal.view` still reports `"board"` for a canvas page, so QML keeps working.
+`open_page` is the one open path, used by Favourites, Recent, Ctrl+K results and `[[links]]`; opening never
+creates a board and never converts either type. `create_board` is the only creator and persists
+`Mode::Page(name)`. There is no view switch: a board never shows blocks, and a page never shows the canvas. So a day has two views — where it sits in the column, and its
+own page — and only the column carries the agenda.
 
 The page names ride along with each snapshot as a JSON array (`page_names`) for the dump context. Link
 completion does not ride on it: QML asks the worker per keystroke and paints the ranked answer core
@@ -169,9 +173,9 @@ canvas owns its undo: Excalidraw's `Ctrl+Z` never crosses into the app's history
 plain debounced write, not an app undo step; deleting the page captures the document, so one app undo
 restores the page and its canvas.
 
-`Board +` creates a board; `Block +` opens the native block picker, which searches with the same `search`
-query the switcher uses, then asks the canvas to add a card at the viewport center. The same picker is
-opened in relink mode by a missing card. The live test opens a board, adds a card, edits the block on its
+The New board dialog creates a board; `Block +` opens the native block picker, which searches with the
+same `search` query the switcher uses, then asks the canvas to add a card at the viewport center. The same
+picker is opened in relink mode by a missing card. The live test opens a board, adds a card, edits the block on its
 page, clicks the card, draws an arrow, deletes the block, sees `Missing block`, undoes, exports, imports, and
 screenshots light and dark.
 
@@ -334,8 +338,8 @@ the caret on the empty body line, because a fence is the only way the block can 
   Windows also has its window controls. The sidebar pins Journal, Back, Forward, New board, Go to date,
   and Settings above the scrolling Favourites and Recent collections, with the theme toggle pinned at the
   foot. Typing in the search field opens results below it, and `Ctrl+K` focuses it. Named pages share a
-  fixed header in outline and board views with the title, star, page menu, and view buttons; the board
-  view also has Block +. Journal days keep their in-column date headings and Remote controls.
+  fixed header with the title, star, and page menu; on a board it also carries Block +, with no view
+  switch. Journal days keep their in-column date headings and Remote controls.
 - **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
@@ -377,13 +381,14 @@ the caret on the empty body line, because a fence is the only way the block can 
   key before QML sees it, which no window shortcut can reach without changing the board.
 - **The column keeps a session history.** Back and forward stacks of destinations live in the window,
   never in the store, settings, or app undo, so a restart starts empty. An entry names the destination
-  (journal, page outline or board, day page, full search results with their query) and stores the caret's
-  block id, the editor offset, and the journal's loaded days and first visible row; each stack holds 50.
-  Only a change to a different destination pushes and clears Forward: links, the sidebar, the search
-  field, the date picker, a board card, the full-results step, and Esc out of the full results. Editing,
-  folding, the theme, the sidebar toggle, Settings, the help, and a page's own Outline/Board switch do
-  not push; the switch updates that page's remembered mode instead. Leaving flushes the pending editor
-  text, and leaving a board drains the canvas through the same `lognotesFlush`/250 ms path closing uses.
+  (journal, a page — in its outline or on its canvas — a day page, full search results with their query)
+  and stores the caret's block id, the editor offset, and the journal's loaded days and first visible row;
+  each stack holds 50. Only a change to a different destination pushes and clears Forward: links, the
+  sidebar, the search field, the date picker, a board card, the full-results step, and Esc out of the full
+  results. Editing, folding, the theme, the sidebar toggle, Settings, and the help do not push. A page and
+  its canvas are one destination named by the page, so opening the same name does not push a second entry.
+  Leaving flushes the pending editor text, and leaving a board drains the canvas through the same
+  `lognotesFlush`/250 ms path closing uses.
   On return the block id resolves in the new snapshot and takes the caret at its offset; a block that is
   gone or folded away falls back to the first editable block in the same view. Full search results reopen
   their query without inventing a caret. The board card's `openBlock` is published as a view request
@@ -436,8 +441,8 @@ the caret on the empty body line, because a fence is the only way the block can 
 - **The shell speaks its names, and the notes have a size.** Every custom control carries an `Accessible`
   name and role: the fold control says Fold/Unfold by state, the marker box says the marker, the star says
   Star/Unstar with the page name, and the glyph-only buttons (page menu, sidebar toggle, theme, window
-  controls, date-picker arrows) carry written names. The star, the page menu, the Outline/Board switch,
-  the top-bar toggle and the pinned sidebar controls join the Tab chain in visual order and activate with
+  controls, date-picker arrows) carry written names. The star, the page menu, Block + on a board, the
+  top-bar toggle and the pinned sidebar controls join the Tab chain in visual order and activate with
   Enter or Space; `QuietButton` and the custom items paint a 2 DIP `theme.accent` ring while focused.
   Tab and Backtab inside a block editor are still indent and outdent, so the route out is `Ctrl+K` and then
   Tab. Favourites and Recent are one Tab station with Up/Down; a long collection does not flood the chain.

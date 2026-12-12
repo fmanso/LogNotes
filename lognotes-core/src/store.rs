@@ -635,23 +635,37 @@ impl Store {
         self.board_of_page(page.id)
     }
 
-    /// Turn a named page into a board, or return it when it already is one. Creation is outside undo,
-    /// like page creation: a page is an address. A journal day is refused.
+    /// Create a page and its board, or return the board of a name that already has one. A page never
+    /// becomes a board: a name that is already a plain page is refused. Creation is outside undo, like
+    /// page creation: a page is an address. A journal day is refused.
     pub fn create_board(&mut self, name: &str) -> Result<Page> {
-        let page_id = ensure_page_on(&self.conn, name)?;
-        let page = self.page(page_id)?;
-        if page.kind == PageKind::Journal {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(Error::BadPageName);
+        }
+        if let Some(page) = self.page_by_name(trimmed)? {
+            if page.kind == PageKind::Journal {
+                return Err(Error::BoardOnJournal);
+            }
+            if read_board(&self.conn, page.id)?.is_some() {
+                return Ok(page);
+            }
+            return Err(Error::PageExists(page.name));
+        }
+        if is_date_name(trimmed) {
             return Err(Error::BoardOnJournal);
         }
-        if read_board(&self.conn, page_id)?.is_none() {
-            let now = now();
-            self.conn.execute(
-                "INSERT INTO board (page_id, background, created_at, updated_at)
-                 VALUES (?1, 'grid', ?2, ?2)",
-                params![page_id, now],
-            )?;
-        }
-        Ok(page)
+
+        let tx = self.conn.transaction()?;
+        let page_id = ensure_page_on(&tx, trimmed)?;
+        let now = now();
+        tx.execute(
+            "INSERT INTO board (page_id, background, created_at, updated_at)
+             VALUES (?1, 'grid', ?2, ?2)",
+            params![page_id, now],
+        )?;
+        tx.commit()?;
+        self.page(page_id)
     }
 
     /// The stored canvas document for a board page.
