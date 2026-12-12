@@ -2,6 +2,9 @@
 
 use lognotes_core::Store;
 
+#[path = "fixtures/mod.rs"]
+mod fixtures;
+
 fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
 }
@@ -197,4 +200,36 @@ fn query_punctuation_cannot_break_the_search() {
             "query {query:?} was refused"
         );
     }
+}
+
+// Scenario: note-storage / A board page cannot hold blocks / Search over a board
+#[test]
+fn a_legacy_block_on_a_board_is_not_in_block_search_or_the_total() {
+    let (path, _page, _block) =
+        fixtures::legacy_board_with_block("Board Legacy", "legacy text on a board");
+    let mut store = Store::open(&path).expect("the legacy graph");
+
+    let found = store.search("legacy", 5, 20).expect("store.search");
+
+    assert!(
+        found.pages.iter().any(|page| page.name == "Board Legacy"),
+        "the board is still a page you can find and open"
+    );
+    assert!(
+        found.blocks.is_empty(),
+        "a board's legacy block is not a block hit"
+    );
+    assert_eq!(found.total, 1, "the total counts the page, not the block");
+
+    let plain = store.ensure_page("Plain").expect("a page");
+    let block = store
+        .insert_block(plain, None, "legacy text on a plain page")
+        .expect("a block");
+    let found = store.search("legacy", 5, 20).expect("store.search");
+    assert_eq!(found.blocks.len(), 1);
+    assert_eq!(found.blocks[0].block.id, block);
+    assert_eq!(found.total, 2, "the page plus the plain page's block");
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(path.parent().expect("a folder"));
 }

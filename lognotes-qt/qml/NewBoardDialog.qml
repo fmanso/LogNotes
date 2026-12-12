@@ -9,7 +9,52 @@ ThemedDialogBase {
 
     function begin() {
         boardNameField.text = ""
+        newBoardMessage.text = ""
         open()
+    }
+
+    function isPageName(name) {
+        let names = []
+        try {
+            names = JSON.parse(journal.page_names)
+        } catch (error) {
+            names = []
+        }
+        const wanted = name.toLowerCase()
+        for (let index = 0; index < names.length; index++) {
+            if (names[index].toLowerCase() === wanted) return true
+        }
+        return false
+    }
+
+    function submit() {
+        const name = boardNameField.text.trim()
+        newBoardMessage.text = ""
+        if (name === "") {
+            newBoardMessage.text = qsTr("A board needs a name.")
+            return
+        }
+        if (name.includes("[") || name.includes("]")
+                || name.includes("\n") || name.includes("\r")) {
+            newBoardMessage.text = qsTr("A board name cannot contain brackets or a line break.")
+            return
+        }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(name)) {
+            newBoardMessage.text = qsTr("A date is a journal day, not a board.")
+            return
+        }
+        const existing = host.boardNameFor(name)
+        if (existing !== "") {
+            journal.open_page(existing)
+            close()
+            return
+        }
+        if (isPageName(name)) {
+            newBoardMessage.text = qsTr("It is already a page.")
+            return
+        }
+        journal.create_board(name)
+        close()
     }
 
     component QuietButton: QuietButtonBase {
@@ -30,8 +75,9 @@ ThemedDialogBase {
         spacing: 10
 
         Label {
+            objectName: "newBoardCopy"
             width: parent.width
-            text: qsTr("A board is a named page with a canvas. Its own notes stay editable in the outline.")
+            text: qsTr("A board is a canvas. Its cards point at blocks that live on pages and days.")
             color: theme.textMuted
             font.pixelSize: 12
             wrapMode: Text.WordWrap
@@ -42,32 +88,47 @@ ThemedDialogBase {
             objectName: "boardNameField"
             width: parent.width
             placeholderText: qsTr("Board name")
-            onAccepted: {
-                if (text.trim() !== "") {
-                    journal.create_board(text.trim())
-                    newBoardDialog.close()
-                }
-            }
+            onAccepted: newBoardDialog.submit()
+            Keys.onEscapePressed: newBoardDialog.close()
         }
 
-        Row {
-            spacing: 8
-            anchors.right: parent.right
+        Label {
+            id: newBoardMessage
+            objectName: "newBoardMessage"
+            width: parent.width
+            visible: text !== ""
+            text: ""
+            color: theme.dangerText
+            font.pixelSize: 12
+            wrapMode: Text.WordWrap
+        }
 
-            QuietButton {
-                objectName: "cancelNewBoard"
-                text: qsTr("Cancel")
-                onClicked: newBoardDialog.close()
-            }
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: theme.rule
+        }
 
-            QuietButton {
-                text: qsTr("Create")
-                variant: "primary"
-                onClicked: {
-                    if (boardNameField.text.trim() !== "") {
-                        journal.create_board(boardNameField.text.trim())
-                        newBoardDialog.close()
-                    }
+        Item {
+            width: parent.width
+            height: 32
+
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                QuietButton {
+                    objectName: "cancelNewBoard"
+                    text: qsTr("Cancel")
+                    onClicked: newBoardDialog.close()
+                }
+
+                QuietButton {
+                    objectName: "createNewBoard"
+                    text: qsTr("Create")
+                    variant: "primary"
+                    onClicked: newBoardDialog.submit()
                 }
             }
         }

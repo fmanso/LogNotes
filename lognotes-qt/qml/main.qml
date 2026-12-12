@@ -200,6 +200,8 @@ ApplicationWindow {
     property bool sidebarOpen: true
     property var sidebarFavourites: []
     property var sidebarRecent: []
+    // The board pages' names from the latest snapshot, for the New board dialog and the type mark.
+    property var boardNames: []
     // The window waits for the store, because the theme lives there and appearing light and then
     // turning dark is worse than appearing a few milliseconds later.
     property bool revealed: false
@@ -226,19 +228,46 @@ ApplicationWindow {
             return { kind: "search", name: "", query: journal.view_query }
         }
         if (journal.view === "page" || journal.view === "board") {
-            return { kind: journal.view, name: journal.page_name, query: "" }
+            return { kind: "page", name: journal.page_name, query: "" }
         }
         return { kind: "journal", name: "", query: "" }
     }
 
-    // A page and its board are one destination: the view switch changes the mode, not the place.
+    // A page and its canvas are one destination: both report kind "page" with the same name, so
+    // opening the same name again is not a new history step.
     function sameDestination(a, b) {
-        if (a.kind === b.kind) {
-            return a.name === b.name && a.query === b.query
+        return a.kind === b.kind && a.name === b.name && a.query === b.query
+    }
+
+    // A page entry is only usable while the page still exists; the names come from the last snapshot.
+    function pageNameExists(name) {
+        let names = []
+        try {
+            names = JSON.parse(journal.page_names)
+        } catch (error) {
+            names = []
         }
-        const pageKinds = (a.kind === "page" || a.kind === "board")
-                          && (b.kind === "page" || b.kind === "board")
-        return pageKinds && a.name === b.name
+        const wanted = name.toLowerCase()
+        for (let index = 0; index < names.length; index++) {
+            if (names[index].toLowerCase() === wanted) return true
+        }
+        return false
+    }
+
+    function entryRestorable(entry) {
+        return entry.kind !== "page" || root.pageNameExists(entry.name)
+    }
+
+    function journalEntry() {
+        return {
+            kind: "journal",
+            name: "",
+            query: "",
+            blockId: -1,
+            cursor: 0,
+            loadedDays: journal.loaded_days,
+            firstRow: 0
+        }
     }
 
     function caretRow() {
@@ -351,13 +380,21 @@ ApplicationWindow {
                 || root.backStack.length === 0) {
             return
         }
-        const entry = root.backStack[root.backStack.length - 1]
+        const stack = root.backStack.slice()
+        let chosen = -1
+        for (let index = stack.length - 1; index >= 0; index--) {
+            if (root.entryRestorable(stack[index])) {
+                chosen = index
+                break
+            }
+        }
+        const entry = chosen >= 0 ? stack[chosen] : root.journalEntry()
         let forward = root.forwardStack.slice()
         forward.push(root.captureViewEntry())
         while (forward.length > root.historyLimit) {
             forward.shift()
         }
-        root.backStack = root.backStack.slice(0, -1)
+        root.backStack = chosen >= 0 ? stack.slice(0, chosen) : []
         root.forwardStack = forward
         root.leaveView(function () { root.restoreEntry(entry) })
     }
@@ -367,13 +404,21 @@ ApplicationWindow {
                 || root.forwardStack.length === 0) {
             return
         }
-        const entry = root.forwardStack[root.forwardStack.length - 1]
+        const stack = root.forwardStack.slice()
+        let chosen = -1
+        for (let index = stack.length - 1; index >= 0; index--) {
+            if (root.entryRestorable(stack[index])) {
+                chosen = index
+                break
+            }
+        }
+        const entry = chosen >= 0 ? stack[chosen] : root.journalEntry()
         let back = root.backStack.slice()
         back.push(root.captureViewEntry())
         while (back.length > root.historyLimit) {
             back.shift()
         }
-        root.forwardStack = root.forwardStack.slice(0, -1)
+        root.forwardStack = chosen >= 0 ? stack.slice(0, chosen) : []
         root.backStack = back
         root.leaveView(function () { root.restoreEntry(entry) })
     }
@@ -393,12 +438,14 @@ ApplicationWindow {
     }
 
     function restoreEntry(entry) {
+        // The backstop for a caller that did not scan the stack: never recreate a deleted page.
+        if (entry.kind === "page" && !root.pageNameExists(entry.name)) {
+            return
+        }
         root.prepareViewChange()
         root.pendingHistoryEntry = entry
-        if (entry.kind === "board") {
-            journal.open_board(entry.name)
-        } else if (entry.kind === "page") {
-            journal.show_outline(entry.name)
+        if (entry.kind === "page") {
+            journal.show_page(entry.name)
         } else if (entry.kind === "search") {
             journal.open_search(entry.query)
         } else {
@@ -415,7 +462,6 @@ ApplicationWindow {
             return journal.view === "search" && journal.view_query === entry.query
         }
         return journal.page_name === entry.name
-                && (entry.kind === "board" ? journal.view === "board" : journal.view === "page")
     }
 
     // Runs once the restored snapshot has landed: the block id resolves against the new rows, and a
@@ -423,12 +469,16 @@ ApplicationWindow {
     function restoreHistoryView(entry) {
         root.pendingHistoryEntry = null
         root.pendingViewFocus = false
-        if (entry.kind === "board" || entry.kind === "search") {
+        if (entry.kind === "search") {
             root.focusRow = 0
             root.wantsFocus = false
-            if (entry.kind === "search") {
-                list.forceActiveFocus()
-            }
+            list.forceActiveFocus()
+            return
+        }
+        // A board has no rows to focus; the view, not the entry kind, says which one this is.
+        if (journal.view === "board") {
+            root.focusRow = 0
+            root.wantsFocus = false
             return
         }
         let row = entry.blockId >= 0 ? journal.row_for_block(entry.blockId) : -1
@@ -643,42 +693,18 @@ ApplicationWindow {
             root.sidebarRecent = body.recent || []
         }
 
-        function onHitsChanged() {
-            let body = { error: "", total: 0, hits: [] }
+        function onBoard_namesChanged() {
+            let names = []
             try {
-                body = JSON.parse(journal.hits)
+                names = JSON.parse(journal.board_names)
             } catch (error) {
-                body = { error: qsTr("The search answer could not be read."), total: 0, hits: [] }
+                names = []
             }
+            root.boardNames = names
+        }
 
-            searchModel.clear()
-            for (const hit of body.hits) {
-                searchModel.append(hit)
-            }
-            blockPicker.offerHits(body.hits)
-            // The preview is a preview: when there is more, the last row says so and opens the rest.
-            if (body.total > body.hits.length) {
-                searchModel.append({
-                    "kind": "all",
-                    "title": qsTr("All results (%1)").arg(body.total),
-                    "where": qsTr("ctrl+⏎"),
-                    "blockId": -1,
-                    "page": "",
-                    "date": ""
-                })
-            }
-            root.searchSelected = searchModel.count > 0 ? 0 : -1
-            root.searchFirstBlock = -1
-            for (let i = 0; i < searchModel.count; i++) {
-                if (searchModel.get(i).kind === "block") {
-                    root.searchFirstBlock = i
-                    break
-                }
-            }
-            root.searchMessage = body.error !== ""
-                    ? body.error
-                    : (searchModel.count === 0 && searchField.text.trim() !== ""
-                       ? qsTr("Nothing matches “%1”").arg(searchField.text) : "")
+        function onHitsChanged() {
+            root.applySearchHits()
         }
 
         function onCompletionChanged() {
@@ -746,6 +772,35 @@ ApplicationWindow {
                 // whatever is typed while the model rebuilds must land in the block being edited.
                 if (!root.focusBlock(root.focusRow)) {
                     Qt.callLater(root.focusBlock, root.focusRow)
+                }
+            }
+        }
+    }
+
+    // A leading row belongs to the query that answered. While a new query is pending, take it out;
+    // the answer for the new text will put its own row back.
+    Connections {
+        target: searchField
+        function onTextChanged() {
+            if (!root.searchOpen || searchModel.count === 0) {
+                return
+            }
+            const lead = searchModel.get(0)
+            if (lead === undefined || lead.lead === undefined
+                    || lead.lead === searchField.text.trim()) {
+                return
+            }
+            searchModel.remove(0)
+            if (root.searchSelected > 0) {
+                root.searchSelected -= 1
+            } else if (root.searchSelected === 0 && searchModel.count === 0) {
+                root.searchSelected = -1
+            }
+            root.searchFirstBlock = -1
+            for (let index = 0; index < searchModel.count; index++) {
+                if (searchModel.get(index).kind === "block") {
+                    root.searchFirstBlock = index
+                    break
                 }
             }
         }
@@ -1075,6 +1130,27 @@ ApplicationWindow {
         return /^\d{4}-\d{2}-\d{2}$/.test(name)
     }
 
+    // A page name cannot carry brackets or a line break: the `[[` token parser cuts at them, and
+    // Ctrl+K must not offer to create a name it could never write back as a link.
+    function invalidPageQuery(query) {
+        return query.includes("[") || query.includes("]")
+                || query.includes("\n") || query.includes("\r")
+    }
+
+    // The stored spelling of a board name, or "" when the name is not a board. Names are unique by
+    // name_key, so the comparison is case-insensitive.
+    function boardNameFor(name) {
+        const wanted = name.trim().toLowerCase()
+        for (let index = 0; index < root.boardNames.length; index++) {
+            if (root.boardNames[index].toLowerCase() === wanted) return root.boardNames[index]
+        }
+        return ""
+    }
+
+    function isBoardName(name) {
+        return root.boardNameFor(name) !== ""
+    }
+
     function isCurrentPage(name) {
         return root.namedPageHeaderVisible
                 && journal.page_name.toLowerCase() === name.toLowerCase()
@@ -1132,6 +1208,7 @@ ApplicationWindow {
     property int linkEnd: -1
     property string linkQuery: ""
     property var linkItems: []
+    property string linkCreateName: ""
     property int linkTotal: 0
     property int linkSelected: -1
     // Set when an empty answer is about to hide the popup: that close is the list going empty,
@@ -1246,6 +1323,7 @@ ApplicationWindow {
         root.linkEditor = null
         root.linkKind = ""
         root.linkItems = []
+        root.linkCreateName = ""
         root.linkTotal = 0
         root.linkSelected = -1
         root.linkIgnoreClose = false
@@ -1261,16 +1339,23 @@ ApplicationWindow {
         if (root.linkRow < 0 || body.kind !== root.linkKind || body.query !== root.linkQuery) {
             return
         }
-        if ((body.names || []).length === 0 && linkMenu.opened) {
+        const names = body.names || []
+        const trimmed = root.linkQuery.trim()
+        const create = body.kind === "link" && names.length === 0
+                && trimmed !== "" && !root.invalidPageQuery(trimmed) ? trimmed : ""
+        // The menu only closes here when there is nothing to paint: names or a create row.
+        if (names.length === 0 && create === "" && linkMenu.opened) {
             root.linkIgnoreClose = true
         }
-        root.linkItems = body.names || []
+        root.linkItems = names
         root.linkTotal = body.total || 0
-        root.linkSelected = root.linkQuery === "" || root.linkItems.length === 0 ? -1 : 0
+        root.linkCreateName = create
+        root.linkSelected = create !== ""
+                ? 0 : (root.linkQuery === "" || names.length === 0 ? -1 : 0)
         if (root.linkEditor !== null) {
             root.linkAnchor = root.caretAnchor(root.linkEditor)
         }
-        if (root.linkItems.length > 0 && !linkMenu.opened) {
+        if ((names.length > 0 || create !== "") && !linkMenu.opened) {
             linkMenu.open()
         }
     }
@@ -1603,6 +1688,74 @@ ApplicationWindow {
     // ---- the quick switcher ------------------------------------------------------------------
     // Ctrl+K over anything: page names first, then blocks whose text matches.
     // Typing in the bar is what opens the results; Ctrl+K only puts the caret there.
+    function applySearchHits() {
+        let body = { error: "", total: 0, hits: [] }
+        try {
+            body = JSON.parse(journal.hits)
+        } catch (error) {
+            body = { error: qsTr("The search answer could not be read."), total: 0, hits: [] }
+        }
+
+        const query = searchField.text.trim()
+        const answered = body.query === query
+        const hits = body.hits.slice()
+        // A leading row is a page-kind hit: the group label, the trailing "page", the board
+        // mark (a create title is never a board name) and searchActivate already handle it. It
+        // appears only when the answer belongs to the query now in the field.
+        const hasDatePage = hits.some(hit => hit.kind === "page" && hit.page === query)
+        if (answered && root.isDateName(query) && !hasDatePage) {
+            hits.unshift({
+                "kind": "page",
+                "title": qsTr("Go to “%1”").arg(query),
+                "where": "page",
+                "blockId": -1,
+                "page": query,
+                "date": "",
+                "lead": query
+            })
+        } else if (answered && query !== "" && !root.invalidPageQuery(query)
+                   && body.error === "" && body.hits.length === 0) {
+            hits.unshift({
+                "kind": "page",
+                "title": qsTr("Create page “%1”").arg(query),
+                "where": "page",
+                "blockId": -1,
+                "page": query,
+                "date": "",
+                "lead": query
+            })
+        }
+
+        searchModel.clear()
+        for (const hit of hits) {
+            searchModel.append(hit)
+        }
+        blockPicker.offerHits(body.hits)
+        // The preview is a preview: when there is more, the last row says so and opens the rest.
+        if (body.total > body.hits.length) {
+            searchModel.append({
+                "kind": "all",
+                "title": qsTr("All results (%1)").arg(body.total),
+                "where": qsTr("ctrl+⏎"),
+                "blockId": -1,
+                "page": "",
+                "date": ""
+            })
+        }
+        root.searchSelected = searchModel.count > 0 ? 0 : -1
+        root.searchFirstBlock = -1
+        for (let i = 0; i < searchModel.count; i++) {
+            if (searchModel.get(i).kind === "block") {
+                root.searchFirstBlock = i
+                break
+            }
+        }
+        root.searchMessage = body.error !== ""
+                ? body.error
+                : (searchModel.count === 0 && query !== ""
+                   ? qsTr("Nothing matches “%1”").arg(searchField.text) : "")
+    }
+
     function focusSearch() {
         root.closeSlash()
         root.editingRow = -1

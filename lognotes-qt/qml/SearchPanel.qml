@@ -55,7 +55,8 @@ Rectangle {
                 property bool labelsGroup: index === 0 || index === host.searchFirstBlock
 
                 Accessible.role: Accessible.ListItem
-                Accessible.name: model.title
+                Accessible.name: model.kind === "page" && host.isBoardName(model.title)
+                                ? qsTr("%1, board").arg(model.title) : model.title
                 Accessible.selected: host.searchOpen && index === host.searchSelected
 
                 Label {
@@ -81,10 +82,11 @@ Rectangle {
                     color: index === host.searchSelected ? theme.hover : "transparent"
 
                     Label {
+                        objectName: "searchTitle"
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         anchors.leftMargin: 14
-                        anchors.right: hitWhere.left
+                        anchors.right: searchBoardMark.visible ? searchBoardMark.left : hitWhere.left
                         anchors.rightMargin: 10
                         height: parent.height
                         verticalAlignment: Text.AlignVCenter
@@ -95,6 +97,19 @@ Rectangle {
                         color: theme.text
                         font.pixelSize: 14
                         elide: Text.ElideRight
+                    }
+
+                    Label {
+                        id: searchBoardMark
+                        objectName: "searchBoardMark:" + model.title
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: hitWhere.left
+                        anchors.rightMargin: 6
+                        visible: model.kind === "page" && host.isBoardName(model.title)
+                        text: visible ? "▦" : ""
+                        color: theme.textGhost
+                        font.pixelSize: 10
+                        Accessible.ignored: true
                     }
 
                     Label {

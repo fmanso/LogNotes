@@ -24,10 +24,10 @@ the store or to settings, SHALL NOT be part of app undo, and SHALL start empty o
 
 ### Requirement: An entry restores its destination and caret
 
-An entry SHALL name the destination - the journal, a page in its outline or board view, a day page, or
-the full search results with their query - and SHALL remember the caret's block by stable block id, its
-text offset when an editor was active, and, when the destination is the journal, the loaded days and the
-first visible row.
+An entry SHALL name the destination - the journal, a page (shown in its outline or on its canvas), a day
+page, or the full search results with their query - and SHALL remember the caret's block by stable block
+id, its text offset when an editor was active, and, when the destination is the journal, the loaded days
+and the first visible row.
 
 #### Scenario: Back returns to the origin block
 
@@ -56,17 +56,50 @@ Forward with no forward entry SHALL be no-ops that keep focus and text where the
 - **WHEN** the back stack is empty, the caret is in a block, and the user presses Back
 - **THEN** the view, focus, and the block's text are unchanged
 
+### Requirement: Back skips a destination that no longer exists
+
+Back and Forward SHALL scan their stack for the first usable entry. A page entry is usable only while the
+page still exists; a dead page entry SHALL be skipped in the same direction and SHALL NOT be reopened, so it
+is never recreated. When nothing usable remains, the destination SHALL be the journal with the current
+loaded days. The current view SHALL still be pushed to the opposite stack once, so Forward can return.
+
+#### Scenario: Back skips a deleted page
+
+- **WHEN** a page entry on the stack names a page that no longer exists and the user presses Back
+- **THEN** Back skips it and continues to the first earlier destination that still exists; the missing page
+  is not reopened or recreated
+
+#### Scenario: Nothing restorable remains
+
+- **WHEN** every page entry on the stack has been deleted
+- **THEN** Back lands on the journal with the current loaded days, and Forward returns the view it left
+
+### Requirement: Restoring a destination does not record a visit
+
+Back and Forward SHALL show the destination without recording a visit, so Recent order is unchanged.
+Opening a page through a click, a link, Ctrl+K, Favourites or another normal route SHALL still record the
+visit.
+
+#### Scenario: A restored page keeps Recents order
+
+- **WHEN** the user opens A, opens B, and presses Back to A
+- **THEN** Recent still lists B before A
+
+#### Scenario: A real open records one
+
+- **WHEN** the user then opens A through Ctrl+K
+- **THEN** Recent lists A before B
+
 ### Requirement: Layers over the view are not history steps
 
 Editing, folding, indenting, a theme change, the sidebar toggle, opening or closing Settings, and the
-shortcuts help SHALL NOT push an entry. Switching one page between Outline and Board SHALL NOT push an
-entry either; it SHALL update that page's remembered view so a later Back leaves the page for the
-destination that came before it.
+shortcuts help SHALL NOT push an entry. A page and its canvas are one destination named by the page, so
+opening that name again SHALL NOT push a second entry.
 
-#### Scenario: Outline to Board creates no entry
+#### Scenario: A board link is one history step
 
-- **WHEN** the user arrives at page P, switches its outline to the board, and presses Back
-- **THEN** the column goes to the destination before P, not to P's outline
+- **WHEN** a `[[link]]` on page P opens board B and the user presses Back
+- **THEN** page P returns, and Forward returns to B's canvas
 
 ### Requirement: Leaving a destination writes before the view changes
 

@@ -168,6 +168,8 @@ pub mod qobject {
         #[qproperty(bool, can_undo)]
         #[qproperty(bool, can_redo)]
         #[qproperty(u64, revision)]
+        /// The last search answer: `{"error", "query", "total", "hits"}`. `query` is the exact
+        /// dispatched query the answer belongs to, so QML can gate the leading create/go-to row.
         #[qproperty(QString, hits)]
         /// The last completion answer: `{"kind", "query", "generation", "total", "names"}`.
         #[qproperty(QString, completion)]
@@ -204,6 +206,8 @@ pub mod qobject {
         #[qproperty(i32, page_linked)]
         /// The pages and written days, as JSON, for the move picker and link completion.
         #[qproperty(QString, page_names)]
+        /// The board pages' names, as JSON, for the New board dialog and the type mark.
+        #[qproperty(QString, board_names)]
         /// The Dump and sort sheet as one JSON value: `ready`, `hint`, `pending`, `sheet`, `applying`,
         /// `error`, and `raw`.
         #[qproperty(QString, dump_state)]
@@ -366,19 +370,17 @@ pub mod qobject {
         #[qinvokable]
         fn first_editable_row_from(self: &Self, start: i32) -> i32;
 
-        /// Open a named page: its blocks and its references. Creates the page if it does not exist.
+        /// Open a named page: its board on the canvas when it has one, its outline otherwise. Opening
+        /// never creates a board and never converts either type.
         #[qinvokable]
         fn open_page(self: Pin<&mut Self>, name: &QString);
 
-        /// Open a page's canvas. A missing board is created on a named page.
+        /// Show a page that already exists without recording a visit. This is the history path:
+        /// Back and Forward must not reorder Recent.
         #[qinvokable]
-        fn open_board(self: Pin<&mut Self>, name: &QString);
+        fn show_page(self: Pin<&mut Self>, name: &QString);
 
-        /// Show a page's outline even when the page is a board.
-        #[qinvokable]
-        fn show_outline(self: Pin<&mut Self>, name: &QString);
-
-        /// Create a board on a named page and open it.
+        /// Create a board from the New board dialog and open it.
         #[qinvokable]
         fn create_board(self: Pin<&mut Self>, name: &QString);
 
@@ -596,11 +598,8 @@ impl Row {
 enum Mode {
     #[default]
     Journal,
+    /// A named page. Its board row decides whether the snapshot shows the canvas or the outline.
     Page(String),
-    /// A page forced to its outline, even when the page is a board.
-    Outline(String),
-    /// A page's canvas.
-    Board(String),
     /// The full results of a query: every match, in the column area.
     Search(String),
 }
@@ -667,6 +666,8 @@ pub struct JournalRust {
     page_linked: i32,
     /// The page/day names as JSON, for the move picker and link completion.
     page_names: QString,
+    /// The board pages' names as JSON, for the New board dialog and the type mark.
+    board_names: QString,
     dump_state: QString,
     /// The proposal being shown, if any. QML only ever sees the flat projection in `dump_state`.
     dump: Option<OpenDump>,
@@ -701,9 +702,7 @@ enum Destination {
 fn destination(mode: &Mode, row: &Row) -> Destination {
     match mode {
         Mode::Journal | Mode::Search(_) => Destination::Day(row.date.clone()),
-        Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => {
-            Destination::Page(name.clone())
-        }
+        Mode::Page(name) => Destination::Page(name.clone()),
     }
 }
 
@@ -938,6 +937,8 @@ struct Outcome {
     note: Option<String>,
     /// The pages and written days, as JSON, for the move picker and link completion.
     page_names: String,
+    /// The board pages' names as JSON, for the New board dialog and the type mark.
+    board_names: String,
     dump_state: Option<String>,
     focus_row: Option<i32>,
     /// The current calendar quarter's remote share.
@@ -1569,21 +1570,12 @@ impl qobject::Journal {
         }
     }
 
-    fn open_board(mut self: Pin<&mut Self>, name: &QString) {
+    fn show_page(mut self: Pin<&mut Self>, name: &QString) {
         let name = name.to_string();
         if name.trim().is_empty() {
             return;
         }
-        self.as_mut().rust_mut().mode = Mode::Board(name.clone());
-        self.as_mut().dispatch(Some(Command::BoardCreate { name }));
-    }
-
-    fn show_outline(mut self: Pin<&mut Self>, name: &QString) {
-        let name = name.to_string();
-        if name.trim().is_empty() {
-            return;
-        }
-        self.as_mut().rust_mut().mode = Mode::Outline(name.clone());
+        self.as_mut().rust_mut().mode = Mode::Page(name);
         self.as_mut().dispatch(None);
     }
 
@@ -1592,7 +1584,7 @@ impl qobject::Journal {
         if name.is_empty() {
             return;
         }
-        self.as_mut().rust_mut().mode = Mode::Board(name.clone());
+        self.as_mut().rust_mut().mode = Mode::Page(name.clone());
         self.as_mut().dispatch(Some(Command::BoardCreate { name }));
     }
 
@@ -1894,6 +1886,8 @@ impl qobject::Journal {
             self.as_mut().set_loaded_days(outcome.days.len() as i32);
             self.as_mut()
                 .set_page_names(QString::from(outcome.page_names.as_str()));
+            self.as_mut()
+                .set_board_names(QString::from(outcome.board_names.as_str()));
             return;
         }
         self.apply(outcome);
@@ -1951,7 +1945,7 @@ impl qobject::Journal {
         self.as_mut().rust_mut().mode = outcome.mode.clone();
         let query = match &outcome.mode {
             Mode::Search(query) => query.as_str(),
-            Mode::Journal | Mode::Page(_) | Mode::Outline(_) | Mode::Board(_) => "",
+            Mode::Journal | Mode::Page(_) => "",
         };
         self.as_mut().set_view_query(QString::from(query));
         if let Some(note) = &outcome.note {
@@ -1977,9 +1971,7 @@ impl qobject::Journal {
         self.as_mut()
             .set_page_remote(outcome.page.as_ref().is_some_and(|page| page.remote));
         self.as_mut().set_page_name(match &outcome.mode {
-            Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => {
-                QString::from(name.as_str())
-            }
+            Mode::Page(name) => QString::from(name.as_str()),
             Mode::Journal | Mode::Search(_) => QString::from(""),
         });
 
@@ -1989,7 +1981,7 @@ impl qobject::Journal {
 
         if let Some(board) = &outcome.board {
             let document = board.document.clone();
-            if let Mode::Board(name) = &outcome.mode {
+            if let Mode::Page(name) = &outcome.mode {
                 self.as_mut().rust_mut().board_name = name.clone();
             }
             self.as_mut().begin_reset_model();
@@ -2018,6 +2010,8 @@ impl qobject::Journal {
             self.as_mut().set_page_favourite(outcome.page_favourite);
             self.as_mut()
                 .set_page_names(QString::from(outcome.page_names.as_str()));
+            self.as_mut()
+                .set_board_names(QString::from(outcome.board_names.as_str()));
             self.as_mut().set_focus_row(-1);
             self.as_mut().bump_revision();
             return;
@@ -2084,6 +2078,8 @@ impl qobject::Journal {
                 );
                 self.as_mut()
                     .set_page_names(QString::from(outcome.page_names.as_str()));
+                self.as_mut()
+                    .set_board_names(QString::from(outcome.board_names.as_str()));
                 self.as_mut().set_focus_row(focus);
                 self.as_mut().end_reset_model();
                 self.as_mut().bump_revision();
@@ -2136,6 +2132,8 @@ impl qobject::Journal {
         self.as_mut().set_page_linked(0);
         self.as_mut()
             .set_page_names(QString::from(outcome.page_names.as_str()));
+        self.as_mut()
+            .set_board_names(QString::from(outcome.board_names.as_str()));
         self.as_mut().set_focus_row(focus);
         self.as_mut().end_reset_model();
         self.as_mut().bump_revision();
@@ -2153,7 +2151,7 @@ fn apply_page_action(
     action: PageActionKind,
 ) -> (String, Option<Mode>) {
     let page_name = match mode {
-        Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) => name,
+        Mode::Page(name) => name,
         Mode::Journal | Mode::Search(_) => {
             return ("no page is in view".to_string(), None);
         }
@@ -2168,11 +2166,7 @@ fn apply_page_action(
                         "Renamed to {new_name}; {} blocks rewritten, {} plain mentions left",
                         changed.blocks, changed.mentions
                     );
-                    let next = match mode {
-                        Mode::Board(_) => Mode::Board(new_name),
-                        _ => Mode::Page(new_name),
-                    };
-                    (note, Some(next))
+                    (note, Some(Mode::Page(new_name)))
                 }
                 Err(error) => (error.to_string(), None),
             },
@@ -2267,6 +2261,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 page_favourite: false,
                                 note: None,
                                 page_names: "[]".to_string(),
+                                board_names: "[]".to_string(),
                                 dump_state: None,
                                 focus_row: None,
                                 mode: Mode::Journal,
@@ -2307,10 +2302,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
             Job::Search { query, queue } => {
                 let json = match store.as_ref() {
                     Some(store) => match store.search(&query, SEARCH_PAGES, SEARCH_BLOCKS) {
-                        Ok(results) => search_json(&results, ink(&theme_name(store))),
-                        Err(error) => search_failed(&error.to_string()),
+                        Ok(results) => search_json(&results, ink(&theme_name(store)), &query),
+                        Err(error) => search_failed(&error.to_string(), &query),
                     },
-                    None => search_failed("the database is not open"),
+                    None => search_failed("the database is not open", &query),
                 };
                 let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_search(json));
             }
@@ -2615,7 +2610,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 // A named page can disappear under the view (undoing its rename). Fall back to the
                 // journal rather than leaving an empty page you could type into and recreate.
                 let mut mode = mode;
-                if let Mode::Page(name) | Mode::Outline(name) | Mode::Board(name) = &mode {
+                if let Mode::Page(name) = &mode {
                     if !lognotes_core::is_date_name(name)
                         && store.page_by_name(name).ok().flatten().is_none()
                     {
@@ -2650,6 +2645,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         page_favourite: false,
                         note: None,
                         page_names: page_names_json(store),
+                        board_names: board_names_json(store),
                         dump_state: None,
                         focus_row: None,
                         mode: mode.clone(),
@@ -2689,6 +2685,20 @@ fn page_names_json(store: &Store) -> String {
             out.push(',');
         }
         out.push_str(&json_string(&page.name));
+    }
+    out.push(']');
+    out
+}
+
+/// The board pages' names as JSON, in name order.
+fn board_names_json(store: &Store) -> String {
+    let names = store.board_names().unwrap_or_default();
+    let mut out = String::from("[");
+    for (index, name) in names.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_string(name));
     }
     out.push(']');
     out
@@ -2738,6 +2748,7 @@ fn failed_outcome(error: String) -> Outcome {
         page_favourite: false,
         note: None,
         page_names: "[]".to_string(),
+        board_names: "[]".to_string(),
         dump_state: None,
         focus_row: None,
         mode: Mode::Journal,
@@ -2918,6 +2929,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         page_favourite: false,
         note: None,
         page_names: page_names_json(store),
+        board_names: board_names_json(store),
         dump_state: None,
         focus_row: None,
         mode: Mode::Search(query.to_string()),
@@ -2956,15 +2968,11 @@ fn snapshot(
     if let Mode::Search(query) = mode {
         return search_outcome(store, query);
     }
-    if let Mode::Board(name) = mode {
-        return board_outcome(store, name, theme);
-    }
-    if let Mode::Page(name) | Mode::Outline(name) = mode {
+    if let Mode::Page(name) = mode {
         let page = store.page_by_name(name).ok().flatten();
-        if matches!(mode, Mode::Page(_))
-            && page
-                .as_ref()
-                .is_some_and(|page| store.board_of_page(page.id).ok().flatten().is_some())
+        if page
+            .as_ref()
+            .is_some_and(|page| store.board_of_page(page.id).ok().flatten().is_some())
         {
             return board_outcome(store, name, theme);
         }
@@ -3022,6 +3030,7 @@ fn snapshot(
             },
             note: None,
             page_names: page_names_json(store),
+            board_names: board_names_json(store),
             dump_state: None,
             focus_row: None,
             mode: mode.clone(),
@@ -3078,6 +3087,7 @@ fn snapshot(
         page_favourite: false,
         note: None,
         page_names: page_names_json(store),
+        board_names: board_names_json(store),
         dump_state: None,
         focus_row: None,
         mode: mode.clone(),
@@ -3198,9 +3208,10 @@ fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
         page_favourite,
         note: None,
         page_names: page_names_json(store),
+        board_names: board_names_json(store),
         dump_state: None,
         focus_row: None,
-        mode: Mode::Board(name.to_string()),
+        mode: Mode::Page(name.to_string()),
         ready: true,
         can_undo: store.can_undo(),
         can_redo: store.can_redo(),
@@ -3408,16 +3419,17 @@ fn row_of_block(rows: &[Row], block_id: i32) -> i32 {
         .unwrap_or(-1)
 }
 
-/// A search answer the view can read: `{"error": "", "hits": […]}`. A failed query says so instead of
-/// looking like "nothing found".
-fn search_failed(error: &str) -> String {
+/// A search answer the view can read: `{"error": "", "query": "…", "total": 0, "hits": […]}`. The
+/// query echoes what was dispatched so QML can tell whether an answer belongs to the text being typed.
+fn search_failed(error: &str, query: &str) -> String {
     format!(
-        "{{\"error\":{},\"total\":0,\"hits\":[]}}",
-        json_string(error)
+        "{{\"error\":{},\"query\":{},\"total\":0,\"hits\":[]}}",
+        json_string(error),
+        json_string(query)
     )
 }
 
-fn search_json(results: &SearchResults, colours: &markdown::Ink) -> String {
+fn search_json(results: &SearchResults, colours: &markdown::Ink, query: &str) -> String {
     let mut hits: Vec<String> = Vec::new();
 
     for page in &results.pages {
@@ -3445,7 +3457,8 @@ fn search_json(results: &SearchResults, colours: &markdown::Ink) -> String {
     }
 
     format!(
-        "{{\"error\":\"\",\"total\":{},\"hits\":[{}]}}",
+        "{{\"error\":\"\",\"query\":{},\"total\":{},\"hits\":[{}]}}",
+        json_string(query),
         results.total,
         hits.join(",")
     )
@@ -3872,6 +3885,21 @@ mod tests {
     }
 
     #[test]
+    fn search_answers_echo_the_dispatched_query() {
+        let results = SearchResults::default();
+        let json = search_json(&results, ink("light"), "  My Query ");
+        assert!(
+            json.contains("\"query\":\"  My Query \""),
+            "the answer echoes the exact query: {json}"
+        );
+        let failed = search_failed("boom", "My Query");
+        assert!(
+            failed.contains("\"query\":\"My Query\""),
+            "the failure echoes the query: {failed}"
+        );
+    }
+
+    #[test]
     fn a_completion_answer_carries_the_ranked_names_and_the_total() {
         let mut store = session();
         store.ensure_page("Two Words").expect("a page");
@@ -4054,6 +4082,66 @@ mod tests {
         assert_eq!(
             page_header(&page.name, page.journal_date.as_deref(), page.remote).date,
             ""
+        );
+    }
+
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    #[test]
+    fn opening_a_page_writes_no_board_and_opening_a_board_writes_no_page() {
+        let mut store = session();
+        let plain = store.ensure_page("Plain").expect("a page");
+        let board_page = store.create_board("Canvas").expect("a board");
+
+        run_test(
+            &mut store,
+            Command::OpenPage {
+                name: "Plain".into(),
+            },
+        )
+        .expect("open the page");
+        assert!(
+            store.board_of_page(plain).expect("a lookup").is_none(),
+            "opening a page created no board row"
+        );
+        let mut diagrams = Diagrams::default();
+        let outcome = snapshot(
+            &mut store,
+            &[],
+            &Mode::Page("Plain".into()),
+            &mut diagrams,
+            "light",
+        );
+        assert_eq!(outcome.view, "page", "a page opens in its outline");
+        assert!(outcome.board.is_none());
+
+        let pages_before = store.pages().expect("pages").len();
+        run_test(
+            &mut store,
+            Command::OpenPage {
+                name: "Canvas".into(),
+            },
+        )
+        .expect("open the board");
+        assert_eq!(
+            store.pages().expect("pages").len(),
+            pages_before,
+            "opening a board created no page row"
+        );
+        let outcome = snapshot(
+            &mut store,
+            &[],
+            &Mode::Page("Canvas".into()),
+            &mut diagrams,
+            "light",
+        );
+        assert_eq!(outcome.view, "board", "a board opens on its canvas");
+        assert!(outcome.board.is_some());
+        assert!(
+            store
+                .board_of_page(board_page.id)
+                .expect("a lookup")
+                .is_some(),
+            "the board row is unchanged"
         );
     }
 

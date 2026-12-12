@@ -67,15 +67,15 @@ Deleting a named page SHALL remove the page row and all of its blocks as one und
 - **THEN** no delete action is offered
 
 ### Requirement: Page actions live on the page they change
-A named page's header SHALL sit above its content, the same header in the outline view and on the board canvas, showing the page's name and offering its favourite star and rename and delete. Rename SHALL ask for the new name and show the result, including leftover mentions. Delete SHALL ask for confirmation and show why it was refused. A successful rename SHALL keep the page in view under its new name; a successful delete SHALL return to the journal. A refusal SHALL leave the page open. The star SHALL be named for the page and its action, the page menu SHALL have a written name, and both SHALL be reachable with Tab and activated with Enter or Space when focus is outside a block editor.
+A named page's header SHALL sit above its content, the same header in a page's outline and on a board's canvas, showing the page's name and offering its favourite star and rename and delete. Rename SHALL ask for the new name and show the result, including leftover mentions. Delete SHALL ask for confirmation and show why it was refused. A successful rename SHALL keep the page in view under its new name; a successful delete SHALL return to the journal. A refusal SHALL leave the page open. The star SHALL be named for the page and its action, the page menu SHALL have a written name, and both SHALL be reachable with Tab and activated with Enter or Space when focus is outside a block editor.
 
 #### Scenario: Header actions
-- **WHEN** a named page is in view, in either its outline or its board view
+- **WHEN** a named page is in view, in its outline or on a board's canvas
 - **THEN** rename and delete are available from its header, and a journal day shows neither
 
 #### Scenario: Star from the board header
 - **WHEN** a board is open and the user activates the star in its header
-- **THEN** the board page is starred and appears under Favourites, as from the outline header
+- **THEN** the board page is starred and appears under Favourites
 
 #### Scenario: Header actions from the keyboard
 - **WHEN** focus is outside a block editor and the user Tabs to the star or the page menu and presses Enter
@@ -95,7 +95,7 @@ A named page's header SHALL sit above its content, the same header in the outlin
 
 ### Requirement: A board page is renamed and deleted like a named page
 
-A board SHALL be a named page. Its header on the canvas SHALL offer rename and delete as the outline
+A board SHALL be a named page. Its header on the canvas SHALL offer rename and delete as a page's
 header does. Renaming it SHALL rewrite the `[[links]]` and `#tags` that resolve to it and SHALL keep
 its document. Deleting it SHALL remove the page and its document as one undoable action, and SHALL be
 refused while another block links to the page.
@@ -116,10 +116,10 @@ refused while another block links to the page.
 - **WHEN** a block still contains `[[Auth flow]]` and the user tries to delete the board
 - **THEN** the deletion is refused and the message names the remaining references
 
-#### Scenario: Cards on another board
+#### Scenario: Cards are not page links
 
-- **WHEN** a board page is deleted while another board has a block card for one of its blocks
-- **THEN** the deletion is allowed, the other board keeps its card, and the card shows `Missing block`
+- **WHEN** a board is deleted while another board's document holds a card to a block on a plain page
+- **THEN** the deletion is allowed, the other board keeps its card, and the card still reads its block
 
 #### Scenario: Journal day
 

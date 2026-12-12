@@ -53,14 +53,6 @@ ThemedDialogBase {
             width: parent.width
             height: 32
 
-            Label {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Enter renames. Esc cancels.")
-                color: theme.textGhost
-                font.pixelSize: 11
-            }
-
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter

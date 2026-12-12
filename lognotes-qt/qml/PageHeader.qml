@@ -91,8 +91,8 @@ Rectangle {
         height: 28
         activeFocusOnTab: true
         Accessible.name: qsTr("Page actions")
-        anchors.right: viewSwitch.left
-        anchors.rightMargin: 10
+        anchors.right: boardBlockButton.visible ? boardBlockButton.left : parent.right
+        anchors.rightMargin: boardBlockButton.visible ? 10 : 0
         anchors.verticalCenter: parent.verticalCenter
         onClicked: {
             host.pageActionName = journal.page_name
@@ -100,53 +100,15 @@ Rectangle {
         }
     }
 
-    Row {
-        id: viewSwitch
+    QuietButton {
+        id: boardBlockButton
+        objectName: "boardBlockButton"
+        text: qsTr("Block +")
+        height: 28
+        activeFocusOnTab: true
+        visible: journal.view === "board"
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 6
-
-        QuietButton {
-            objectName: "outlineButton"
-            text: qsTr("Outline")
-            height: 28
-            activeFocusOnTab: true
-            Accessible.name: qsTr("Outline view")
-            variant: journal.view === "board" ? "default" : "active"
-            onClicked: {
-                if (journal.view !== "page") {
-                    host.leaveView(function () {
-                        host.rebuilding = true
-                        journal.show_outline(journal.page_name)
-                    })
-                }
-            }
-        }
-
-        QuietButton {
-            objectName: "boardButton"
-            text: qsTr("Board")
-            height: 28
-            activeFocusOnTab: true
-            Accessible.name: qsTr("Board view")
-            variant: journal.view === "board" ? "active" : "default"
-            onClicked: {
-                if (journal.view !== "board") {
-                    host.leaveView(function () {
-                        host.rebuilding = true
-                        journal.open_board(journal.page_name)
-                    })
-                }
-            }
-        }
-
-        QuietButton {
-            objectName: "boardBlockButton"
-            text: qsTr("Block +")
-            height: 28
-            activeFocusOnTab: true
-            visible: journal.view === "board"
-            onClicked: journal.board_begin_pick()
-        }
+        onClicked: journal.board_begin_pick()
     }
 }

@@ -616,12 +616,13 @@ pub fn run() -> ! {
         driver::visible(&QString::from("favouriteStar")),
         format!("rows={}", driver::row_count()),
     );
+    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
     check(
-        "named pages show the shared header in outline view",
+        "named pages show the shared header with no view switch",
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project"
             && driver::visible(&QString::from("pageMenuButton"))
-            && driver::visible(&QString::from("outlineButton"))
-            && driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
             && !driver::visible(&QString::from("boardBlockButton")),
         format!(
             "heading={:?} menu={} outline={} board={} add={}",
@@ -845,8 +846,8 @@ pub fn run() -> ! {
         ),
     );
 
-    // The Outline/Board switch from the keyboard, both directions. A dedicated page keeps the
-    // board this creates from changing how My Project opens for the rest of the run.
+    // A plain page opens in its outline and the shared header offers no view switch. A dedicated page
+    // keeps the rest of the run's pages independent of this check.
     {
         let mut store =
             Store::open(root.join("lognotes.db")).expect("open the keyboard page store");
@@ -861,33 +862,21 @@ pub fn run() -> ! {
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Keyboard View"
     });
-    driver::press_key(key::K, modifier::CTRL);
-    wait_until(|| driver::focus_name().to_string() == "searchField");
-    tab_until("boardButton", 18);
-    driver::wait_ms(120);
-    let on_board_button = driver::focus_name().to_string() == "boardButton";
-    driver::press_key(key::RETURN, modifier::NONE);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
-    let board_view = driver::journal_property(&QString::from("view")).to_string() == "board";
-    shot("16d-board-keyboard");
-    driver::press_key(key::K, modifier::CTRL);
-    wait_until(|| driver::focus_name().to_string() == "searchField");
-    if driver::focus_name().to_string() == "searchField" {
-        tab_until("outlineButton", 18);
-    }
-    let on_outline_button = driver::focus_name().to_string() == "outlineButton";
-    driver::press_key(key::RETURN, modifier::NONE);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
-    // Scenario: accessibility / The shell controls are in the Tab chain / View switch from the keyboard
+    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
     check(
-        "the outline/board switch works from the keyboard in both directions",
-        on_board_button
-            && board_view
-            && on_outline_button
-            && driver::journal_property(&QString::from("view")).to_string() == "page",
+        "a page opens in its outline and shows no view switch",
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Keyboard View"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("boardBlockButton")),
         format!(
-            "board_button={on_board_button} board={board_view} outline_button={on_outline_button} view={}",
-            driver::journal_property(&QString::from("view"))
+            "view={} heading={:?} outline={} board={} add={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
         ),
     );
 
@@ -3472,8 +3461,9 @@ pub fn run() -> ! {
     );
 
     // ---- a board: document, block map, export, import, and the theme -------------------------
-    // Scenario: whiteboard-canvas / A named page can become a board / Create a board
+    // Scenario: whiteboard-canvas / A board is its own page / Create a board
     // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
     // Scenario: whiteboard-canvas / The canvas is embedded offline / Bridge
     driver::call_journal(&QString::from("open_page"), &QString::from("Canvas Source"));
     wait_until(|| {
@@ -3483,10 +3473,162 @@ pub fn run() -> ! {
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::type_text(&QString::from("Canvas source block"));
     driver::settle();
+    // A board already exists so the dialog's existing-board path can run before the fresh name.
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
+        store
+            .create_board("Existing Board")
+            .expect("an existing board");
+    }
+    // Take a fresh snapshot so the dialog's board_names includes the board seeded above.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Canvas Source"));
+    driver::settle();
+
     driver::click_named(&QString::from("newBoardButton"), 0);
     wait_until(|| driver::visible(&QString::from("boardNameField")));
+    // Scenario: whiteboard-canvas / A board is its own page / Dialog copy
+    let copy = driver::named_text(&QString::from("newBoardCopy"), 0).to_string();
+    check(
+        "the new-board dialog explains cards, not notes in an outline",
+        copy == "A board is a canvas. Its cards point at blocks that live on pages and days.",
+        format!("copy={copy:?}"),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Empty name refused
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| driver::named_text(&QString::from("newBoardMessage"), 0).to_string() != "");
+    let empty_message = driver::named_text(&QString::from("newBoardMessage"), 0).to_string();
+    check(
+        "an empty board name is refused inline and the dialog stays open",
+        empty_message == "A board needs a name."
+            && driver::visible(&QString::from("boardNameField")),
+        format!("message={empty_message:?}"),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Invalid name refused
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("Auth [flow]"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A board name cannot contain brackets or a line break."
+    });
+    check(
+        "a name with brackets is refused inline and the dialog stays open",
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A board name cannot contain brackets or a line break."
+            && driver::visible(&QString::from("boardNameField")),
+        format!(
+            "message={:?}",
+            driver::named_text(&QString::from("newBoardMessage"), 0)
+        ),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Date refused
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("2026-12-12"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A date is a journal day, not a board."
+    });
+    check(
+        "a date is refused inline and the dialog stays open",
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A date is a journal day, not a board."
+            && driver::visible(&QString::from("boardNameField")),
+        format!(
+            "message={:?}",
+            driver::named_text(&QString::from("newBoardMessage"), 0)
+        ),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Existing page refused
+    let pages_before = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .pages()
+        .expect("pages")
+        .len();
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("Canvas Source"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "It is already a page."
+    });
+    let pages_after = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .pages()
+        .expect("pages")
+        .len();
+    check(
+        "an existing page is refused inline and no page is created",
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "It is already a page."
+            && driver::visible(&QString::from("boardNameField"))
+            && pages_after == pages_before,
+        format!(
+            "message={:?} pages={pages_before}->{pages_after}",
+            driver::named_text(&QString::from("newBoardMessage"), 0)
+        ),
+    );
+
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
+    check(
+        "escape closes the New board dialog",
+        !driver::visible(&QString::from("boardNameField")),
+        format!(
+            "field={}",
+            driver::visible(&QString::from("boardNameField"))
+        ),
+    );
+    driver::click_named(&QString::from("newBoardButton"), 0);
+    wait_until(|| driver::visible(&QString::from("boardNameField")));
+
+    // Scenario: whiteboard-canvas / A board is its own page / Existing board opens
+    let boards_before = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .board_names()
+        .expect("board names")
+        .len();
+    let board_names_json = driver::journal_property(&QString::from("board_names")).to_string();
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("Existing Board"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Existing Board"
+    });
+    let boards_after = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .board_names()
+        .expect("board names")
+        .len();
+    check(
+        "an existing board name opens its canvas without a second board",
+        !driver::visible(&QString::from("boardNameField"))
+            && driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Existing Board"
+            && boards_after == boards_before
+            && board_names_json.contains("\"Existing Board\""),
+        format!(
+            "heading={:?} boards={boards_before}->{boards_after} names={board_names_json}",
+            driver::named_text(&QString::from("pageHeading"), 0)
+        ),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Create a board
+    driver::click_named(&QString::from("newBoardButton"), 0);
+    wait_until(|| driver::visible(&QString::from("boardNameField")));
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
     driver::type_text(&QString::from("Board Test"));
-    driver::press_key(key::RETURN, modifier::NONE);
+    driver::click_named(&QString::from("createNewBoard"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
@@ -3498,49 +3640,25 @@ pub fn run() -> ! {
     shot("34a-board-empty");
     let document = board_value();
     check(
-        "a board opens under its shared page header",
+        "a board opens under its shared page header with no view switch",
         driver::visible(&QString::from("boardView"))
             && driver::visible(&QString::from("pageHeading"))
-            && driver::visible(&QString::from("outlineButton"))
-            && driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
             && driver::visible(&QString::from("boardBlockButton"))
             && document["type"] == "excalidraw"
             && document["elements"]
                 .as_array()
                 .is_some_and(|elements| elements.is_empty()),
         format!(
-            "heading={:?} view={} document={document}",
+            "heading={:?} view={} outline={} board={} add={} document={document}",
             driver::named_text(&QString::from("pageHeading"), 0).to_string(),
-            driver::journal_property(&QString::from("view"))
-        ),
-    );
-
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Back to the outline
-    driver::click_named(&QString::from("outlineButton"), 0);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
-    shot("34a-board-outline");
-    check(
-        "the outline keeps the shared header and hides the board command",
-        driver::journal_property(&QString::from("view")).to_string() == "page"
-            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
-            && driver::visible(&QString::from("outlineButton"))
-            && driver::visible(&QString::from("boardButton"))
-            && !driver::visible(&QString::from("boardBlockButton")),
-        format!(
-            "view={} heading={:?} outline={} board={} add={}",
             driver::journal_property(&QString::from("view")),
-            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
             driver::visible(&QString::from("outlineButton")),
             driver::visible(&QString::from("boardButton")),
             driver::visible(&QString::from("boardBlockButton"))
         ),
     );
-    driver::click_named(&QString::from("boardButton"), 0);
-    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
-    wait_until(|| {
-        driver::named_string(&QString::from("boardView"), &QString::from("title")).to_string()
-            == "LogNotes board"
-    });
     driver::wait_ms(300);
 
     // A block from another named page makes the WebChannel card path exercise the shared header.
@@ -3596,16 +3714,23 @@ pub fn run() -> ! {
     // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
     // The native picker searches the graph and asks the canvas to add a second, independent card.
     // Scenario: whiteboard-canvas / A board opens on its canvas / Add a block from the header
+    // Scenario: accessibility / The shell controls are in the Tab chain / Block + from the keyboard
+    driver::click_named(&QString::from("searchField"), 0);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    let reached_add = tab_until("boardBlockButton", 20);
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
     check(
-        "the board keeps its add-card command in the page header",
-        driver::visible(&QString::from("boardBlockButton")),
+        "Block + is in the Tab chain and Enter opens the block picker",
+        reached_add
+            && driver::visible(&QString::from("boardBlockButton"))
+            && driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")),
         format!(
-            "visible={}",
-            driver::visible(&QString::from("boardBlockButton"))
+            "reached={reached_add} visible={} picker={}",
+            driver::visible(&QString::from("boardBlockButton")),
+            driver::named_bool(&QString::from("blockPicker"), &QString::from("visible"))
         ),
     );
-    driver::click_named(&QString::from("boardBlockButton"), 0);
-    wait_until(|| driver::named_bool(&QString::from("blockPicker"), &QString::from("visible")));
     driver::click_named(&QString::from("pickerField"), 0);
     driver::type_text(&QString::from("Canvas source block"));
     wait_until(|| driver::visible(&QString::from("pickerHit")));
@@ -3683,6 +3808,23 @@ pub fn run() -> ! {
         driver::journal_property(&QString::from("view")).to_string() == "board"
             && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
     });
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    check(
+        "a board reached from a Ctrl+K result opens on its canvas with no view switch",
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "view={} heading={:?} outline={} board={} add={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
     wait_until(|| {
         driver::journal_property(&QString::from("board_blocks"))
             .to_string()
@@ -3825,6 +3967,110 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("page_favourite"))
         ),
     );
+
+    // Canvas Source is the plain page the mark check compares against: star it so it sits in both
+    // collections, then refresh the sidebar with a new snapshot.
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
+        let page = store
+            .page_by_name("Canvas Source")
+            .expect("find Canvas Source")
+            .expect("Canvas Source exists");
+        store
+            .set_favourite(page.id, true)
+            .expect("star Canvas Source");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("Board Test"));
+    driver::settle();
+    let sidebar = driver::journal_property(&QString::from("sidebar")).to_string();
+    let body: Value = serde_json::from_str(&sidebar).unwrap_or(Value::Null);
+    let listed = |list: &str, name: &str| {
+        body[list]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(name)))
+    };
+    // Scenario: sidebar-navigation / Board rows carry a type mark / A board carries the type mark
+    let board_mark = driver::named_text(&QString::from("boardMark:Board Test"), 0).to_string();
+    let page_mark = driver::named_text(&QString::from("boardMark:Canvas Source"), 0).to_string();
+    check(
+        "a board carries the type mark in Favourites and Recent while a page does not",
+        listed("favourites", "Board Test")
+            && listed("recent", "Board Test")
+            && listed("favourites", "Canvas Source")
+            && listed("recent", "Canvas Source")
+            && board_mark == "▦"
+            && page_mark == "",
+        format!("board_mark={board_mark:?} page_mark={page_mark:?} sidebar={sidebar}"),
+    );
+
+    // Scenario: accessibility / Custom controls announce a name and a role / A board row says it is a board
+    let board_row_name =
+        driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
+    let page_row_name =
+        driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
+    check(
+        "a board row says it is a board and a plain page row does not",
+        board_row_name == "Board Test, board" && page_row_name == "Canvas Source",
+        format!("board={board_row_name:?} page={page_row_name:?}"),
+    );
+
+    // Scenario: sidebar-navigation / Board rows carry a type mark / A board carries the type mark
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Board Test"));
+    wait_until(|| {
+        driver::named_text(&QString::from("searchBoardMark:Board Test"), 0).to_string() == "▦"
+    });
+    let board_search_mark =
+        driver::named_text(&QString::from("searchBoardMark:Board Test"), 0).to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Canvas Source"));
+    wait_until(|| driver::search_count() > 0);
+    let page_search_mark =
+        driver::named_text(&QString::from("searchBoardMark:Canvas Source"), 0).to_string();
+    check(
+        "a board page hit carries the type mark in Ctrl+K while a page hit does not",
+        board_search_mark == "▦" && page_search_mark == "",
+        format!("board={board_search_mark:?} page={page_search_mark:?}"),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
+
+    // The same board reached from Favourites is still the canvas, never an outline with a switch.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    let on_favourite = tab_until("sidebarRow", 20);
+    let favourite_page = driver::focus_property(&QString::from("rowPage")).to_string();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+    });
+    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
+    check(
+        "a board reached from Favourites opens on its canvas with no view switch",
+        on_favourite
+            && favourite_page == "Board Test"
+            && driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "row={on_favourite}/{favourite_page:?} view={} heading={:?} outline={} board={} add={}",
+            driver::journal_property(&QString::from("view")),
+            driver::named_text(&QString::from("pageHeading"), 0).to_string(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
+
     // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
     driver::click_named(&QString::from("pageMenuButton"), 0);
     driver::settle();
@@ -4505,6 +4751,63 @@ pub fn run() -> ! {
     driver::wait_ms(100);
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
+    driver::type_text(&QString::from("[[Brand New Page"));
+    wait_until(|| {
+        driver::named_text(&QString::from("linkCreateLabel"), 0).to_string()
+            == "Create page “Brand New Page”"
+    });
+    // Scenario: link-authoring / Typing `[[` opens page completion / No match offers a create row
+    check(
+        "a [[ query with no match offers a create row",
+        driver::visible(&QString::from("linkCreateRow"))
+            && driver::named_text(&QString::from("linkCreateLabel"), 0).to_string()
+                == "Create page “Brand New Page”",
+        format!(
+            "row={} label={:?}",
+            driver::visible(&QString::from("linkCreateRow")),
+            driver::named_text(&QString::from("linkCreateLabel"), 0)
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    let create_row = row_with("[[Brand New Page]]");
+    let created_link = driver::editor_text(create_row).to_string();
+    let page_created = Store::open(root.join("lognotes.db"))
+        .expect("the store")
+        .page_by_name("Brand New Page")
+        .expect("a lookup")
+        .is_some();
+    check(
+        "the [[ create row inserts the link without creating the page",
+        created_link.contains("[[Brand New Page]]") && !page_created,
+        format!("editor={created_link:?} page_created={page_created}"),
+    );
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("[[Canvas"));
+    wait_until(|| driver::named_text(&QString::from("linkName"), 0).to_string() == "Canvas Source");
+    // Scenario: link-authoring / Typing `[[` opens page completion / No match offers a create row
+    check(
+        "a matching name suppresses the create row",
+        driver::visible(&QString::from("linkName"))
+            && driver::named_text(&QString::from("linkName"), 0).to_string() == "Canvas Source"
+            && !driver::visible(&QString::from("linkCreateRow")),
+        format!(
+            "first={:?} create={}",
+            driver::named_text(&QString::from("linkName"), 0),
+            driver::visible(&QString::from("linkCreateRow"))
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+
+    driver::press_key(key::END, modifier::CTRL);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
     driver::type_text(&QString::from("`#Fresh`"));
     driver::settle();
     // Scenario: link-authoring / Typing `#` opens tag completion / Inside code
@@ -4543,6 +4846,119 @@ pub fn run() -> ! {
         format!("focus={}", driver::focus_name()),
     );
     shot("35h-tag-in-fence");
+
+    // ---- Ctrl+K leading rows: go to a date and create a page without a button -----------------
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("U5 Fresh Page"));
+    wait_until(|| {
+        driver::named_text(&QString::from("searchTitle"), 0).to_string()
+            == "Create page “U5 Fresh Page”"
+    });
+    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / Create a page from Ctrl+K
+    check(
+        "Ctrl+K offers a create row for a fresh name",
+        driver::named_text(&QString::from("searchTitle"), 0).to_string()
+            == "Create page “U5 Fresh Page”",
+        format!(
+            "first={:?} count={} field={:?} focus={} selected={} open={} hits={}",
+            driver::named_text(&QString::from("searchTitle"), 0),
+            driver::search_count(),
+            driver::named_string(&QString::from("searchField"), &QString::from("text")),
+            driver::focus_name(),
+            driver::named_string(
+                &QString::from("mainWindow"),
+                &QString::from("searchSelected")
+            ),
+            driver::named_bool(&QString::from("mainWindow"), &QString::from("searchOpen")),
+            driver::journal_property(&QString::from("hits"))
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::journal_property(&QString::from("page_name")).to_string() == "U5 Fresh Page"
+    });
+    driver::type_text(&QString::from("first block on a new page"));
+    driver::settle();
+    let fresh = Store::open(root.join("lognotes.db")).expect("the store");
+    let fresh_page = fresh
+        .page_by_name("U5 Fresh Page")
+        .expect("a lookup")
+        .expect("the page was created");
+    let fresh_blocks = fresh.page_blocks(fresh_page.id).expect("blocks");
+    check(
+        "Enter on the Ctrl+K create row opens a writable new page",
+        fresh_blocks
+            .iter()
+            .any(|block| block.content == "first block on a new page"),
+        format!(
+            "page={:?} blocks={:?}",
+            fresh_page.name,
+            fresh_blocks
+                .iter()
+                .map(|block| &block.content)
+                .collect::<Vec<_>>()
+        ),
+    );
+
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("2026-12-31"));
+    wait_until(|| {
+        driver::named_text(&QString::from("searchTitle"), 0).to_string() == "Go to “2026-12-31”"
+    });
+    // Scenario: journal-navigation / An unwritten day opens without creating a row / Go to a date from Ctrl+K
+    check(
+        "Ctrl+K offers a go-to row for a strict date",
+        driver::named_text(&QString::from("searchTitle"), 0).to_string() == "Go to “2026-12-31”",
+        format!(
+            "first={:?}",
+            driver::named_text(&QString::from("searchTitle"), 0)
+        ),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::journal_property(&QString::from("page_name")).to_string() == "2026-12-31"
+    });
+    let date_store = Store::open(root.join("lognotes.db")).expect("the store");
+    let date_page = date_store
+        .page_by_name("2026-12-31")
+        .expect("a lookup")
+        .is_some();
+    let date_day = date_store
+        .journal_page("2026-12-31")
+        .expect("a lookup")
+        .is_some();
+    check(
+        "the Ctrl+K date row opens the day without writing a row",
+        !date_page && !date_day,
+        format!("page={date_page} journal={date_day}"),
+    );
+
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Bad ] Name"));
+    driver::wait_ms(300);
+    let bracket_title = driver::named_text(&QString::from("searchTitle"), 0).to_string();
+    check(
+        "a Ctrl+K query with a bracket gets no create row",
+        !bracket_title.starts_with("Create page ") && !bracket_title.starts_with("Go to “"),
+        format!("count={} title={bracket_title:?}", driver::search_count()),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
+
+    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / No page-creation control
+    check(
+        "page creation has no sidebar button",
+        !driver::visible(&QString::from("newPageButton")),
+        format!(
+            "visible={}",
+            driver::visible(&QString::from("newPageButton"))
+        ),
+    );
 
     // Open today again from the quick switcher. A page opened this way resets the remembered
     // caret and puts it in the day's first block, which is where the close test below types;
@@ -4943,6 +5359,10 @@ pub fn run_navigation() -> ! {
                 .expect("a filler block");
         }
 
+        // The board exists before a link names it: a link to a board must find the board, not
+        // create a plain page that could never become one.
+        store.create_board("Board Trip").expect("the board");
+
         let page = store.ensure_page("Nav A").expect("page A");
         store.insert_block(page, None, "alpha origin").expect("A0");
         store.insert_block(page, None, "[[Nav B]]").expect("A1");
@@ -4979,7 +5399,19 @@ pub fn run_navigation() -> ! {
             .expect("the child");
         store.indent(child).expect("indent the child");
 
-        store.create_board("Board Trip").expect("the board");
+        let page = store
+            .ensure_page("History Dead")
+            .expect("the page the history test deletes");
+        store
+            .insert_block(page, None, "history dead block")
+            .expect("a block");
+        for name in ["Skip X", "Skip Y", "Visit A", "Visit B"] {
+            let page = store.ensure_page(name).expect("a history page");
+            store
+                .insert_block(page, None, "history block")
+                .expect("a block");
+        }
+
         let source = store.ensure_page("Card Source").expect("the card's page");
         let canvas_block = store
             .insert_block(source, None, "canvas target")
@@ -5286,29 +5718,59 @@ pub fn run_navigation() -> ! {
     );
     shot("03-navigation-journal");
 
-    // A page's outline/board switch is a mode change, not a destination.
+    // A board link opens its canvas directly, with no view switch, and is one history step.
     driver::call_journal(&QString::from("open_page"), &QString::from("Nav A"));
     wait_page("Nav A");
     driver::settle();
+    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
+    check(
+        "a page opens in its outline with no view switch",
+        view() == "page"
+            && page() == "Nav A"
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && !driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "view={} page={} outline={} board={} add={}",
+            view(),
+            page(),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
     driver::click_link(3);
     wait_view("board");
     wait_page("Board Trip");
     driver::settle();
     driver::wait_ms(300);
-    driver::click_named(&QString::from("outlineButton"), 0);
-    wait_view("page");
-    driver::settle();
-    driver::click_named(&QString::from("boardButton"), 0);
-    wait_view("board");
-    driver::settle();
-    driver::wait_ms(300);
+    // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
+    // Scenario: link-authoring / A link to a board opens its canvas / A link to a board
+    check(
+        "a board link opens its canvas with no view switch and adds no block",
+        view() == "board"
+            && page() == "Board Trip"
+            && page_blocks(&root, "Board Trip").is_empty()
+            && !driver::visible(&QString::from("outlineButton"))
+            && !driver::visible(&QString::from("boardButton"))
+            && driver::visible(&QString::from("boardBlockButton")),
+        format!(
+            "view={} page={} blocks={:?} outline={} board={} add={}",
+            view(),
+            page(),
+            page_blocks(&root, "Board Trip"),
+            driver::visible(&QString::from("outlineButton")),
+            driver::visible(&QString::from("boardButton")),
+            driver::visible(&QString::from("boardBlockButton"))
+        ),
+    );
     back();
     wait_page("Nav A");
     wait_view("page");
     driver::settle();
-    // Scenario: navigation-history / Layers over the view are not history steps / Outline to Board creates no entry
+    // Scenario: navigation-history / Layers over the view are not history steps / A board link is one history step
     check(
-        "Outline to Board creates no entry, so Back leaves the page",
+        "a board is its own destination, so Back leaves the board",
         page() == "Nav A" && view() == "page",
         format!("view={} page={}", view(), page()),
     );
@@ -5561,6 +6023,153 @@ pub fn run_navigation() -> ! {
         ),
     );
     shot("04-navigation-search");
+
+    // A page deleted through its own menu is gone from the world; Back must not reopen or recreate it.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("History Dead"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("History Dead");
+    driver::settle();
+    driver::click_named(&QString::from("pageMenuButton"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("deletePageMenuItem"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("confirmDeletePage"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("note"))
+            .to_string()
+            .starts_with("Deleted")
+    });
+    driver::settle();
+    back();
+    driver::wait_ms(400);
+    driver::settle();
+    let after_history_delete = Store::open(database.clone()).expect("open the navigation store");
+    let sidebar_after_delete = driver::journal_property(&QString::from("sidebar")).to_string();
+    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
+    check(
+        "Back after deleting a page does not reopen or recreate it",
+        page() != "History Dead"
+            && after_history_delete
+                .page_by_name("History Dead")
+                .expect("a lookup")
+                .is_none()
+            && !sidebar_after_delete.contains("History Dead"),
+        format!(
+            "view={} page={} exists={} sidebar={sidebar_after_delete}",
+            view(),
+            page(),
+            after_history_delete
+                .page_by_name("History Dead")
+                .expect("a lookup")
+                .is_some()
+        ),
+    );
+
+    // A dead page entry buried under a live one is skipped in the same direction, using only what a
+    // user can do: open X, open Y, open X again, delete X from its header, then Back twice.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    for name in ["Skip X", "Skip Y", "Skip X"] {
+        driver::press_key(key::K, modifier::CTRL);
+        wait_until(|| driver::focus_name().to_string() == "searchField");
+        driver::type_text(&QString::from(name));
+        wait_until(|| driver::visible(&QString::from("searchList")));
+        driver::press_key(key::RETURN, modifier::NONE);
+        wait_page(name);
+        driver::settle();
+    }
+    driver::click_named(&QString::from("pageMenuButton"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("deletePageMenuItem"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("confirmDeletePage"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("note"))
+            .to_string()
+            .starts_with("Deleted")
+    });
+    driver::settle();
+    back();
+    wait_page("Skip Y");
+    driver::settle();
+    check(
+        "the first Back after deleting X lands on Y",
+        view() == "page" && page() == "Skip Y",
+        format!("view={} page={}", view(), page()),
+    );
+    back();
+    wait_view("journal");
+    driver::settle();
+    let sidebar_after_skip = driver::journal_property(&QString::from("sidebar")).to_string();
+    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
+    check(
+        "the second Back skips the dead X entry and does not resurrect it",
+        view() == "journal"
+            && !sidebar_after_skip.contains("Skip X")
+            && Store::open(database.clone())
+                .expect("open the navigation store")
+                .page_by_name("Skip X")
+                .expect("a lookup")
+                .is_none(),
+        format!(
+            "view={} page={} sidebar={sidebar_after_skip}",
+            view(),
+            page()
+        ),
+    );
+
+    // A restored page does not become a recent visit; opening it through Ctrl+K does.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Visit A"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Visit A");
+    driver::settle();
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Visit B"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Visit B");
+    driver::settle();
+    back();
+    wait_page("Visit A");
+    driver::settle();
+    let restored_first =
+        driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
+    let restored_second =
+        driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
+    // Scenario: navigation-history / Restoring a destination does not record a visit / A restored page keeps Recents order
+    check(
+        "Back to a page keeps Recent order: B stays before A",
+        restored_first == "Visit B" && restored_second == "Visit A",
+        format!("recent={restored_first:?}, {restored_second:?}"),
+    );
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Visit A"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Visit A");
+    driver::settle();
+    let opened_first =
+        driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
+    let opened_second =
+        driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
+    // Scenario: navigation-history / Restoring a destination does not record a visit / A real open records one
+    check(
+        "opening a page from Ctrl+K makes it the newest recent",
+        opened_first == "Visit A" && opened_second == "Visit B",
+        format!("recent={opened_first:?}, {opened_second:?}"),
+    );
 
     println!(
         "{}",

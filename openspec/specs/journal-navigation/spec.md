@@ -28,6 +28,11 @@ Opening a day that was never written SHALL show its page and an empty block, and
 - **WHEN** the user types in the empty block of such a day
 - **THEN** the day's page row and the block are created together
 
+#### Scenario: Go to a date from Ctrl+K
+- **WHEN** the user types a strict `YYYY-MM-DD` date in Ctrl+K and no written day already has that page hit
+- **THEN** the first row reads `Go to “YYYY-MM-DD”`, Enter opens the day, and no page or journal row is
+  created; a written day keeps its own hit and is not duplicated
+
 ### Requirement: A written day opens as its page
 A written day opened by the picker SHALL show its blocks and its linked references, exactly as when opened from a date link. It SHALL NOT show the agenda.
 

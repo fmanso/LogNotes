@@ -402,7 +402,8 @@ Item {
                 // The completion list owns the navigation keys while it is up, just like the
                 // slash menu below it.
                 if (host.linkRow === index) {
-                    const count = host.linkItems.length
+                    const offset = host.linkCreateName !== "" ? 1 : 0
+                    const count = host.linkItems.length + offset
                     if (event.key === Qt.Key_Down) {
                         if (count > 0) {
                             host.linkSelected = host.linkSelected < 0
@@ -419,8 +420,12 @@ Item {
                         event.accepted = true
                         return
                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                        const picked = count > 0 && host.linkSelected >= 0
-                            ? host.linkItems[host.linkSelected] : undefined
+                        let picked
+                        if (count > 0 && host.linkSelected >= 0) {
+                            picked = offset > 0 && host.linkSelected === 0
+                                ? host.linkCreateName
+                                : host.linkItems[host.linkSelected - offset]
+                        }
                         host.commitLink(picked)
                         event.accepted = true
                         return

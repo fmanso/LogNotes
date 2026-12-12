@@ -2,54 +2,104 @@
 
 ## Purpose
 
-Turns a named page into a spatial canvas of cards, shapes, and directed edges, so a diagram can be built
-and rearranged while block text stays the only text.
+Shows a board as a spatial canvas of cards, shapes, and directed edges, so a diagram can be built and
+rearranged while block text stays the only text.
 
 ## Requirements
 
-### Requirement: A named page can become a board
+### Requirement: A board is its own page
 
-A named page SHALL be openable as a board. A journal day SHALL NOT become a board. Creating a board on a
-free name SHALL create the page and its board together. Converting an existing page SHALL keep its blocks
-in the outline and SHALL NOT place them on the canvas automatically.
+A board SHALL be created only from the New board dialog. Creating a board over a name that is not a page
+SHALL create the page and its board row together. A page SHALL never become a board and a board SHALL
+never become a page: asking for a board name that is already a plain page SHALL be refused, and a journal
+day SHALL NOT become a board. Asking for the name of an existing board SHALL return that board without
+creating a second row. The dialog SHALL refuse an empty name, a name with brackets or a line break, a
+date, and a name that is already a page, each with a short message under the field and without closing;
+its copy SHALL read "A board is a canvas. Its cards point at blocks that live on pages and days."
 
 #### Scenario: Create a board
 
 - **WHEN** the user creates a board named `Auth flow`
 - **THEN** the page `Auth flow` exists with a board and the canvas opens empty
 
-#### Scenario: Convert a page
+#### Scenario: Dialog copy
 
-- **WHEN** the user converts a named page with blocks into a board
-- **THEN** the page's blocks stay in its outline and the canvas opens empty
+- **WHEN** the New board dialog opens
+- **THEN** it says a board is a canvas whose cards point at blocks on pages and days
+
+#### Scenario: Empty name refused
+
+- **WHEN** the user submits the New board dialog with an empty name
+- **THEN** a message says a board needs a name and the dialog stays open
+
+#### Scenario: Invalid name refused
+
+- **WHEN** the submitted name contains brackets or a line break
+- **THEN** a message names what is not allowed and the dialog stays open
+
+#### Scenario: Date refused
+
+- **WHEN** the submitted name is a `YYYY-MM-DD` date
+- **THEN** a message says a date is a journal day, not a board, and the dialog stays open
+
+#### Scenario: Existing page refused
+
+- **WHEN** the submitted name is already a page
+- **THEN** a message says it is already a page, the dialog stays open, and no page is created
+
+#### Scenario: Existing board opens
+
+- **WHEN** the submitted name is already a board
+- **THEN** that board's canvas opens, the dialog closes, and no second board is created
+
+#### Scenario: A page is refused
+
+- **WHEN** the user asks for a board named like an existing page that is not a board
+- **THEN** the request is refused and the page keeps its blocks and has no board
+
+#### Scenario: An existing board
+
+- **WHEN** the user asks for a board name that already is a board
+- **THEN** the same board opens and no second board row is created
+
+#### Scenario: A page stays a page
+
+- **WHEN** the user opens a page from a link, the sidebar, or the switcher
+- **THEN** its blocks show in its outline, it gains no board, and the header offers no view switch
 
 #### Scenario: Journal day refused
 
-- **WHEN** the user tries to turn a journal day into a board
+- **WHEN** the user tries to create a board named like a journal day
 - **THEN** the action is refused with a message and the day stays a journal day
 
 ### Requirement: A board opens on its canvas
 
 Opening a board SHALL show the shared page header above an embedded Excalidraw canvas with the stored
-document: the header shows the page's name and an Outline/Board switch with the board side active,
-and - while the board is open - the add-block command that opens the block picker. The canvas SHALL
-load offline from a local bundle. The page's blocks SHALL remain in the outline and SHALL NOT be
-placed on the canvas unless added as block cards.
+document: the header shows the page's name, star, page menu and, on a board, the add-block command. It
+SHALL NOT offer a view switch. A board page SHALL hold no blocks: a block insert SHALL be refused with a
+message, and a block that legacy data left behind SHALL still be readable and deletable. The canvas SHALL
+load offline from a local bundle. Blocks appear on the canvas only as block cards.
 
 #### Scenario: Open a board
 
 - **WHEN** the user opens a board from the sidebar, the switcher, or a `[[link]]`
 - **THEN** the canvas opens under a header showing the board's name, with its stored document
 
-#### Scenario: Owned cards
+#### Scenario: No view switch
 
-- **WHEN** a board page has blocks
-- **THEN** those blocks stay in the page outline and are not placed on the canvas automatically
+- **WHEN** a board is open
+- **THEN** its header shows the name, star and page menu beside Block + and shows no Outline or Board
+  button
 
-#### Scenario: Back to the outline
+#### Scenario: A board cannot hold blocks
 
-- **WHEN** the user switches from the board side of the header's switch
-- **THEN** the page's blocks are shown in their tree order under the same header
+- **WHEN** a block insert names a page that has a board row
+- **THEN** the insert is refused with a message and no block is written
+
+#### Scenario: Legacy block delete
+
+- **WHEN** an older graph has a block on a board page and the user deletes it
+- **THEN** the delete succeeds, and one undo restores the block
 
 #### Scenario: Add a block from the header
 
@@ -128,8 +178,8 @@ state and SHALL NOT be written to the store.
 ### Requirement: The board follows the window theme and keyboard
 
 The canvas SHALL receive the active light or dark theme. While the canvas has focus its own keyboard SHALL
-apply; the app SHALL keep a way to leave the canvas and return to the outline or journal. A block card SHALL
-be reachable and SHALL open its block.
+apply; the app SHALL keep a way to leave the canvas and return to the journal or another destination. A block
+card SHALL be reachable and SHALL open its block.
 
 #### Scenario: Light and dark
 

@@ -59,6 +59,7 @@ markdown-portability / Remote days travel in the Markdown / Export a non-remote 
 
 # navigation-history
 navigation-history / History is session state with a fixed cap / The oldest entry falls off at the cap
+navigation-history / Back skips a destination that no longer exists / Nothing restorable remains
 
 # project-digest
 project-digest / The digest separates a living brief from a timeline / A new day

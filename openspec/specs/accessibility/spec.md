@@ -23,8 +23,8 @@ its state.
 #### Scenario: Page and shell controls
 
 - **WHEN** a named page is in view
-- **THEN** the star is a Button named `Star <page>` or `Unstar <page>`, the page menu, Outline and Board
-  buttons are Buttons, the sidebar toggle reads `Show sidebar` or `Hide sidebar`, and the Windows controls
+- **THEN** the star is a Button named `Star <page>` or `Unstar <page>`, the page menu and, on a board,
+  Block + are Buttons, the sidebar toggle reads `Show sidebar` or `Hide sidebar`, and the Windows controls
   read `Minimize`, `Maximize`, `Restore` and `Close`
 
 #### Scenario: Collections, fields and dialogs
@@ -44,6 +44,12 @@ its state.
 - **WHEN** the window shows the sidebar toggle, the theme toggle, the page menu and the window controls
 - **THEN** each announces a written name, not its glyph
 
+#### Scenario: A board row says it is a board
+
+- **WHEN** a board and a plain page are shown in the sidebar
+- **THEN** the board row's accessible name ends with ", board" and the page row's does not, while the `▦`
+  mark is decoration and is ignored by assistive technology
+
 #### Scenario: Date cells report the picked day
 
 - **WHEN** the date picker opens with a day picked
@@ -51,9 +57,9 @@ its state.
 
 ### Requirement: The shell controls are in the Tab chain
 
-The star, the page menu, the Outline and Board buttons, the top-bar sidebar toggle, and the pinned sidebar
-controls SHALL join the Tab chain in their visual order and activate with Enter and Space through the same
-action as a click, flushing pending editor text when the action navigates.
+The star, the page menu, Block + on a board, the top-bar sidebar toggle, and the pinned sidebar controls
+SHALL join the Tab chain in their visual order and activate with Enter and Space through the same action as
+a click, flushing pending editor text when the action navigates.
 
 #### Scenario: Star from the keyboard
 
@@ -65,11 +71,10 @@ action as a click, flushing pending editor text when the action navigates.
 - **WHEN** the page menu button has focus and the user presses Enter
 - **THEN** the menu opens, and Escape closes it without renaming or deleting, with focus back on its button
 
-#### Scenario: View switch from the keyboard
+#### Scenario: Block + from the keyboard
 
-- **WHEN** the Board button has focus and the user presses Enter, then the Outline button has focus and the
-  user presses Enter
-- **THEN** the page shows its board and then its outline
+- **WHEN** a board is open and its Block + button has focus, and the user presses Enter
+- **THEN** the block picker opens
 
 #### Scenario: Tab still indents in a block
 

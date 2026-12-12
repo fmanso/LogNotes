@@ -423,6 +423,17 @@ impl Store {
         ensure_page_on(&self.conn, name)
     }
 
+    /// The named pages that have a board row, in name order. One query, never a per-page lookup.
+    pub fn board_names(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.name FROM page p JOIN board ON board.page_id = p.id ORDER BY p.name_key",
+        )?;
+        let names = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(names)
+    }
+
     /// Every page, for the page switcher — written journal days included, because a date is a name a
     /// block can link to. A day nobody wrote has no row and so cannot be found this way: scrolling the
     /// column is what reaches it.
@@ -635,23 +646,37 @@ impl Store {
         self.board_of_page(page.id)
     }
 
-    /// Turn a named page into a board, or return it when it already is one. Creation is outside undo,
-    /// like page creation: a page is an address. A journal day is refused.
+    /// Create a page and its board, or return the board of a name that already has one. A page never
+    /// becomes a board: a name that is already a plain page is refused. Creation is outside undo, like
+    /// page creation: a page is an address. A journal day is refused.
     pub fn create_board(&mut self, name: &str) -> Result<Page> {
-        let page_id = ensure_page_on(&self.conn, name)?;
-        let page = self.page(page_id)?;
-        if page.kind == PageKind::Journal {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(Error::BadPageName);
+        }
+        if let Some(page) = self.page_by_name(trimmed)? {
+            if page.kind == PageKind::Journal {
+                return Err(Error::BoardOnJournal);
+            }
+            if read_board(&self.conn, page.id)?.is_some() {
+                return Ok(page);
+            }
+            return Err(Error::PageExists(page.name));
+        }
+        if is_date_name(trimmed) {
             return Err(Error::BoardOnJournal);
         }
-        if read_board(&self.conn, page_id)?.is_none() {
-            let now = now();
-            self.conn.execute(
-                "INSERT INTO board (page_id, background, created_at, updated_at)
-                 VALUES (?1, 'grid', ?2, ?2)",
-                params![page_id, now],
-            )?;
-        }
-        Ok(page)
+
+        let tx = self.conn.transaction()?;
+        let page_id = ensure_page_on(&tx, trimmed)?;
+        let now = now();
+        tx.execute(
+            "INSERT INTO board (page_id, background, created_at, updated_at)
+             VALUES (?1, 'grid', ?2, ?2)",
+            params![page_id, now],
+        )?;
+        tx.commit()?;
+        self.page(page_id)
     }
 
     /// The stored canvas document for a board page.
@@ -1063,6 +1088,7 @@ impl Store {
              JOIN block b ON b.id = f.rowid
              JOIN page p ON p.id = b.page_id
              WHERE block_fts MATCH ?1
+               AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)
              ORDER BY bm25(block_fts)
              LIMIT ?2",
         )?;
@@ -1088,7 +1114,11 @@ impl Store {
                 |row| row.get(0),
             )?;
             let block_total: i64 = self.conn.query_row(
-                "SELECT COUNT(*) FROM block_fts WHERE block_fts MATCH ?1",
+                "SELECT COUNT(*) FROM block_fts
+                 JOIN block b ON b.id = block_fts.rowid
+                 JOIN page p ON p.id = b.page_id
+                 WHERE block_fts MATCH ?1
+                   AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)",
                 params![fts_query],
                 |row| row.get(0),
             )?;
@@ -1525,6 +1555,11 @@ impl Store {
                 "a project must be a named page, not a journal day".to_string(),
             ));
         }
+        if read_board(&self.conn, page.id)?.is_some() {
+            return Err(Error::InvalidConsolidation(
+                "a project cannot be a board".to_string(),
+            ));
+        }
         if let Some(since) = since {
             ensure_date(since)?;
         }
@@ -1623,6 +1658,11 @@ impl Store {
         if page.kind != PageKind::Page {
             return Err(Error::InvalidConsolidation(
                 "a project must be a named page, not a journal day".to_string(),
+            ));
+        }
+        if read_board(&self.conn, page.id)?.is_some() {
+            return Err(Error::InvalidConsolidation(
+                "a project cannot be a board".to_string(),
             ));
         }
 
@@ -2618,6 +2658,17 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
             })
         }
         Action::Insert { record } => {
+            if read_board(conn, record.page_id)?.is_some() {
+                let page_name: String = conn
+                    .query_row(
+                        "SELECT name FROM page WHERE id = ?1",
+                        [record.page_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or(Error::NotFound(record.page_id))?;
+                return Err(Error::BlockOnBoard(format!("the page «{page_name}»")));
+            }
             insert_row(conn, record)?;
             reindex(conn, record.id)?;
             Ok(Action::Delete {

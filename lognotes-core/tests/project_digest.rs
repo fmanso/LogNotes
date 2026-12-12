@@ -580,6 +580,44 @@ fn human_tasks_cannot_be_closed_by_an_agent() {
     );
 }
 
+// Scenario: project-digest / Consolidation is validated and reports its result / A board cannot be a project
+#[test]
+fn a_board_is_not_a_project() {
+    let mut store = Store::open_in_memory().expect("a store");
+    let board = store.create_board("Auth flow").expect("a board");
+    let before = store.page_blocks_all(board.id).expect("blocks");
+
+    let error = store
+        .project_context("Auth flow", None, false)
+        .expect_err("a board is not a project");
+    assert!(
+        matches!(error, Error::InvalidConsolidation(ref message) if message == "a project cannot be a board"),
+        "context refusal: {error}"
+    );
+
+    let req = ConsolidationRequest {
+        page: "Auth flow".to_string(),
+        through: today().format("%Y-%m-%d").to_string(),
+        brief: Brief::default(),
+        timeline_entries: Vec::new(),
+        tasks_to_create: Vec::new(),
+        task_updates: Vec::new(),
+    };
+    let error = store
+        .apply_consolidation(&req)
+        .expect_err("a board cannot be consolidated");
+    assert!(
+        matches!(error, Error::InvalidConsolidation(ref message) if message == "a project cannot be a board"),
+        "write refusal: {error}"
+    );
+    assert_eq!(
+        store.page_blocks_all(board.id).expect("blocks"),
+        before,
+        "the refusal wrote nothing"
+    );
+    assert!(before.is_empty(), "the board has no digest or tasks");
+}
+
 // Scenario: agent-bridge / An agent write is one undoable action / Failed write
 // Scenario: agent-tasks / Agent tasks carry provenance / No provenance
 // Scenario: project-digest / A project page has one agent-owned digest section / Self-link

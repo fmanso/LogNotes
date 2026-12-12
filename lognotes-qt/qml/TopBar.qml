@@ -15,7 +15,7 @@ Rectangle {
         id: searchDebounce
         interval: 120
         onTriggered: {
-            journal.search(searchField.text)
+            journal.search(searchField.text.trim())
             if (searchField.text.trim() !== "") {
                 host.searchOpen = true
             } else {

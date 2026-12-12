@@ -125,7 +125,7 @@ ever visible.
 | `journal_page(date)` | **Lookup only**: the journal page for that date, or none. Reading never writes — that is what lets the column scroll past a year of empty days without creating them. |
 | `ensure_journal_page(date)` | Finds or creates the journal page for that date. Called only when something is actually written to the day. |
 | `is_date_name(name)` | Whether a name is a strict `YYYY-MM-DD` and therefore a journal day. Used by the view to open a day without writing a row. |
-| `insert_block(page, after, content)` | New block as the next sibling of `after` (or last child), with a key between its neighbours. |
+| `insert_block(page, after, content)` | New block as the next sibling of `after` (or last child), with a key between its neighbours. A page with a board row is refused with `BlockOnBoard`: a board holds no blocks. |
 | `update_content(block, content)` | Re-extracts links and reindexes text. |
 | `split_block(block, offset)` | One command for Enter mid-block: keeps the text before `offset`, moves the rest into a new sibling. Splitting and inserting separately would show up as two undo steps. |
 | `cycle_marker(block)` | Walks the marker cycle none → TODO → DOING → DONE → none. It lives here, not in the view, so a checkbox, a shortcut and the agenda cannot disagree about the order. |
@@ -140,8 +140,8 @@ ever visible.
 | `record_visit(page)` | Records that a page was opened, by bumping a counter. Outside the undo history. |
 | `set_collapsed(block, bool)` | Persists fold state. Outside the undo history. |
 | `set_remote(date, bool)` | Marks a journal day remote or not. Validates the date, upserts `journal_day`, and never touches `page`. Outside the undo history, like the star; an import writes flags through the private `Action::SetRemote` instead, so they undo with the import. |
-| `apply_consolidation(request)` | Writes one project digest (brief, timeline, last-consolidated date) and its agent tasks as a single composite action. Validates the target, dates, self-links, duplicates, task provenance, and text size before writing. Returns the through date, source days, counts, and block ids. |
-| `create_board(name)` | Finds or creates a named page and attaches a board with the empty document. A page with blocks keeps them in its outline; they are not placed on the canvas. A journal day is refused. Creation is outside undo, like page creation. |
+| `apply_consolidation(request)` | Writes one project digest (brief, timeline, last-consolidated date) and its agent tasks as a single composite action. Refuses a journal day or a board as the target, and validates dates, self-links, duplicates, task provenance, and text size before writing. Returns the through date, source days, counts, and block ids. |
+| `create_board(name)` | Creates a page and its board with the empty document. The name of an existing board returns that board without a second row; the name of a plain page is refused with `PageExists`; a journal day with `BoardOnJournal`. A page never becomes a board, and a board page cannot hold blocks. Creation is outside undo, like page creation. |
 | `board_document(page)` | The stored Excalidraw document. A page without a board is `NotABoard`. |
 | `save_board_document(page, document)` | Stores the document after checking it is a JSON object. A plain debounced write, outside app undo; the canvas owns its own history. |
 | `board_blocks(ids, ink)` | The canonical projection for the cards: content, rendered HTML, marker, schedule, page name, journal day. A block that no longer exists returns `None`; the caller renders `Missing block`. |
@@ -165,6 +165,7 @@ mentions do not block. Journal days are never renamed or deleted.
 | `page_blocks(page)` | Flattened rows: `id`, `depth`, `content`, `marker`, `scheduled_date`, `collapsed`, `child_count` — pre-order, honouring the order key. A collapsed block is included with its children omitted. |
 | `page_blocks_all(page)` | The same rows, including the descendants a folded block hides. Agent context must see the whole project record, not only what the view is showing. |
 | `pages()` | Every page, ordered by `name_key` — the page switcher's list. Written journal days are included, because a date is a name a block can link to; a day nobody wrote has no row, and scrolling the column is what reaches it. |
+| `board_names()` | The named pages that have a `board` row, in `name_key` order — the New board dialog's page check and the sidebar/switcher type mark. One query, never a per-page loop. |
 | `references(page)` | `ReferenceRow`s: blocks that link this page (`ReferenceKind::Linked`, from `block_link`) followed by plain mentions (`Mention`, from `block_fts`, minus the blocks that already link, matched on whole words). Each row carries the block's own page name and journal date. |
 | `day(date)` | `JournalDay`: the day's blocks and its `remote` flag, or an empty block list with no page id when the day was never written. |
 | `remote_on(date)` | Whether a journal day is remote. A date with no `journal_day` row is not remote. |
@@ -179,14 +180,21 @@ mentions do not block. Journal days are never renamed or deleted.
 
 ## Boards
 
-A board is a named page with one Excalidraw document. The store keeps the JSON text and never parses a
-shape; the view draws it. A block card is an `embeddable` element whose `link` is `lognotes://block/<id>` and
-whose `customData.blockId` is the same id. The element stores no block text: the app projects the canonical
-block on every request, so a card cannot drift from its block.
+A board is a named page with one Excalidraw document. A page and a board are separate types: nothing in the
+store converts one into the other, and `create_board` is the only command that writes a board row. The store
+keeps the JSON text and never parses a shape; the view draws it. A block card is an `embeddable` element
+whose `link` is `lognotes://block/<id>` and whose `customData.blockId` is the same id. The element stores no
+block text: the app projects the canonical block on every request, so a card cannot drift from its block.
+
+A board page holds no blocks: the private `Action::Insert` refuses one with `BlockOnBoard`, so every command
+that would add a block fails visibly. A block that an older graph left behind is still readable and
+deletable, and undo restores it through `Action::InsertSubtree`; no delete is turned into a silent no-op.
+Search still lists a board as a page but never its blocks: the block query and the total both exclude a
+page with a board row, and Ctrl+K and the Block + picker share that query.
 
 The document is written by a debounced `save_board_document`, outside app undo. Excalidraw owns the
 canvas's own undo. Deleting a board page captures the document (`BoardCapture`), so one app undo restores
-the page and its canvas; the blocks on the page remain ordinary blocks and are deleted with it.
+the page and its canvas.
 
 An import writes a board and its document through `Action::SetBoard`, which carries both the before and the
 after document, so the whole import is still one undo step and a re-import can replace the canvas.
@@ -236,9 +244,9 @@ context, so the agent cannot consume its own output. Removing the marker makes t
 content again.
 
 The whole consolidation — digest, timeline, last-consolidated date, task creation, and task closure — is one
-composite undo action. Validation happens before the first write: named page only, ISO through date not in
-the future, dated timeline entries, sourced tasks, no self-link, one digest section, and a bounded payload.
-No schema change backs any of this; the digest and tasks are ordinary blocks.
+composite undo action. Validation happens before the first write: named page only (never a journal day or a
+board), ISO through date not in the future, dated timeline entries, sourced tasks, no self-link, one digest
+section, and a bounded payload. No schema change backs any of this; the digest and tasks are ordinary blocks.
 
 ## Derived link state
 
@@ -349,7 +357,12 @@ because a page is an address. A page name is escaped into a file name (`/` → `
 
 A board also writes `boards/<name>.excalidraw` beside its page file, and an import reads it when the page
 carries the board marker; a marked page with no file opens empty and an unreadable document stops the import
-before writing. The document and the page write in the same transaction and the same undo step.
+before writing. A marked page file that carries bullets is refused with `BlockOnBoard`, naming the file
+relative to the imported folder (with `/` separators on every platform) and saying to remove the bullets or
+import it as a plain page. That refusal happens in `read_folder`, before `import_pages` opens its
+transaction, so one bad file leaves every page, block and board row untouched; a marked page with no
+bullets still becomes a board. The document and the page write in the same transaction and the same undo
+step.
 
 A remote journal day writes `remote-work:: true` as the first line of its file, before the bullets; a day
 that is not remote carries no such line. The reader looks for the property before the block parser, and a
@@ -363,12 +376,13 @@ and an unreadable page or document failing before anything is written.
 
 ## Errors
 
-One typed error enum — `NotFound`, `InvalidPosition` (no key fits between the neighbours), `BadOffset`
-(not on a character boundary), `BadDate`, `BadPageName`, `BadRenameName`, `PageExists`, `PageNotFound`,
-`PageHasLinks`, `InvalidConsolidation` (a project write was refused before changing
-anything), `SchemaTooNew`, `Storage` (wrapped sqlite error), `Backup` (a copy or an export could not be
-written). No panic on any input the bridge can pass. Every variant carries enough context to name the
-offending page or block in a UI message.
+One typed error enum — `NotFound`, `InvalidPosition` (no key fits between the neighbours),
+`BadOffset` (not on a character boundary), `BadDate`, `BadPageName`, `BadRenameName`, `PageExists`,
+`PageNotFound`, `PageHasLinks`, `BlockOnBoard` (a board cannot hold blocks; names the page or the
+import file), `InvalidConsolidation` (a project write was refused before changing anything),
+`SchemaTooNew`, `Storage` (wrapped sqlite error), `Backup` (a copy or an export could not be
+written). No panic on any input the bridge can pass. Every variant carries enough context to name
+the offending page or block in a UI message.
 
 Dates are validated by round-trip, not by `parse` alone: chrono accepts `2026-4-3`, and a store that
 silently treats it as a second spelling of `2026-04-03` would hand out two keys for one day.
@@ -433,6 +447,7 @@ inside a level, an empty query leading with recency, the limit capping names but
 offering only single-token names (written days included), and case-insensitive matching.
 
 `search` has its own file: page ranking (exact, prefix, anywhere, capped, journals excluded), a half-typed
-word already matching block text, a block hit naming the page it lives on, an empty answer for a query that
-matches nothing, a long block shown as a window around the match, and a query full of punctuation that must
-answer rather than fail — the query is quoted, so none of it becomes FTS syntax.
+word already matching block text, a block hit naming the page it lives on, blocks on a board page excluded
+from the hits and from the total while the board stays a page hit, an empty answer for a query that matches
+nothing, a long block shown as a window around the match, and a query full of punctuation that must answer
+rather than fail — the query is quoted, so none of it becomes FTS syntax.

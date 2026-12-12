@@ -88,9 +88,9 @@ be marked as unsourced. A timeline entry SHALL link its journal day.
 
 ### Requirement: Consolidation is validated and reports its result
 A consolidation SHALL accept a brief, timeline entries, a through date, tasks to create, and task status
-changes. It SHALL reject a missing or future through date, an undated timeline entry, a journal day as the
-target, or a task without a source day. It SHALL return the source days used and the counts it created or
-closed, and SHALL update the last-consolidated date only on success.
+changes. It SHALL reject a missing or future through date, an undated timeline entry, a journal day or a
+board as the target, or a task without a source day. It SHALL return the source days used and the counts it
+created or closed, and SHALL update the last-consolidated date only on success.
 
 #### Scenario: Successful result
 - **WHEN** a valid consolidation is applied
@@ -99,6 +99,10 @@ closed, and SHALL update the last-consolidated date only on success.
 #### Scenario: Invalid target
 - **WHEN** the target is a journal day or does not exist
 - **THEN** the write is refused and no notes change
+
+#### Scenario: A board cannot be a project
+- **WHEN** the target page has a board row
+- **THEN** context and consolidation are refused as "a project cannot be a board" and no notes change
 
 #### Scenario: Invalid date
 - **WHEN** the through date is missing, malformed, or in the future

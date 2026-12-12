@@ -201,6 +201,7 @@ Rectangle {
                     height: 26
                     property bool hovered: false
                     property bool isActive: host.isCurrentPage(modelData)
+                    property bool isBoard: host.isBoardName(modelData)
                     // One Tab station for both collections: the first favourite, or the first
                     // recent when Favourites is empty. Up/Down walk the rows; a row reached by
                     // arrow joins the chain while it holds focus so Tab leaves forward.
@@ -210,7 +211,8 @@ Rectangle {
                     onActiveFocusChanged: if (activeFocus) host.shellFocusTaken()
 
                     Accessible.role: Accessible.ListItem
-                    Accessible.name: modelData
+                    Accessible.name: favouriteRow.isBoard
+                                    ? qsTr("%1, board").arg(modelData) : modelData
                     Accessible.focusable: true
                     Accessible.selected: isActive
 
@@ -266,13 +268,24 @@ Rectangle {
                         anchors.left: parent.left
                         anchors.leftMargin: 20
                         anchors.right: parent.right
-                        anchors.rightMargin: 6
+                        anchors.rightMargin: 22
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData
                         color: theme.text
                         font.pixelSize: 12
                         font.bold: parent.isActive
                         elide: Text.ElideRight
+                    }
+
+                    Label {
+                        objectName: "boardMark:" + modelData
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: favouriteRow.isBoard ? "▦" : ""
+                        color: theme.textGhost
+                        font.pixelSize: 10
+                        Accessible.ignored: true
                     }
 
                     MouseArea {
@@ -312,6 +325,7 @@ Rectangle {
                     height: 26
                     property bool hovered: false
                     property bool isActive: host.isCurrentPage(modelData)
+                    property bool isBoard: host.isBoardName(modelData)
                     // The recent list is the station only when Favourites has no rows; a row
                     // reached by arrow joins the chain while it holds focus.
                     property string rowPage: modelData
@@ -321,7 +335,8 @@ Rectangle {
                     onActiveFocusChanged: if (activeFocus) host.shellFocusTaken()
 
                     Accessible.role: Accessible.ListItem
-                    Accessible.name: modelData
+                    Accessible.name: recentRow.isBoard
+                                    ? qsTr("%1, board").arg(modelData) : modelData
                     Accessible.focusable: true
                     Accessible.selected: isActive
 
@@ -368,13 +383,24 @@ Rectangle {
                         anchors.left: parent.left
                         anchors.leftMargin: 8
                         anchors.right: parent.right
-                        anchors.rightMargin: 6
+                        anchors.rightMargin: 22
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData
                         color: theme.text
                         font.pixelSize: 12
                         font.bold: parent.isActive
                         elide: Text.ElideRight
+                    }
+
+                    Label {
+                        objectName: "boardMark:" + modelData
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: recentRow.isBoard ? "▦" : ""
+                        color: theme.textGhost
+                        font.pixelSize: 10
+                        Accessible.ignored: true
                     }
 
                     MouseArea {

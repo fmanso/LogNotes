@@ -33,7 +33,7 @@ When the destination already holds `pages/` or `journals/` notes, export SHALL a
 - **THEN** no files are written
 
 ### Requirement: Import reads a Logseq 0.x folder tolerantly
-The app SHALL read `pages/` and `journals/`, accepting tabs or spaces at any indent step, unknown `property::` lines, single-colon deadline lines, multi-line blocks, and Logseq's extra task markers mapped onto TODO, DOING, or DONE. It SHALL also read `boards/` documents when a page carries the board marker.
+The app SHALL read `pages/` and `journals/`, accepting tabs or spaces at any indent step, unknown `property::` lines, single-colon deadline lines, multi-line blocks, and Logseq's extra task markers mapped onto TODO, DOING, or DONE. It SHALL also read `boards/` documents when a page carries the board marker. A marked file that carries bullets SHALL refuse the whole folder and change nothing; an unmarked page with bullets SHALL still import as an ordinary page.
 
 #### Scenario: A real Logseq page
 - **WHEN** a page file uses tabs, an `id::` property, and a `LATER` marker
@@ -47,6 +47,10 @@ The app SHALL read `pages/` and `journals/`, accepting tabs or spaces at any ind
 - **WHEN** `pages/Auth flow.md` carries the board marker and `boards/Auth flow.excalidraw` exists
 - **THEN** the page imports as a board with its document
 
+#### Scenario: Plain page with bullets
+- **WHEN** a page file has no board marker and contains bullets
+- **THEN** it imports as an ordinary page with its blocks
+
 ### Requirement: Import is one atomic action
 Import SHALL read every file before writing, apply the whole import in one transaction, and record it as one undo step, so a failure leaves the graph unchanged and one undo reverses a successful import. Board documents SHALL be part of the same transaction.
 
@@ -57,6 +61,10 @@ Import SHALL read every file before writing, apply the whole import in one trans
 #### Scenario: A file cannot be read
 - **WHEN** any page, journal, or board document is unreadable or not UTF-8
 - **THEN** the import stops before writing, reports the file, and the graph is unchanged
+
+#### Scenario: Rejected folder
+- **WHEN** a folder holds a marked page file with bullets beside valid pages and boards
+- **THEN** the import stops before writing, names the file, and the graph is unchanged
 
 #### Scenario: A write fails
 - **WHEN** a write fails during the import
