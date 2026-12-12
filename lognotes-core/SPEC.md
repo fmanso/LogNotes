@@ -165,6 +165,7 @@ mentions do not block. Journal days are never renamed or deleted.
 | `page_blocks(page)` | Flattened rows: `id`, `depth`, `content`, `marker`, `scheduled_date`, `collapsed`, `child_count` — pre-order, honouring the order key. A collapsed block is included with its children omitted. |
 | `page_blocks_all(page)` | The same rows, including the descendants a folded block hides. Agent context must see the whole project record, not only what the view is showing. |
 | `pages()` | Every page, ordered by `name_key` — the page switcher's list. Written journal days are included, because a date is a name a block can link to; a day nobody wrote has no row, and scrolling the column is what reaches it. |
+| `board_names()` | The named pages that have a `board` row, in `name_key` order — the New board dialog's page check and the sidebar/switcher type mark. One query, never a per-page loop. |
 | `references(page)` | `ReferenceRow`s: blocks that link this page (`ReferenceKind::Linked`, from `block_link`) followed by plain mentions (`Mention`, from `block_fts`, minus the blocks that already link, matched on whole words). Each row carries the block's own page name and journal date. |
 | `day(date)` | `JournalDay`: the day's blocks and its `remote` flag, or an empty block list with no page id when the day was never written. |
 | `remote_on(date)` | Whether a journal day is remote. A date with no `journal_day` row is not remote. |

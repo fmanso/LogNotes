@@ -3473,10 +3473,162 @@ pub fn run() -> ! {
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::type_text(&QString::from("Canvas source block"));
     driver::settle();
+    // A board already exists so the dialog's existing-board path can run before the fresh name.
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
+        store
+            .create_board("Existing Board")
+            .expect("an existing board");
+    }
+    // Take a fresh snapshot so the dialog's board_names includes the board seeded above.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Canvas Source"));
+    driver::settle();
+
     driver::click_named(&QString::from("newBoardButton"), 0);
     wait_until(|| driver::visible(&QString::from("boardNameField")));
+    // Scenario: whiteboard-canvas / A board is its own page / Dialog copy
+    let copy = driver::named_text(&QString::from("newBoardCopy"), 0).to_string();
+    check(
+        "the new-board dialog explains cards, not notes in an outline",
+        copy == "A board is a canvas. Its cards point at blocks that live on pages and days.",
+        format!("copy={copy:?}"),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Empty name refused
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| driver::named_text(&QString::from("newBoardMessage"), 0).to_string() != "");
+    let empty_message = driver::named_text(&QString::from("newBoardMessage"), 0).to_string();
+    check(
+        "an empty board name is refused inline and the dialog stays open",
+        empty_message == "A board needs a name."
+            && driver::visible(&QString::from("boardNameField")),
+        format!("message={empty_message:?}"),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Invalid name refused
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("Auth [flow]"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A board name cannot contain brackets or a line break."
+    });
+    check(
+        "a name with brackets is refused inline and the dialog stays open",
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A board name cannot contain brackets or a line break."
+            && driver::visible(&QString::from("boardNameField")),
+        format!(
+            "message={:?}",
+            driver::named_text(&QString::from("newBoardMessage"), 0)
+        ),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Date refused
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("2026-12-12"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A date is a journal day, not a board."
+    });
+    check(
+        "a date is refused inline and the dialog stays open",
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "A date is a journal day, not a board."
+            && driver::visible(&QString::from("boardNameField")),
+        format!(
+            "message={:?}",
+            driver::named_text(&QString::from("newBoardMessage"), 0)
+        ),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Existing page refused
+    let pages_before = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .pages()
+        .expect("pages")
+        .len();
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("Canvas Source"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "It is already a page."
+    });
+    let pages_after = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .pages()
+        .expect("pages")
+        .len();
+    check(
+        "an existing page is refused inline and no page is created",
+        driver::named_text(&QString::from("newBoardMessage"), 0).to_string()
+            == "It is already a page."
+            && driver::visible(&QString::from("boardNameField"))
+            && pages_after == pages_before,
+        format!(
+            "message={:?} pages={pages_before}->{pages_after}",
+            driver::named_text(&QString::from("newBoardMessage"), 0)
+        ),
+    );
+
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
+    check(
+        "escape closes the New board dialog",
+        !driver::visible(&QString::from("boardNameField")),
+        format!(
+            "field={}",
+            driver::visible(&QString::from("boardNameField"))
+        ),
+    );
+    driver::click_named(&QString::from("newBoardButton"), 0);
+    wait_until(|| driver::visible(&QString::from("boardNameField")));
+
+    // Scenario: whiteboard-canvas / A board is its own page / Existing board opens
+    let boards_before = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .board_names()
+        .expect("board names")
+        .len();
+    let board_names_json = driver::journal_property(&QString::from("board_names")).to_string();
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("Existing Board"));
+    driver::click_named(&QString::from("createNewBoard"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Existing Board"
+    });
+    let boards_after = Store::open(root.join("lognotes.db"))
+        .expect("open the livetest database")
+        .board_names()
+        .expect("board names")
+        .len();
+    check(
+        "an existing board name opens its canvas without a second board",
+        !driver::visible(&QString::from("boardNameField"))
+            && driver::journal_property(&QString::from("view")).to_string() == "board"
+            && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Existing Board"
+            && boards_after == boards_before
+            && board_names_json.contains("\"Existing Board\""),
+        format!(
+            "heading={:?} boards={boards_before}->{boards_after} names={board_names_json}",
+            driver::named_text(&QString::from("pageHeading"), 0)
+        ),
+    );
+
+    // Scenario: whiteboard-canvas / A board is its own page / Create a board
+    driver::click_named(&QString::from("newBoardButton"), 0);
+    wait_until(|| driver::visible(&QString::from("boardNameField")));
+    driver::click_named(&QString::from("boardNameField"), 0);
+    driver::press_key(key::A, modifier::CTRL);
     driver::type_text(&QString::from("Board Test"));
-    driver::press_key(key::RETURN, modifier::NONE);
+    driver::click_named(&QString::from("createNewBoard"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "board");
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
@@ -3815,6 +3967,77 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("page_favourite"))
         ),
     );
+
+    // Canvas Source is the plain page the mark check compares against: star it so it sits in both
+    // collections, then refresh the sidebar with a new snapshot.
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
+        let page = store
+            .page_by_name("Canvas Source")
+            .expect("find Canvas Source")
+            .expect("Canvas Source exists");
+        store
+            .set_favourite(page.id, true)
+            .expect("star Canvas Source");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("Board Test"));
+    driver::settle();
+    let sidebar = driver::journal_property(&QString::from("sidebar")).to_string();
+    let body: Value = serde_json::from_str(&sidebar).unwrap_or(Value::Null);
+    let listed = |list: &str, name: &str| {
+        body[list]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(name)))
+    };
+    // Scenario: sidebar-navigation / Board rows carry a type mark / A board carries the type mark
+    let board_mark = driver::named_text(&QString::from("boardMark:Board Test"), 0).to_string();
+    let page_mark = driver::named_text(&QString::from("boardMark:Canvas Source"), 0).to_string();
+    check(
+        "a board carries the type mark in Favourites and Recent while a page does not",
+        listed("favourites", "Board Test")
+            && listed("recent", "Board Test")
+            && listed("favourites", "Canvas Source")
+            && listed("recent", "Canvas Source")
+            && board_mark == "▦"
+            && page_mark == "",
+        format!("board_mark={board_mark:?} page_mark={page_mark:?} sidebar={sidebar}"),
+    );
+
+    // Scenario: accessibility / Custom controls announce a name and a role / A board row says it is a board
+    let board_row_name =
+        driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
+    let page_row_name =
+        driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
+    check(
+        "a board row says it is a board and a plain page row does not",
+        board_row_name == "Board Test, board" && page_row_name == "Canvas Source",
+        format!("board={board_row_name:?} page={page_row_name:?}"),
+    );
+
+    // Scenario: sidebar-navigation / Board rows carry a type mark / A board carries the type mark
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Board Test"));
+    wait_until(|| {
+        driver::named_text(&QString::from("searchBoardMark:Board Test"), 0).to_string() == "▦"
+    });
+    let board_search_mark =
+        driver::named_text(&QString::from("searchBoardMark:Board Test"), 0).to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Canvas Source"));
+    wait_until(|| driver::search_count() > 0);
+    let page_search_mark =
+        driver::named_text(&QString::from("searchBoardMark:Canvas Source"), 0).to_string();
+    check(
+        "a board page hit carries the type mark in Ctrl+K while a page hit does not",
+        board_search_mark == "▦" && page_search_mark == "",
+        format!("board={board_search_mark:?} page={page_search_mark:?}"),
+    );
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(200);
 
     // The same board reached from Favourites is still the canvas, never an outline with a switch.
     driver::click_named(&QString::from("journalButton"), 0);

@@ -53,6 +53,24 @@ fn legacy_board_with_block(name: &str) -> (PathBuf, i64, i64) {
     (path, page, block)
 }
 
+#[test]
+fn board_names_lists_only_boards_in_name_order() {
+    let mut store = store();
+    assert!(store.board_names().expect("names").is_empty());
+
+    store.ensure_page("Plain page").expect("a page");
+    store
+        .ensure_journal_page("2026-12-09")
+        .expect("a journal day");
+    store.create_board("Zebra board").expect("a board");
+    store.create_board("alpha board").expect("a board");
+
+    assert_eq!(
+        store.board_names().expect("names"),
+        ["alpha board", "Zebra board"]
+    );
+}
+
 // Scenario: whiteboard-canvas / A board is its own page / Create a board
 #[test]
 fn a_free_name_creates_a_page_and_its_board() {

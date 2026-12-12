@@ -204,6 +204,8 @@ pub mod qobject {
         #[qproperty(i32, page_linked)]
         /// The pages and written days, as JSON, for the move picker and link completion.
         #[qproperty(QString, page_names)]
+        /// The board pages' names, as JSON, for the New board dialog and the type mark.
+        #[qproperty(QString, board_names)]
         /// The Dump and sort sheet as one JSON value: `ready`, `hint`, `pending`, `sheet`, `applying`,
         /// `error`, and `raw`.
         #[qproperty(QString, dump_state)]
@@ -657,6 +659,8 @@ pub struct JournalRust {
     page_linked: i32,
     /// The page/day names as JSON, for the move picker and link completion.
     page_names: QString,
+    /// The board pages' names as JSON, for the New board dialog and the type mark.
+    board_names: QString,
     dump_state: QString,
     /// The proposal being shown, if any. QML only ever sees the flat projection in `dump_state`.
     dump: Option<OpenDump>,
@@ -926,6 +930,8 @@ struct Outcome {
     note: Option<String>,
     /// The pages and written days, as JSON, for the move picker and link completion.
     page_names: String,
+    /// The board pages' names as JSON, for the New board dialog and the type mark.
+    board_names: String,
     dump_state: Option<String>,
     focus_row: Option<i32>,
     /// The current calendar quarter's remote share.
@@ -1864,6 +1870,8 @@ impl qobject::Journal {
             self.as_mut().set_loaded_days(outcome.days.len() as i32);
             self.as_mut()
                 .set_page_names(QString::from(outcome.page_names.as_str()));
+            self.as_mut()
+                .set_board_names(QString::from(outcome.board_names.as_str()));
             return;
         }
         self.apply(outcome);
@@ -1986,6 +1994,8 @@ impl qobject::Journal {
             self.as_mut().set_page_favourite(outcome.page_favourite);
             self.as_mut()
                 .set_page_names(QString::from(outcome.page_names.as_str()));
+            self.as_mut()
+                .set_board_names(QString::from(outcome.board_names.as_str()));
             self.as_mut().set_focus_row(-1);
             self.as_mut().bump_revision();
             return;
@@ -2052,6 +2062,8 @@ impl qobject::Journal {
                 );
                 self.as_mut()
                     .set_page_names(QString::from(outcome.page_names.as_str()));
+                self.as_mut()
+                    .set_board_names(QString::from(outcome.board_names.as_str()));
                 self.as_mut().set_focus_row(focus);
                 self.as_mut().end_reset_model();
                 self.as_mut().bump_revision();
@@ -2104,6 +2116,8 @@ impl qobject::Journal {
         self.as_mut().set_page_linked(0);
         self.as_mut()
             .set_page_names(QString::from(outcome.page_names.as_str()));
+        self.as_mut()
+            .set_board_names(QString::from(outcome.board_names.as_str()));
         self.as_mut().set_focus_row(focus);
         self.as_mut().end_reset_model();
         self.as_mut().bump_revision();
@@ -2231,6 +2245,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 page_favourite: false,
                                 note: None,
                                 page_names: "[]".to_string(),
+                                board_names: "[]".to_string(),
                                 dump_state: None,
                                 focus_row: None,
                                 mode: Mode::Journal,
@@ -2614,6 +2629,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         page_favourite: false,
                         note: None,
                         page_names: page_names_json(store),
+                        board_names: board_names_json(store),
                         dump_state: None,
                         focus_row: None,
                         mode: mode.clone(),
@@ -2653,6 +2669,20 @@ fn page_names_json(store: &Store) -> String {
             out.push(',');
         }
         out.push_str(&json_string(&page.name));
+    }
+    out.push(']');
+    out
+}
+
+/// The board pages' names as JSON, in name order.
+fn board_names_json(store: &Store) -> String {
+    let names = store.board_names().unwrap_or_default();
+    let mut out = String::from("[");
+    for (index, name) in names.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_string(name));
     }
     out.push(']');
     out
@@ -2702,6 +2732,7 @@ fn failed_outcome(error: String) -> Outcome {
         page_favourite: false,
         note: None,
         page_names: "[]".to_string(),
+        board_names: "[]".to_string(),
         dump_state: None,
         focus_row: None,
         mode: Mode::Journal,
@@ -2882,6 +2913,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         page_favourite: false,
         note: None,
         page_names: page_names_json(store),
+        board_names: board_names_json(store),
         dump_state: None,
         focus_row: None,
         mode: Mode::Search(query.to_string()),
@@ -2982,6 +3014,7 @@ fn snapshot(
             },
             note: None,
             page_names: page_names_json(store),
+            board_names: board_names_json(store),
             dump_state: None,
             focus_row: None,
             mode: mode.clone(),
@@ -3038,6 +3071,7 @@ fn snapshot(
         page_favourite: false,
         note: None,
         page_names: page_names_json(store),
+        board_names: board_names_json(store),
         dump_state: None,
         focus_row: None,
         mode: mode.clone(),
@@ -3158,6 +3192,7 @@ fn board_outcome(store: &mut Store, name: &str, theme: &str) -> Outcome {
         page_favourite,
         note: None,
         page_names: page_names_json(store),
+        board_names: board_names_json(store),
         dump_state: None,
         focus_row: None,
         mode: Mode::Page(name.to_string()),

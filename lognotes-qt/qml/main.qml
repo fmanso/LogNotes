@@ -200,6 +200,8 @@ ApplicationWindow {
     property bool sidebarOpen: true
     property var sidebarFavourites: []
     property var sidebarRecent: []
+    // The board pages' names from the latest snapshot, for the New board dialog and the type mark.
+    property var boardNames: []
     // The window waits for the store, because the theme lives there and appearing light and then
     // turning dark is worse than appearing a few milliseconds later.
     property bool revealed: false
@@ -640,6 +642,16 @@ ApplicationWindow {
             root.sidebarRecent = body.recent || []
         }
 
+        function onBoard_namesChanged() {
+            let names = []
+            try {
+                names = JSON.parse(journal.board_names)
+            } catch (error) {
+                names = []
+            }
+            root.boardNames = names
+        }
+
         function onHitsChanged() {
             let body = { error: "", total: 0, hits: [] }
             try {
@@ -1070,6 +1082,20 @@ ApplicationWindow {
 
     function isDateName(name) {
         return /^\d{4}-\d{2}-\d{2}$/.test(name)
+    }
+
+    // The stored spelling of a board name, or "" when the name is not a board. Names are unique by
+    // name_key, so the comparison is case-insensitive.
+    function boardNameFor(name) {
+        const wanted = name.trim().toLowerCase()
+        for (let index = 0; index < root.boardNames.length; index++) {
+            if (root.boardNames[index].toLowerCase() === wanted) return root.boardNames[index]
+        }
+        return ""
+    }
+
+    function isBoardName(name) {
+        return root.boardNameFor(name) !== ""
     }
 
     function isCurrentPage(name) {

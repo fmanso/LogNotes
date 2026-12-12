@@ -51,7 +51,7 @@ entry point do not change, so the driver still grabs the one root window.
 | `DumpDialog.qml` | the dump preview, its line model and selection |
 | `SettingsPage.qml` | Appearance, Data, Remote work, Backups, Move notes and About |
 | `FontDialog.qml` | the font filter, model, preview and apply |
-| `NewBoardDialog.qml`, `BlockPicker.qml`, `ImportModeChooser.qml` | board creation, card add/relink search, and the import mode choice |
+| `NewBoardDialog.qml`, `BlockPicker.qml`, `ImportModeChooser.qml` | board creation with its inline validation and copy, card add/relink search, and the import mode choice |
 | `RenamePageDialog.qml`, `DeletePageDialog.qml`, `ConfirmRestore.qml`, `ConfirmReplace.qml`, `ShortcutsHelpDialog.qml` | the remaining in-app dialogs |
 | `StatusOverlay.qml` | the unreadable-store pane and the two note lines |
 | `TopBar.qml` | the wordmark, sidebar toggle, search field (with its debounce), and the Windows controls |
@@ -144,9 +144,10 @@ creates a board and never converts either type. `create_board` is the only creat
 `Mode::Page(name)`. There is no view switch: a board never shows blocks, and a page never shows the canvas. So a day has two views — where it sits in the column, and its
 own page — and only the column carries the agenda.
 
-The page names ride along with each snapshot as a JSON array (`page_names`) for the dump context. Link
-completion does not ride on it: QML asks the worker per keystroke and paints the ranked answer core
-returns in `completion`. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
+The page names ride along with each snapshot as a JSON array (`page_names`) for the dump context, and
+`board_names` rides beside it as the board pages' names for the New board dialog and the type mark. Link
+completion does not ride on `page_names`: QML asks the worker per keystroke and paints the ranked answer
+core returns in `completion`. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
 caret in the new view's first block once its snapshot lands — without that, the caret is nowhere and typing
 after a switch goes into the void. A board snapshot replaces the row list with zero rows and a new `board`
 value; `BoardView.qml` loads it into the embedded Excalidraw view.
@@ -175,7 +176,14 @@ restores the page and its canvas.
 
 The New board dialog creates a board; `Block +` opens the native block picker, which searches with the
 same `search` query the switcher uses, then asks the canvas to add a card at the viewport center. The same
-picker is opened in relink mode by a missing card. The live test opens a board, adds a card, edits the block on its
+picker is opened in relink mode by a missing card.
+
+The New board dialog validates before it writes. An empty name, a name with brackets or a line break, a
+date, and a name that is already a page each put a short message under the field and leave the dialog
+open; the name of an existing board opens that board and closes the dialog; a fresh name calls
+`create_board`. Its copy reads "A board is a canvas. Its cards point at blocks that live on pages and
+days." A board row shows a small `▦` after its name in Favourites, Recent and Ctrl+K page hits, while a
+page row shows none; the glyph is decoration and the row's accessible name ends in `, board`. The live test opens a board, adds a card, edits the block on its
 page, clicks the card, draws an arrow, deletes the block, sees `Missing block`, undoes, exports, imports, and
 screenshots light and dark.
 

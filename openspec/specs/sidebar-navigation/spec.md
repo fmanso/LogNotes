@@ -128,3 +128,13 @@ page.
 
 - **WHEN** Favourites is empty and Recent holds pages
 - **THEN** the first Recent row is the collection's Tab station
+
+### Requirement: Board rows carry a type mark
+
+A board row SHALL show a small `▦` at the right end of its name in Favourites, Recent and a Ctrl+K page
+hit, after the name so names keep their alignment. A page row SHALL show none.
+
+#### Scenario: A board carries the type mark
+
+- **WHEN** a board and a plain page are listed in Favourites, Recent and the Ctrl+K results
+- **THEN** the board rows show `▦` after the name and the page rows show none

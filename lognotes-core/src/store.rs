@@ -423,6 +423,17 @@ impl Store {
         ensure_page_on(&self.conn, name)
     }
 
+    /// The named pages that have a board row, in name order. One query, never a per-page lookup.
+    pub fn board_names(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.name FROM page p JOIN board ON board.page_id = p.id ORDER BY p.name_key",
+        )?;
+        let names = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(names)
+    }
+
     /// Every page, for the page switcher — written journal days included, because a date is a name a
     /// block can link to. A day nobody wrote has no row and so cannot be found this way: scrolling the
     /// column is what reaches it.

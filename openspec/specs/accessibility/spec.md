@@ -44,6 +44,12 @@ its state.
 - **WHEN** the window shows the sidebar toggle, the theme toggle, the page menu and the window controls
 - **THEN** each announces a written name, not its glyph
 
+#### Scenario: A board row says it is a board
+
+- **WHEN** a board and a plain page are shown in the sidebar
+- **THEN** the board row's accessible name ends with ", board" and the page row's does not, while the `▦`
+  mark is decoration and is ignored by assistive technology
+
 #### Scenario: Date cells report the picked day
 
 - **WHEN** the date picker opens with a day picked

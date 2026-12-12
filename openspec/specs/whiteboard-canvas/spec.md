@@ -13,12 +13,44 @@ A board SHALL be created only from the New board dialog. Creating a board over a
 SHALL create the page and its board row together. A page SHALL never become a board and a board SHALL
 never become a page: asking for a board name that is already a plain page SHALL be refused, and a journal
 day SHALL NOT become a board. Asking for the name of an existing board SHALL return that board without
-creating a second row.
+creating a second row. The dialog SHALL refuse an empty name, a name with brackets or a line break, a
+date, and a name that is already a page, each with a short message under the field and without closing;
+its copy SHALL read "A board is a canvas. Its cards point at blocks that live on pages and days."
 
 #### Scenario: Create a board
 
 - **WHEN** the user creates a board named `Auth flow`
 - **THEN** the page `Auth flow` exists with a board and the canvas opens empty
+
+#### Scenario: Dialog copy
+
+- **WHEN** the New board dialog opens
+- **THEN** it says a board is a canvas whose cards point at blocks on pages and days
+
+#### Scenario: Empty name refused
+
+- **WHEN** the user submits the New board dialog with an empty name
+- **THEN** a message says a board needs a name and the dialog stays open
+
+#### Scenario: Invalid name refused
+
+- **WHEN** the submitted name contains brackets or a line break
+- **THEN** a message names what is not allowed and the dialog stays open
+
+#### Scenario: Date refused
+
+- **WHEN** the submitted name is a `YYYY-MM-DD` date
+- **THEN** a message says a date is a journal day, not a board, and the dialog stays open
+
+#### Scenario: Existing page refused
+
+- **WHEN** the submitted name is already a page
+- **THEN** a message says it is already a page, the dialog stays open, and no page is created
+
+#### Scenario: Existing board opens
+
+- **WHEN** the submitted name is already a board
+- **THEN** that board's canvas opens, the dialog closes, and no second board is created
 
 #### Scenario: A page is refused
 
