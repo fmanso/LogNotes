@@ -59,9 +59,13 @@ the day a linked date named when the row is a `page-header`; either way it stays
 and is formatted in QML — the core never learns a locale, and the view never parses a date. `remote` is the
 day's stored remote flag, set on a day heading, its blocks, and a day's `page-header`.
 
-Four more properties belong to the shell rather than to a row: `theme` ("light" or "dark", from the
-store's settings), `font_family` (the note font's family, empty for the app default), `sidebar` (the two
-lists as `{"favourites": […], "recent": […]}`), and `page_favourite` (whether the page in view is starred).
+Four more properties belong to the shell rather than to a row: `theme` (the active theme's effective
+id — a custom theme's id, or "light" when the stored id does not resolve), `themes` (every theme the
+bridge resolved, built-ins first, as JSON with each theme's resolved tokens, `isDark`, density and
+factor, font token, and stored overrides — the palette's single source, computed on the worker),
+`font_family` (the *effective* note font's family: the active custom theme's token when it has one,
+otherwise the legacy setting; empty for the app default), `sidebar` (the two lists as
+`{"favourites": […], "recent": […]}`), and `page_favourite` (whether the page in view is starred).
 Three more belong to remote work: `remote_current` (the current quarter as
 `{"label":"Q4 2026","remote":3,"written":5,"percent":"60.00"}`, with `percent` null when nothing was
 written), `remote_history` (the same objects for every quarter with written days, newest first), and
@@ -114,7 +118,10 @@ answer pushed back as `board_blocks`), `openBlock(blockId, page, date)` (the sam
 `pickBlock(elementId)` (asks QML to relink a missing card). QML pushes `lognotesInit(document, theme)` once
 the page loads, then `lognotesLoad(document)` on a document change, `lognotesBlocks(json)` when the worker
 answers, `lognotesTheme(theme)` when the theme changes, and `lognotesAddBlock(id)` / `lognotesRelink(id,
-elementId)` from the block picker.
+elementId)` from the block picker. The theme on the wire is an object — the resolved `palette` plus
+`isDark` — not an id: new block cards take stroke and background from the palette (saved elements keep
+their colours), and only the Excalidraw light/dark enum comes from `isDark`. Density never reaches
+the board in v1; cards stay 280×180.
 
 A block card is an `embeddable` element with `link = lognotes://block/<id>` and `customData.blockId`. Its
 body is the app's already-escaped HTML with `pointer-events: none`; the card's own click opens the block. The
@@ -267,15 +274,23 @@ the caret on the empty body line, because a fence is the only way the block can 
   rescans the *editor's* text rather than the stored one, so an unsaved link is clickable too. One
   function, `openLink`, decides what a `page:` href or a URL does, for the editor and for read-only rows
   alike.
-- **One palette, keyed by theme.** Every colour in the window is a role on a `QtObject` (`page`, `panel`,
-  `rule`, `border`, `text`, muted and faint text, `hover`, `accent`, `danger`, `success`, `warning`,
-  `markerIdle`, `scrim`), computed from `root.darkTheme`. A third theme would be another table of roles,
-  not a sweep through the file. The theme is read from the store, so the window fades in once the first
-  snapshot arrives — `opacity`, not `visible`: a window hidden and then shown gets tiled by the
-  compositor, which changes every layout assumption in the app.
+- **One palette, resolved by the bridge.** Every colour in the window is a role on a `QtObject`
+  (`page`, `panel`, `rule`, `border`, `text`, muted and faint text, `hover`, `accent`, `danger`,
+  `success`, `warning`, `markerIdle`, `scrim`, plus `highlight` and the four `code*` tokens), bound to
+  the active entry of `journal.themes` — QML hardcodes no hex. The built-ins keep the colours they had
+  before custom themes (Comfortable density, factor 1), so they render pixel-identical; a custom theme
+  is its base's table with overrides applied, resolved on the worker. `isDark` is the `page` token's
+  luminance, computed in the bridge. Every `pixelSize`, padding, spacing, and radius in `main.qml` goes
+  through that factor (`root.scaled` / `root.dvalue`), multiplied constants only. The theme is read
+  from the store, so the window fades in once the first snapshot arrives — `opacity`, not `visible`:
+  a window hidden and then shown gets tiled by the compositor, which changes every layout assumption
+  in the app. The built-in palette is seeded into the model at `start`, so the error pane never draws
+  with the transparent fallback.
 - **The bar and the sidebar are the shell.** The top bar holds the wordmark, sidebar toggle, and search;
   Windows also has its window controls. The sidebar pins Journal, New board, Go to date, and Settings
-  above the scrolling Favourites and Recent collections, with the theme toggle pinned at the foot.
+  above the scrolling Favourites and Recent collections, with the theme control pinned at the foot:
+  it names the active theme with a sun/moon icon derived from `isDark` and opens the anchored theme
+  picker. `Ctrl+Shift+T` in a block editor opens the same picker.
   Typing in the search field opens results below it, and `Ctrl+K` focuses it. Named pages share a fixed
   header in outline and board views with the title, star, page menu, and view buttons; the board view
   also has Block +. Journal days keep their in-column date headings and Remote controls.
@@ -341,9 +356,12 @@ the caret on the empty body line, because a fence is the only way the block can 
 - **Links carry the theme's accent, inline.** Qt draws an anchor in the palette's stock link blue, which
   belongs to neither theme — harsh on a dark page, foreign on a cream one. Every rendered anchor therefore
   carries `style="color:…"` from the same palette as the fences, and keeps its underline as the affordance.
-- **Code fences are coloured by the view's palette.** The four colours live in `CODE_COLOURS` in the bridge
-  and are handed to `to_html_block`; core decides what a token is, the view decides what it looks like. A
-  fence whose language nobody knows renders as plain code.
+- **Code fences are coloured by the resolved palette.** The bridge builds its render colours from the
+  active theme's tokens (link and keyword from the accent side, string, comment, number, and highlight
+  from their own tokens) and hands them to `to_html_block`; core decides what a token is, the palette
+  decides what it looks like. Diagrams take `page`/`text`/`textFaint` the same way, and their cache key
+  hashes the whole palette fingerprint plus the fence code. A fence whose language nobody knows renders
+  as plain code.
 - **A backup is written as the store opens.** The worker copies the database with SQLite's own `VACUUM
   INTO` (a consistent copy of a live file, not a read of its pages) into `backups/` beside it, at most once a
   day, keeping the newest seven. Manual copies keep their own seven, and pre-migration and pre-restore
@@ -431,12 +449,21 @@ names the build
 (`LogNotes <version>` from `CARGO_PKG_VERSION`), the platform from `Qt.platform.os`, a one-line description
 and the MIT licence. The version is read from the build; QML never hardcodes a number.
 
-An **APPEARANCE** section at the top holds the note font: a row naming the current family ("Note font:
-Default") and a `Change…` button that opens a filterable picker with a live preview. The family is stored
-as `font_family` and applies to the note text only — the editor, rendered blocks, day headings, agenda and
-reference rows — while the window's chrome keeps the app font. A family that came from another machine is
-kept in the store but not used until it is installed: the notes fall back to the app font and the row says
-`(not installed)`.
+An **APPEARANCE** section at the top holds the theme and the note font. The Theme row names the active
+theme (built-in or custom) and its density, with `Change…` opening the filterable theme picker — rows
+preview their own colours, custom rows carry Edit — and `New theme` opening the editor. The editor is a
+sub-view of the Settings page: name, base, font token, density preset, and the Surfaces/Text/States/Code
+token groups with hex fields, swatches, inherited markers, per-token reset, a preview, and live contrast
+validation (warn below 4.5, block saving when text on page or panel is under 2.0; the bridge re-checks on
+save). Esc with changes asks first. Custom themes persist as JSON under the `custom_themes` setting beside
+the active id in `theme`, outside app undo; an unknown id or unreadable JSON falls back to Light in memory
+with a notice on the notes line and writes nothing back. The note font row names the current family
+("Note font: Default") and its `Change…` opens a filterable picker with a live preview. Where the choice
+is stored follows the active theme: the legacy `font_family` setting under a built-in, the theme's own
+`fontFamily` token under a custom one (no token means the legacy setting rules). Either way it applies to
+the note text only — the editor, rendered blocks, day headings, agenda and reference rows — while the
+window's chrome keeps the app font. A family that came from another machine is kept in the store but not
+used until it is installed: the notes fall back to the app font and the row says `(not installed)`.
 
 Each backup row has a **Restore** button. Restoring asks first, then saves the current database as
 `pre-restore-<timestamp>.db`, stages the chosen file under `<db>.restoring`, opens it once to prove it is a
@@ -576,7 +603,9 @@ from the slash menu and clicking the empty fence open again, building the
 fence with plain Enter once it is open and checking the diagram it drew, a fence that does not parse and the
 one line it reports, opening the quick switcher with Ctrl+K to find a page and then a block, a python fence read back as
 coloured HTML, starring a page and reading the sidebar back, hiding the sidebar with Ctrl+B, switching
-the theme to dark and back, clicking a link in a block at rest and typing on the page it opened, typing `/`
+the theme to dark and back through the picker, creating a custom theme in the editor (preview, token
+reset, contrast warning and block, Esc discard), applying it, changing its density to Spacious, the
+unknown-theme fallback, and `Ctrl+Shift+T` opening the quick picker, clicking a link in a block at rest and typing on the page it opened, typing `/`
 to open the command menu and Enter to run what it highlights, narrowing it with another letter and reaching
 the next command with Down, Esc leaving the token as typed, `/scheduled` through the calendar and one
 Ctrl+Z taking its date and its text back together, and clicking the date link it wrote to open that day as a

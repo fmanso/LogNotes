@@ -76,13 +76,19 @@ the caret and the saved text at the mercy of a renderer.
 **The app's own settings live in the database.** A `setting` table holds the theme beside the notes, so there
 is still one file to back up and nothing to keep in step. The cost is that the theme is unknown until the
 store answers, so the window fades in on the first snapshot rather than appearing light and turning dark.
+Custom themes are data in the same table — the active id in `theme`, the themes themselves as one JSON
+value — and the bridge resolves them onto their light or dark base, so the palette has one source every
+surface (window, rendered HTML, diagrams, board) derives from. The built-in palettes are unchanged, a
+custom theme inherits every token it does not override, and density and the note font are theme tokens
+beside the colours; a stored theme setting that cannot be read falls back to Light in memory and is left
+as stored.
 
-**Code is lexed, not parsed, and coloured by the view's palette.** A fence's language picks one of six
+**Code is lexed, not parsed, and coloured by the resolved palette.** A fence's language picks one of six
 families in core's `code` module, and a lexer — not a parser — turns its body into keyword, string, comment
 and number runs. That is why it never fails on odd input: an unterminated string stops at the end of its
-line, so a stray quote cannot paint the rest of a fence. The four colours are passed into the renderer from
-the view, because Qt's rich text accepts colours inline only and the palette belongs beside the rest of the
-view's colours.
+line, so a stray quote cannot paint the rest of a fence. The colours are passed into the renderer from the
+bridge's resolved theme, because Qt's rich text accepts colours inline only and the palette belongs in one
+place beside the rest of the view's colours.
 
 **Search is a query, not a screen.** The quick switcher asks core for pages whose name matches and blocks
 whose text does; the ranking — exact name, then prefix, then FTS5's bm25 over the one full-text index —

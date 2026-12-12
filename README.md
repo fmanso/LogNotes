@@ -40,9 +40,11 @@ diagrams — and the block you are typing in stays plain text.
   opens every match in a full results view.
 - **A shell you can work from.** The top bar keeps the wordmark, sidebar toggle, and search; Windows adds
   its window controls. The sidebar pins Journal, New board, Go to date, and Settings above scrollable
-  Favourites and Recent, with the theme toggle at its foot. Named pages share a header with the title,
+  Favourites and Recent, with the active theme's name at its foot opening the theme picker. Named pages share a header with the title,
   star, page menu, and Outline/Board switch. Boards also have Block +. Settings → About names the build
-  version and platform. The note font is remembered too.
+  version and platform. The note font is remembered too, and themes carry their own colours, font, and density:
+  Settings → Appearance → Theme duplicates Light or Dark into a custom theme (`Ctrl+Shift+T` opens the
+  picker anywhere).
 - **One local file.** Notes live in a single SQLite database; the app works fully offline, with no account.
 - **A memory for local agents.** While LogNotes is running, a loopback-only MCP bridge lets a coding agent
   read project context and write one project digest plus its tasks. The digest is a clearly marked section
