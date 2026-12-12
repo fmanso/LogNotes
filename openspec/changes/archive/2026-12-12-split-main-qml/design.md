@@ -38,7 +38,7 @@ wrappers it keeps.
 
 | File | Lines moved out of `main.qml` | Responsibility | Root state it reads |
 | --- | ---: | --- | --- |
-| `main.qml` (after) | 5,987 → ~1,850 | `ApplicationWindow`, one theme instance, window state, shortcuts, model wiring, column `ListView`, file dialogs | all of it |
+| `main.qml` (after) | 5,987 → 1,979 | `ApplicationWindow`, one theme instance, window state, shortcuts, model wiring, column `ListView`, file dialogs | all of it |
 | `Theme.qml` | 25 | the one palette, keyed by `darkTheme` | none |
 | `QuietButton.qml` (base) | 52 | the window's only button, focus ring, Enter activation | `shellFocusTaken` |
 | `WindowControl.qml` (base) | 116 | the Windows frame glyphs and hit areas | `shellFocusTaken` |
@@ -69,9 +69,9 @@ wrappers it keeps.
 | `ErrorPane.qml` | 84 | unreadable-store pane and the two note labels | `restoreBackupFile` trigger |
 
 `main.qml` after the split: the window root, `Theme { id: theme }`, the state properties and functions
-(about 1,200 lines), the column `ListView` (about 40), the file/folder dialogs (about 30), and one-line
-adapters for the four leaf components. Estimated 1,850 lines; the hard ceiling is ~2,000 per file, and no
-moved file except `BlockRow.qml` is close.
+(about 1,200 lines), the shortcut table, the column `ListView`, the file/folder dialogs, and one-line
+adapters for the four leaf components. **Delivered: 1,979 lines**, under the ~2,000 ceiling; no moved file
+except `BlockRow.qml` (775) is close to it.
 
 ## Ownership
 
@@ -86,8 +86,9 @@ The root keeps anything that must survive a delegate rebuild or that several sur
   and the shortcut claim (`shortcutActionDone`, return item/row);
 - every window-level `Shortcut`, because it sees keys outside a focused editor.
 
-A moved component receives `window` (the `ApplicationWindow`), `theme` (the palette instance) and, when it
-talks to the model, `journal`. That is the deliberate trade: the root is the one object that owns the
+A moved component receives `host` (the `ApplicationWindow`), `theme` (the palette instance) and, when it
+talks to the model, `journal`. The property is named `host`, not `window`, because `Item` already has a
+read-only `window` property and shadowing it breaks the control's own focus and window bookkeeping. That is the deliberate trade: the root is the one object that owns the
 cross-cutting protocol, and the component owns its own visual tree, local ids, local models and local
 working state. A component only reads the root state it uses; it never reaches into a sibling component's
 ids.
@@ -146,3 +147,43 @@ the other steps.
   change validation, and CI Linux and Windows.
 - Diff checks: every `objectName` present before is present after; accessible names/roles and the focus
   ring are byte-identical; every `qsTr` string is unchanged.
+
+## Delivered line counts
+
+```text
+main.qml                5,987 -> 1,979
+BlockRow.qml                       775
+Sidebar.qml                        427
+SettingsPage.qml                   407
+DumpDialog.qml                     390
+DatePopup.qml                      303
+FontDialog.qml                     290
+TopBar.qml                         172
+PageHeader.qml                     152
+SearchPanel.qml                    143
+ShortcutsHelpDialog.qml            140
+WindowControlBase.qml              122
+StatusOverlay.qml                  102
+LinkMenu.qml                       100
+BoardView.qml                       99
+SlashMenu.qml                       96
+BlockPicker.qml                     94
+RenamePageDialog.qml                84
+NewBoardDialog.qml                  77
+ImportModeChooser.qml               72
+DeletePageDialog.qml                67
+ConfirmRestore.qml                  63
+ConfirmReplace.qml                  63
+PageMenu.qml                        63
+QuietButtonBase.qml                 59
+RemoteStrip.qml                     52
+ThemedDialogBase.qml                39
+Theme.qml                           31
+QuietFieldBase.qml                  23
+```
+
+The three `FolderDialog`/`FileDialog` pickers stay in `main.qml`. Extracting them into a `FileChoosers`
+component was tried and reverted: constructing the native dialogs in a child component shifted the
+offscreen window's activation, and the keyboard-only steps (Ctrl+., Ctrl+K, the shortcut help) then lost
+their keys. They are not part of the prescribed map, and `main.qml` is already under the ceiling without
+them.

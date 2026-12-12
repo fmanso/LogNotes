@@ -34,6 +34,52 @@ The C++ in this crate is one hand-written shim beside the generated glue: `drive
 window under the `driver` feature. The markdown shim went with the old syntax highlighter; everything else is
 cxx-qt's.
 
+## QML file map
+
+`main.qml` is the entry point and the only root object: the `ApplicationWindow`, one `Theme` instance, the
+window state and functions, the shortcut table, the file and folder pickers, and the column's `ListView`.
+Everything else is an uppercase component in the same `qml/` directory, registered beside `main.qml` in
+`build.rs` with `QmlModule::qml_files`. The module URI and the `qrc:/qt/qml/com/lognotes/app/qml/main.qml`
+entry point do not change, so the driver still grabs the one root window.
+
+| File | Owns |
+| --- | --- |
+| `Theme.qml` | the one palette, keyed by `darkTheme` |
+| `QuietButtonBase.qml`, `QuietFieldBase.qml`, `ThemedDialogBase.qml`, `WindowControlBase.qml` | the four leaf controls: the quiet button, the themed field, the themed dialog frame, and the Windows window glyphs |
+| `SlashMenu.qml`, `LinkMenu.qml`, `PageMenu.qml`, `SearchPanel.qml` | the slash command popup, `[[`/`#` completion with `+N more`, the page actions menu, and the search results panel |
+| `DatePopup.qml` | the calendar and the one date decision (schedule, insert, clear, open) |
+| `DumpDialog.qml` | the dump preview, its line model and selection |
+| `SettingsPage.qml` | Appearance, Data, Remote work, Backups, Move notes and About |
+| `FontDialog.qml` | the font filter, model, preview and apply |
+| `NewBoardDialog.qml`, `BlockPicker.qml`, `ImportModeChooser.qml` | board creation, card add/relink search, and the import mode choice |
+| `RenamePageDialog.qml`, `DeletePageDialog.qml`, `ConfirmRestore.qml`, `ConfirmReplace.qml`, `ShortcutsHelpDialog.qml` | the remaining in-app dialogs |
+| `StatusOverlay.qml` | the unreadable-store pane and the two note lines |
+| `TopBar.qml` | the wordmark, sidebar toggle, search field (with its debounce), and the Windows controls |
+| `Sidebar.qml` | pinned destinations, Back/Forward, Favourites, Recent and the theme toggle |
+| `PageHeader.qml` | the page title, star, page menu trigger, Outline/Board switch and Block + |
+| `RemoteStrip.qml` | the quarter label, share and written-day counts |
+| `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
+| `BlockRow.qml` | one column row: heading, indentation and guides, fold, marker, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
+
+The root owns the state that must survive a delegate rebuild or that several surfaces share: the theme
+choice, note font and font families, `focusRow`/`focusCursor`/`wantsFocus`/`rebuilding`/`focusRetries`,
+`editingRow`, `focusTerm`/`pendingTerm`, the unsaved map, the slash and link menus' state, search state, the
+sidebar collections, the history stacks, the settings and pending import/export/restore values, the dump
+state, and the one-turn shortcut claim. Every window-level `Shortcut` stays on the root, because it sees keys
+outside a focused editor.
+
+A component receives `host` (the window), `theme` (the palette) and, when it talks to the model, `journal`.
+It owns its own visual tree, local ids, local models and local working state; it never reaches into a sibling
+component's ids. The leaf controls keep a one-line inline adapter in `main.qml` so their call sites pass the
+root's host and palette without repeating them.
+
+`BlockRow.qml` exposes exactly the surface the root reads: `blockEditor` (the editor `TextEdit`), `isBlock`,
+`isHeading`, `isAgenda`, `isReference`, `isResultPage`, `rowDepth`, `rowBlockId`, `rowDate`, `rowText`,
+`rowRemote`, `rowFoldable`, `rowCollapsed`, `rowPlaceholder`, and `stopPendingSave()`. The root does not
+depend on any other id inside the delegate. The per-row debounce, the editing/rendered switch, the fold,
+marker, scheduled chip, agenda check, reference source label, result row and diagram all live in the
+delegate.
+
 The store is opened *inside* the worker thread, from a path `main` publishes before the window loads, so
 the GUI thread never has an open handle to pass around — or to leak into a delegate.
 
@@ -99,7 +145,7 @@ completion does not ride on it: QML asks the worker per keystroke and paints the
 returns in `completion`. Switching views replaces every row, so QML sets `pendingViewFocus` and puts the
 caret in the new view's first block once its snapshot lands — without that, the caret is nowhere and typing
 after a switch goes into the void. A board snapshot replaces the row list with zero rows and a new `board`
-value; `main.qml` loads it into the embedded Excalidraw view.
+value; `BoardView.qml` loads it into the embedded Excalidraw view.
 
 ## The board canvas
 
