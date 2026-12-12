@@ -1,0 +1,143 @@
+import QtQuick
+import QtQuick.Controls
+
+// The results of what is typed in the bar, hanging under the field. Not a Popup: a popup lives in the
+// overlay and is positioned by hand, which put it outside the window when the numbers did not agree.
+// Anchored inside the window, clipped, and never focused — the field keeps the caret, and Esc, Enter
+// and the arrows are handled there.
+Rectangle {
+    id: searchPanel
+    property var window
+    property Theme theme
+    property var hits
+    objectName: "searchPopup"
+    visible: window.searchOpen
+    z: 20
+    height: Math.min(window.height - y - 12, body.implicitHeight)
+
+    function move(step) {
+        if (hits.count === 0) {
+            return
+        }
+        window.searchSelected = (window.searchSelected + step + hits.count) % hits.count
+        searchList.positionViewAtIndex(window.searchSelected, ListView.Contain)
+    }
+    color: theme.page
+    border.color: theme.border
+    radius: 10
+    clip: true
+
+    Column {
+        id: body
+        width: parent.width
+        spacing: 0
+
+        ListView {
+            id: searchList
+            objectName: "searchList"
+            width: parent.width
+            height: {
+                // Each group's first row carries a small heading above it.
+                let total = 0
+                for (let i = 0; i < hits.count; i++) {
+                    total += 30 + ((i === 0 || i === window.searchFirstBlock) ? 20 : 0)
+                }
+                return Math.min(320, total)
+            }
+            model: hits
+            clip: true
+            interactive: false
+            boundsBehavior: Flickable.StopAtBounds
+
+            delegate: Item {
+                width: searchList.width
+                height: 30 + (labelsGroup ? 20 : 0)
+                property bool labelsGroup: index === 0 || index === window.searchFirstBlock
+
+                Accessible.role: Accessible.ListItem
+                Accessible.name: model.title
+                Accessible.selected: window.searchOpen && index === window.searchSelected
+
+                Label {
+                    id: groupLabel
+                    visible: parent.labelsGroup
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.leftMargin: 14
+                    height: 20
+                    verticalAlignment: Text.AlignBottom
+                    text: model.kind === "page" ? qsTr("Pages") : qsTr("Blocks")
+                    color: theme.textFaint
+                    font.pixelSize: 10
+                    font.capitalization: Font.AllUppercase
+                    font.letterSpacing: 0.4
+                }
+
+                Rectangle {
+                    id: rowBody
+                    anchors.top: parent.labelsGroup ? groupLabel.bottom : parent.top
+                    width: parent.width
+                    height: 30
+                    color: index === window.searchSelected ? theme.hover : "transparent"
+
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: 14
+                        anchors.right: hitWhere.left
+                        anchors.rightMargin: 10
+                        height: parent.height
+                        verticalAlignment: Text.AlignVCenter
+                        clip: true
+                        // A block hit is already rendered from the scan; a page name is a plain name.
+                        text: model.title
+                        textFormat: model.kind === "block" ? Text.RichText : Text.PlainText
+                        color: theme.text
+                        font.pixelSize: 14
+                        elide: Text.ElideRight
+                    }
+
+                    Label {
+                        id: hitWhere
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 14
+                        text: model.kind === "page" ? qsTr("page") : window.searchWhere(model)
+                        color: theme.textFaint
+                        font.pixelSize: 12
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: window.searchSelected = index
+                        onClicked: window.searchActivate(index)
+                    }
+                }
+            }
+        }
+
+        Label {
+            visible: window.searchMessage !== ""
+            width: parent.width - 28
+            x: 14
+            topPadding: 10
+            bottomPadding: 12
+            text: window.searchMessage
+            color: theme.dangerText
+            font.pixelSize: 13
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+        }
+
+        Label {
+            visible: window.searchMessage === "" && hits.count > 0
+            width: parent.width - 28
+            x: 14
+            topPadding: 8
+            bottomPadding: 10
+            text: qsTr("↑↓ to move · Enter to open · Esc to close")
+            color: theme.textGhost
+            font.pixelSize: 11
+        }
+    }
+}

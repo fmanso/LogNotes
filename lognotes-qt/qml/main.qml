@@ -1728,11 +1728,7 @@ ApplicationWindow {
     }
 
     function searchMove(step) {
-        if (searchModel.count === 0) {
-            return
-        }
-        root.searchSelected = (root.searchSelected + step + searchModel.count) % searchModel.count
-        searchList.positionViewAtIndex(root.searchSelected, ListView.Contain)
+        searchPanel.move(step)
     }
 
     function searchActivate(index) {
@@ -1830,192 +1826,16 @@ ApplicationWindow {
         }
     }
 
-    // The block command menu. It takes no focus (`focus: false`), so every keystroke keeps arriving in
-    // the block's editor, whose key handler owns Up/Down/Enter/Esc while this is up; the rows are picked
-    // with a tap. Closing it from outside — a click on another block — has to write what was typed,
-    // because saving is held for as long as it is open.
-    Popup {
+    SlashMenu {
         id: slashMenu
-        objectName: "slashPopup"
-        parent: Overlay.overlay
-        visible: root.slashRow >= 0 && root.slashItems.length > 0
-        focus: false
-        modal: false
-        closePolicy: Popup.CloseOnPressOutside
-        width: 320
-        padding: 5
-
-        // Under the caret, kept inside the window: a command menu that opens off the edge of the
-        // window is a command menu nobody can read.
-        x: Math.max(12, Math.min(root.slashAnchor.x, root.width - width - 12))
-        y: {
-            const below = root.slashAnchor.y
-            return below + implicitHeight > root.height - 12
-                    ? Math.max(12, below - implicitHeight - 28) : below
-        }
-
-        background: Rectangle {
-            color: theme.page
-            border.color: theme.border
-            radius: 8
-        }
-
-        onClosed: root.closeSlash()
-
-        Column {
-            id: slashColumn
-            objectName: "slashMenu"
-            width: parent.width
-            spacing: 1
-
-            Repeater {
-                model: root.slashItems
-
-                delegate: Rectangle {
-                    objectName: "slashRow"
-                    width: slashColumn.width
-                    height: 27
-                    radius: 6
-                    color: index === root.slashSelected ? theme.hover : "transparent"
-
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: modelData.name
-                    Accessible.selected: index === root.slashSelected
-
-                    Label {
-                        text: modelData.name
-                        color: theme.text
-                        font.pixelSize: 13
-                        font.bold: true
-                        width: 120
-                        elide: Text.ElideRight
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Label {
-                        text: modelData.description
-                        color: theme.textFaint
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                        anchors.left: parent.left
-                        anchors.leftMargin: 136
-                        anchors.right: parent.right
-                        anchors.rightMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    TapHandler {
-                        onSingleTapped: root.pickSlash(index)
-                    }
-
-                    HoverHandler {
-                        onHoveredChanged: {
-                            if (hovered) {
-                                root.slashSelected = index
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
     }
 
-    // The `[[`/`#` completion list: core chose the names, this only paints them. Like the slash
-    // menu it takes no focus, so typing continues in the editor whose key handler owns
-    // Up/Down/Enter/Esc while it is up.
-    Popup {
+    LinkMenu {
         id: linkMenu
-        objectName: "linkPopup"
-        parent: Overlay.overlay
-        visible: root.linkRow >= 0 && root.linkItems.length > 0
-        focus: false
-        modal: false
-        closePolicy: Popup.CloseOnPressOutside
-        width: 240
-        padding: 5
-
-        x: Math.max(12, Math.min(root.linkAnchor.x, root.width - width - 12))
-        y: {
-            const below = root.linkAnchor.y
-            return below + implicitHeight > root.height - 12
-                    ? Math.max(12, below - implicitHeight - 28) : below
-        }
-
-        background: Rectangle {
-            color: theme.page
-            border.color: theme.border
-            radius: 8
-        }
-
-        onClosed: {
-            if (root.linkIgnoreClose) {
-                root.linkIgnoreClose = false
-            } else {
-                root.closeLinkMenu()
-            }
-        }
-
-        Column {
-            width: parent.width
-            spacing: 1
-
-            Repeater {
-                model: root.linkItems
-
-                delegate: Rectangle {
-                    objectName: "linkRow"
-                    width: linkMenu.width - 10
-                    height: 27
-                    radius: 6
-                    color: index === root.linkSelected ? theme.hover : "transparent"
-
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: root.linkKind === "tag" ? "#" + modelData : modelData
-                    Accessible.selected: index === root.linkSelected
-
-                    Label {
-                        objectName: "linkName"
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8
-                        anchors.right: parent.right
-                        anchors.rightMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.linkKind === "tag" ? "#" + modelData : modelData
-                        color: theme.text
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
-                    }
-
-                    TapHandler {
-                        onSingleTapped: root.commitLink(modelData)
-                    }
-
-                    HoverHandler {
-                        onHoveredChanged: {
-                            if (hovered) {
-                                root.linkSelected = index
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Core counted more matches than it sent: say so instead of going quiet. This row is
-            // not one of the items — Up/Down stay on the names above it.
-            Label {
-                objectName: "linkMore"
-                visible: root.linkTotal > root.linkItems.length
-                width: linkMenu.width - 10
-                height: 27
-                leftPadding: 8
-                verticalAlignment: Text.AlignVCenter
-                text: qsTr("+%1 more").arg(root.linkTotal - root.linkItems.length)
-                color: theme.textGhost
-                font.pixelSize: 13
-            }
-        }
+        window: root
+        theme: appTheme
     }
 
     // Picking a date is one popup, one decision, Esc always backs out. Qt 6.12 ships Controls'
@@ -3184,137 +3004,14 @@ ApplicationWindow {
         }
     }
 
-    // The results of what is typed in the bar, hanging under the field. Not a Popup: a popup lives in the
-    // overlay and is positioned by hand, which put it outside the window when the numbers did not agree.
-    // Anchored inside the window, clipped, and never focused — the field keeps the caret, and Esc, Enter
-    // and the arrows are handled there.
-    Rectangle {
+    SearchPanel {
         id: searchPanel
-        objectName: "searchPopup"
-        visible: root.searchOpen
-        z: 20
+        window: root
+        theme: appTheme
+        hits: searchModel
         x: searchFieldBox.x
         y: topBar.height + 6
         width: searchFieldBox.width
-        height: Math.min(root.height - y - 12, body.implicitHeight)
-        color: theme.page
-        border.color: theme.border
-        radius: 10
-        clip: true
-
-        Column {
-            id: body
-            width: parent.width
-            spacing: 0
-
-            ListView {
-                id: searchList
-                objectName: "searchList"
-                width: parent.width
-                height: {
-                    // Each group's first row carries a small heading above it.
-                    let total = 0
-                    for (let i = 0; i < searchModel.count; i++) {
-                        total += 30 + ((i === 0 || i === root.searchFirstBlock) ? 20 : 0)
-                    }
-                    return Math.min(320, total)
-                }
-                model: searchModel
-                clip: true
-                interactive: false
-                boundsBehavior: Flickable.StopAtBounds
-
-                delegate: Item {
-                    width: searchList.width
-                    height: 30 + (labelsGroup ? 20 : 0)
-                    property bool labelsGroup: index === 0 || index === root.searchFirstBlock
-
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: model.title
-                    Accessible.selected: root.searchOpen && index === root.searchSelected
-
-                    Label {
-                        id: groupLabel
-                        visible: parent.labelsGroup
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.leftMargin: 14
-                        height: 20
-                        verticalAlignment: Text.AlignBottom
-                        text: model.kind === "page" ? qsTr("Pages") : qsTr("Blocks")
-                        color: theme.textFaint
-                        font.pixelSize: 10
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.4
-                    }
-
-                    Rectangle {
-                        id: rowBody
-                        anchors.top: parent.labelsGroup ? groupLabel.bottom : parent.top
-                        width: parent.width
-                        height: 30
-                        color: index === root.searchSelected ? theme.hover : "transparent"
-
-                        Label {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.leftMargin: 14
-                            anchors.right: hitWhere.left
-                            anchors.rightMargin: 10
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                            clip: true
-                            // A block hit is already rendered from the scan; a page name is a plain name.
-                            text: model.title
-                            textFormat: model.kind === "block" ? Text.RichText : Text.PlainText
-                            color: theme.text
-                            font.pixelSize: 14
-                            elide: Text.ElideRight
-                        }
-
-                        Label {
-                            id: hitWhere
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.right: parent.right
-                            anchors.rightMargin: 14
-                            text: model.kind === "page" ? qsTr("page") : root.searchWhere(model)
-                            color: theme.textFaint
-                            font.pixelSize: 12
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onEntered: root.searchSelected = index
-                            onClicked: root.searchActivate(index)
-                        }
-                    }
-                }
-            }
-
-            Label {
-                visible: root.searchMessage !== ""
-                width: parent.width - 28
-                x: 14
-                topPadding: 10
-                bottomPadding: 12
-                text: root.searchMessage
-                color: theme.dangerText
-                font.pixelSize: 13
-                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-            }
-
-            Label {
-                visible: root.searchMessage === "" && searchModel.count > 0
-                width: parent.width - 28
-                x: 14
-                topPadding: 8
-                bottomPadding: 10
-                text: qsTr("↑↓ to move · Enter to open · Esc to close")
-                color: theme.textGhost
-                font.pixelSize: 11
-            }
-        }
     }
 
     Rectangle {
@@ -3463,55 +3160,13 @@ ApplicationWindow {
         }
     }
 
-    Popup {
+    PageMenu {
         id: pageMenu
+        window: root
+        theme: appTheme
         parent: pageMenuButton
-        x: -width + pageMenuButton.width
-        y: pageMenuButton.height + 4
-        width: 160
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        padding: 6
-
-        onOpened: renamePageMenuItem.forceActiveFocus()
-
-        background: Rectangle {
-            color: theme.page
-            border.color: theme.border
-            radius: 6
-        }
-
-        contentItem: Column {
-            width: 148
-            spacing: 2
-
-            Keys.onEscapePressed: (event) => {
-                pageMenu.close()
-                pageMenuButton.forceActiveFocus()
-                event.accepted = true
-            }
-
-            QuietButton {
-                objectName: "renamePageMenuItem"
-                width: parent.width
-                text: qsTr("Rename")
-                onClicked: {
-                    pageMenu.close()
-                    renamePageDialog.open()
-                }
-            }
-
-            QuietButton {
-                objectName: "deletePageMenuItem"
-                width: parent.width
-                text: qsTr("Delete")
-                onClicked: {
-                    pageMenu.close()
-                    deletePageDialog.open()
-                }
-            }
-        }
+        onRenameRequested: renamePageDialog.open()
+        onDeleteRequested: deletePageDialog.open()
     }
 
     Rectangle {

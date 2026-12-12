@@ -8,6 +8,10 @@ fn main() {
         "qml/WindowControlBase.qml",
         "qml/ThemedDialogBase.qml",
         "qml/QuietFieldBase.qml",
+        "qml/SlashMenu.qml",
+        "qml/LinkMenu.qml",
+        "qml/PageMenu.qml",
+        "qml/SearchPanel.qml",
     ]))
     .qt_module("Quick")
     .qt_module("WebEngineQuick")
