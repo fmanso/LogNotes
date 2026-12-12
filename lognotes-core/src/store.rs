@@ -2656,7 +2656,7 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
                     )
                     .optional()?
                     .ok_or(Error::NotFound(record.page_id))?;
-                return Err(Error::BlockOnBoard(page_name));
+                return Err(Error::BlockOnBoard(format!("the page «{page_name}»")));
             }
             insert_row(conn, record)?;
             reindex(conn, record.id)?;

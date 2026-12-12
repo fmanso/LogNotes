@@ -124,6 +124,13 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
         }
         let text = read(&file)?;
         let board = has_board_marker(&text);
+        let bullets = parse(&text);
+        if board && !bullets.is_empty() {
+            let relative = folder_relative(directory, &file);
+            return Err(Error::BlockOnBoard(format!(
+                "the file «{relative}» has bullets; remove them or import it as a plain page"
+            )));
+        }
         let document = if board {
             let path = directory
                 .join("boards")
@@ -135,7 +142,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
         pages.push(ParsedPage {
             name,
             journal_date: None,
-            bullets: parse(&text),
+            bullets,
             board,
             document,
             remote: false,
@@ -165,6 +172,18 @@ fn read_document(path: &Path) -> Result<String> {
 
 fn read(file: &Path) -> Result<String> {
     fs::read_to_string(file).map_err(|error| Error::Backup(format!("{}: {error}", file.display())))
+}
+
+/// A path relative to the imported folder, joined with `/` on every platform so one folder reads the
+/// same on Windows, macOS and Linux.
+fn folder_relative(directory: &Path, file: &Path) -> String {
+    let parts: Vec<String> = file
+        .strip_prefix(directory)
+        .unwrap_or(file)
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    parts.join("/")
 }
 
 /// The `.md` files in a folder, sorted so a run is repeatable.

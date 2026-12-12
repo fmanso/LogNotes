@@ -36,15 +36,18 @@ document.
 - **WHEN** the user confirms an export of a graph with a board
 - **THEN** the confirmation names the block-reference caveat and does not claim the canvas is lost
 
-### Requirement: Import recognises a board marker before parsing bullets
+### Requirement: Import refuses a marked file with bullets
 
-Import SHALL read the raw page file for the board marker before the block parser runs. A marked page SHALL
-become a board; its `boards/<name>.excalidraw` document SHALL be read when present. An unmarked page SHALL
-stay a page.
+Import SHALL read the raw page file for the board marker before the block parser runs. A marked page with
+no bullets SHALL become a board; its `boards/<name>.excalidraw` document SHALL be read when present, or the
+board opens empty when it is not. A marked file that carries at least one bullet SHALL be refused with
+`BlockOnBoard`, naming the file relative to the imported folder with `/` separators and saying to remove the
+bullets or import it as a plain page. One refused file SHALL reject the whole folder: no page, block, or
+board row SHALL be written. An unmarked page SHALL stay a page and import its bullets normally.
 
 #### Scenario: Marked page
 
-- **WHEN** an imported page file contains the marker and a board document exists
+- **WHEN** an imported page file contains the marker, no bullets, and a board document exists
 - **THEN** the page becomes a board with its document
 
 #### Scenario: Unmarked page
@@ -56,6 +59,17 @@ stay a page.
 
 - **WHEN** a marked page has no board document file
 - **THEN** the page becomes a board with an empty document
+
+#### Scenario: Marked file with bullets
+
+- **WHEN** an imported page file carries the marker and at least one bullet
+- **THEN** the import is refused with `BlockOnBoard` naming the folder-relative file and saying to remove
+  the bullets or import it as a plain page
+
+#### Scenario: Rejected folder
+
+- **WHEN** one file in a folder is a marked file with bullets, beside valid pages and boards
+- **THEN** the whole import is refused, nothing is written, and the error names the bad file
 
 ### Requirement: Import preserves board-only canvas data
 

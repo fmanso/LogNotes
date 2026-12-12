@@ -204,8 +204,12 @@ fn inserting_a_block_on_a_board_is_refused_and_writes_nothing() {
         .expect_err("a board cannot hold blocks");
 
     assert!(
-        matches!(error, Error::BlockOnBoard(ref name) if name == "Auth flow"),
+        matches!(error, Error::BlockOnBoard(ref phrase) if phrase == "the page «Auth flow»"),
         "the refusal names the page: {error}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "a board cannot hold blocks: the page «Auth flow»"
     );
     assert!(
         store.page_blocks(page).expect("blocks").is_empty(),

@@ -356,7 +356,12 @@ because a page is an address. A page name is escaped into a file name (`/` → `
 
 A board also writes `boards/<name>.excalidraw` beside its page file, and an import reads it when the page
 carries the board marker; a marked page with no file opens empty and an unreadable document stops the import
-before writing. The document and the page write in the same transaction and the same undo step.
+before writing. A marked page file that carries bullets is refused with `BlockOnBoard`, naming the file
+relative to the imported folder (with `/` separators on every platform) and saying to remove the bullets or
+import it as a plain page. That refusal happens in `read_folder`, before `import_pages` opens its
+transaction, so one bad file leaves every page, block and board row untouched; a marked page with no
+bullets still becomes a board. The document and the page write in the same transaction and the same undo
+step.
 
 A remote journal day writes `remote-work:: true` as the first line of its file, before the bullets; a day
 that is not remote carries no such line. The reader looks for the property before the block parser, and a
@@ -372,8 +377,9 @@ and an unreadable page or document failing before anything is written.
 
 One typed error enum — `NotFound`, `InvalidPosition` (no key fits between the neighbours), `BadOffset`
 (not on a character boundary), `BadDate`, `BadPageName`, `BadRenameName`, `PageExists`, `PageNotFound`,
-`PageHasLinks`, `BlockOnBoard` (a board page refused a block), `InvalidConsolidation` (a project write was
-refused before changing anything), `SchemaTooNew`, `Storage` (wrapped sqlite error), `Backup` (a copy or an export could not be
+`PageHasLinks`, `BlockOnBoard` (a board cannot hold blocks; names the page or the import file),
+`InvalidConsolidation` (a project write was refused before changing anything), `SchemaTooNew`, `Storage`
+(wrapped sqlite error), `Backup` (a copy or an export could not be
 written). No panic on any input the bridge can pass. Every variant carries enough context to name the
 offending page or block in a UI message.
 
