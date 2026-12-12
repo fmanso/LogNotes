@@ -6,21 +6,21 @@ import QtQuick.Controls
 // Up/Down/Enter/Esc while it is up.
 Popup {
     id: linkMenu
-    property var window
+    property var host
     property Theme theme
     objectName: "linkPopup"
     parent: Overlay.overlay
-    visible: window.linkRow >= 0 && window.linkItems.length > 0
+    visible: host.linkRow >= 0 && host.linkItems.length > 0
     focus: false
     modal: false
     closePolicy: Popup.CloseOnPressOutside
     width: 240
     padding: 5
 
-    x: Math.max(12, Math.min(window.linkAnchor.x, window.width - width - 12))
+    x: Math.max(12, Math.min(host.linkAnchor.x, host.width - width - 12))
     y: {
-        const below = window.linkAnchor.y
-        return below + implicitHeight > window.height - 12
+        const below = host.linkAnchor.y
+        return below + implicitHeight > host.height - 12
                 ? Math.max(12, below - implicitHeight - 28) : below
     }
 
@@ -31,10 +31,10 @@ Popup {
     }
 
     onClosed: {
-        if (window.linkIgnoreClose) {
-            window.linkIgnoreClose = false
+        if (host.linkIgnoreClose) {
+            host.linkIgnoreClose = false
         } else {
-            window.closeLinkMenu()
+            host.closeLinkMenu()
         }
     }
 
@@ -43,18 +43,18 @@ Popup {
         spacing: 1
 
         Repeater {
-            model: window.linkItems
+            model: host.linkItems
 
             delegate: Rectangle {
                 objectName: "linkRow"
                 width: linkMenu.width - 10
                 height: 27
                 radius: 6
-                color: index === window.linkSelected ? theme.hover : "transparent"
+                color: index === host.linkSelected ? theme.hover : "transparent"
 
                 Accessible.role: Accessible.ListItem
-                Accessible.name: window.linkKind === "tag" ? "#" + modelData : modelData
-                Accessible.selected: index === window.linkSelected
+                Accessible.name: host.linkKind === "tag" ? "#" + modelData : modelData
+                Accessible.selected: index === host.linkSelected
 
                 Label {
                     objectName: "linkName"
@@ -63,20 +63,20 @@ Popup {
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    text: window.linkKind === "tag" ? "#" + modelData : modelData
+                    text: host.linkKind === "tag" ? "#" + modelData : modelData
                     color: theme.text
                     font.pixelSize: 13
                     elide: Text.ElideRight
                 }
 
                 TapHandler {
-                    onSingleTapped: window.commitLink(modelData)
+                    onSingleTapped: host.commitLink(modelData)
                 }
 
                 HoverHandler {
                     onHoveredChanged: {
                         if (hovered) {
-                            window.linkSelected = index
+                            host.linkSelected = index
                         }
                     }
                 }
@@ -87,12 +87,12 @@ Popup {
         // not one of the items — Up/Down stay on the names above it.
         Label {
             objectName: "linkMore"
-            visible: window.linkTotal > window.linkItems.length
+            visible: host.linkTotal > host.linkItems.length
             width: linkMenu.width - 10
             height: 27
             leftPadding: 8
             verticalAlignment: Text.AlignVCenter
-            text: qsTr("+%1 more").arg(window.linkTotal - window.linkItems.length)
+            text: qsTr("+%1 more").arg(host.linkTotal - host.linkItems.length)
             color: theme.textGhost
             font.pixelSize: 13
         }

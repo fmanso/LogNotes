@@ -3,11 +3,11 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: confirmRestore
-    property var window
+    property var host
     property var journal
 
     component QuietButton: QuietButtonBase {
-        window: confirmRestore.window
+        host: confirmRestore.host
         theme: confirmRestore.theme
     }
     objectName: "confirmRestore"
@@ -21,7 +21,7 @@ ThemedDialogBase {
         Label {
             width: parent.width
             text: qsTr("The notes now open will be replaced by %1. The current database is kept in the backups folder first.")
-                  .arg(window.pendingRestoreName)
+                  .arg(host.pendingRestoreName)
             color: theme.text
             font.pixelSize: 13
             wrapMode: Text.WordWrap
@@ -54,7 +54,7 @@ ThemedDialogBase {
                     variant: "danger"
                     onClicked: {
                         confirmRestore.close()
-                        journal.restore_backup(window.pendingRestore)
+                        journal.restore_backup(host.pendingRestore)
                     }
                 }
             }

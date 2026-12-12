@@ -25,6 +25,10 @@ fn main() {
         "qml/ConfirmReplace.qml",
         "qml/ShortcutsHelpDialog.qml",
         "qml/StatusOverlay.qml",
+        "qml/TopBar.qml",
+        "qml/Sidebar.qml",
+        "qml/PageHeader.qml",
+        "qml/RemoteStrip.qml",
     ]))
     .qt_module("Quick")
     .qt_module("WebEngineQuick")

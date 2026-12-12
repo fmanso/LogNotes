@@ -3,11 +3,11 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: importModeChooser
-    property var window
+    property var host
     property var journal
 
     component QuietButton: QuietButtonBase {
-        window: importModeChooser.window
+        host: importModeChooser.host
         theme: importModeChooser.theme
     }
     objectName: "importModeChooser"
@@ -53,7 +53,7 @@ ThemedDialogBase {
                     variant: "danger"
                     onClicked: {
                         importModeChooser.close()
-                        journal.import_replace_all(window.pendingImport)
+                        journal.import_replace_all(host.pendingImport)
                     }
                 }
 
@@ -63,7 +63,7 @@ ThemedDialogBase {
                     variant: "primary"
                     onClicked: {
                         importModeChooser.close()
-                        journal.import_from(window.pendingImport)
+                        journal.import_from(host.pendingImport)
                     }
                 }
             }

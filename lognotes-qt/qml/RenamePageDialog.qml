@@ -3,12 +3,12 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: renamePageDialog
-    property var window
+    property var host
     property var journal
     property bool fieldFocused: renamePageField.activeFocus
 
     component QuietButton: QuietButtonBase {
-        window: renamePageDialog.window
+        host: renamePageDialog.host
         theme: renamePageDialog.theme
     }
 
@@ -25,7 +25,7 @@ ThemedDialogBase {
     }
 
     onOpened: {
-        renamePageField.text = window.pageActionName
+        renamePageField.text = host.pageActionName
         renamePageField.forceActiveFocus()
         renamePageField.selectAll()
     }

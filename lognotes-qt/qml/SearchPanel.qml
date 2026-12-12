@@ -7,20 +7,20 @@ import QtQuick.Controls
 // and the arrows are handled there.
 Rectangle {
     id: searchPanel
-    property var window
+    property var host
     property Theme theme
     property var hits
     objectName: "searchPopup"
-    visible: window.searchOpen
+    visible: host.searchOpen
     z: 20
-    height: Math.min(window.height - y - 12, body.implicitHeight)
+    height: Math.min(host.height - y - 12, body.implicitHeight)
 
     function move(step) {
         if (hits.count === 0) {
             return
         }
-        window.searchSelected = (window.searchSelected + step + hits.count) % hits.count
-        searchList.positionViewAtIndex(window.searchSelected, ListView.Contain)
+        host.searchSelected = (host.searchSelected + step + hits.count) % hits.count
+        searchList.positionViewAtIndex(host.searchSelected, ListView.Contain)
     }
     color: theme.page
     border.color: theme.border
@@ -40,7 +40,7 @@ Rectangle {
                 // Each group's first row carries a small heading above it.
                 let total = 0
                 for (let i = 0; i < hits.count; i++) {
-                    total += 30 + ((i === 0 || i === window.searchFirstBlock) ? 20 : 0)
+                    total += 30 + ((i === 0 || i === host.searchFirstBlock) ? 20 : 0)
                 }
                 return Math.min(320, total)
             }
@@ -52,11 +52,11 @@ Rectangle {
             delegate: Item {
                 width: searchList.width
                 height: 30 + (labelsGroup ? 20 : 0)
-                property bool labelsGroup: index === 0 || index === window.searchFirstBlock
+                property bool labelsGroup: index === 0 || index === host.searchFirstBlock
 
                 Accessible.role: Accessible.ListItem
                 Accessible.name: model.title
-                Accessible.selected: window.searchOpen && index === window.searchSelected
+                Accessible.selected: host.searchOpen && index === host.searchSelected
 
                 Label {
                     id: groupLabel
@@ -78,7 +78,7 @@ Rectangle {
                     anchors.top: parent.labelsGroup ? groupLabel.bottom : parent.top
                     width: parent.width
                     height: 30
-                    color: index === window.searchSelected ? theme.hover : "transparent"
+                    color: index === host.searchSelected ? theme.hover : "transparent"
 
                     Label {
                         anchors.verticalCenter: parent.verticalCenter
@@ -102,7 +102,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.right: parent.right
                         anchors.rightMargin: 14
-                        text: model.kind === "page" ? qsTr("page") : window.searchWhere(model)
+                        text: model.kind === "page" ? qsTr("page") : host.searchWhere(model)
                         color: theme.textFaint
                         font.pixelSize: 12
                     }
@@ -110,27 +110,27 @@ Rectangle {
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
-                        onEntered: window.searchSelected = index
-                        onClicked: window.searchActivate(index)
+                        onEntered: host.searchSelected = index
+                        onClicked: host.searchActivate(index)
                     }
                 }
             }
         }
 
         Label {
-            visible: window.searchMessage !== ""
+            visible: host.searchMessage !== ""
             width: parent.width - 28
             x: 14
             topPadding: 10
             bottomPadding: 12
-            text: window.searchMessage
+            text: host.searchMessage
             color: theme.dangerText
             font.pixelSize: 13
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
         }
 
         Label {
-            visible: window.searchMessage === "" && hits.count > 0
+            visible: host.searchMessage === "" && hits.count > 0
             width: parent.width - 28
             x: 14
             topPadding: 8

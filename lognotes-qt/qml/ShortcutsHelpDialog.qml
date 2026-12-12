@@ -7,10 +7,10 @@ ThemedDialogBase {
     function focusContent() {
         shortcutsHelpContent.forceActiveFocus()
     }
-    property var window
+    property var host
 
     component QuietButton: QuietButtonBase {
-        window: shortcutsHelpDialog.window
+        host: shortcutsHelpDialog.host
         theme: shortcutsHelpDialog.theme
     }
     objectName: "shortcutsDialog"
@@ -19,7 +19,7 @@ ThemedDialogBase {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onOpened: shortcutsHelpContent.forceActiveFocus()
-    onClosed: window.restoreShortcutsFocus()
+    onClosed: host.restoreShortcutsFocus()
 
     contentItem: Column {
         id: shortcutsHelpContent

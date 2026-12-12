@@ -3,11 +3,11 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: confirmReplace
-    property var window
+    property var host
     property var journal
 
     component QuietButton: QuietButtonBase {
-        window: confirmReplace.window
+        host: confirmReplace.host
         theme: confirmReplace.theme
     }
     objectName: "confirmReplace"
@@ -53,7 +53,7 @@ ThemedDialogBase {
                     variant: "primary"
                     onClicked: {
                         confirmReplace.close()
-                        journal.export_to(window.pendingExport)
+                        journal.export_to(host.pendingExport)
                     }
                 }
             }

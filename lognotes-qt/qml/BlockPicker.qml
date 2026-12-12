@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 Dialog {
     id: blockPicker
-    property var window
+    property var host
     property var journal
     property bool fieldFocused: pickerField.activeFocus
 
@@ -21,8 +21,8 @@ Dialog {
         } catch (error) {
             return
         }
-        window.pickerMode = parsed.mode === "relink" ? "relink" : "add"
-        window.pickerElement = parsed.elementId || ""
+        host.pickerMode = parsed.mode === "relink" ? "relink" : "add"
+        host.pickerElement = parsed.elementId || ""
         pickerModel.clear()
         pickerField.text = ""
         open()
@@ -41,7 +41,7 @@ Dialog {
         }
     }
     objectName: "blockPicker"
-    title: window.pickerMode === "relink" ? qsTr("Relink block") : qsTr("Add a block")
+    title: host.pickerMode === "relink" ? qsTr("Relink block") : qsTr("Add a block")
     modal: true
     anchors.centerIn: parent
     width: 420
@@ -60,7 +60,7 @@ Dialog {
             onTextChanged: pickerSearch.restart()
             onAccepted: {
                 if (pickerModel.count > 0) {
-                    window.choosePickerBlock(pickerModel.get(0).blockId)
+                    host.choosePickerBlock(pickerModel.get(0).blockId)
                 }
             }
         }
@@ -74,7 +74,7 @@ Dialog {
                 objectName: "pickerHit"
                 width: ListView.view.width
                 text: model.title
-                onClicked: window.choosePickerBlock(model.blockId)
+                onClicked: host.choosePickerBlock(model.blockId)
             }
         }
     }

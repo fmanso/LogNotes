@@ -4,7 +4,7 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: fontDialog
-    property var window
+    property var host
     property var journal
     property bool fieldFocused: fontFilter.activeFocus
 
@@ -20,8 +20,8 @@ ThemedDialogBase {
                 || appFont.toLowerCase().indexOf(query) >= 0) {
             fontModel.append({ name: "", label: qsTr("Default"), detail: appFont })
         }
-        for (let index = 0; index < window.fontFamilies.length; index++) {
-            const family = window.fontFamilies[index]
+        for (let index = 0; index < host.fontFamilies.length; index++) {
+            const family = host.fontFamilies[index]
             if (query === "" || family.toLowerCase().indexOf(query) >= 0) {
                 fontModel.append({ name: family, label: family, detail: "" })
             }
@@ -49,7 +49,7 @@ ThemedDialogBase {
     }
 
     component QuietButton: QuietButtonBase {
-        window: fontDialog.window
+        host: fontDialog.host
         theme: fontDialog.theme
     }
 
@@ -153,7 +153,7 @@ ThemedDialogBase {
 
         Rectangle {
             width: parent.width
-            height: Math.min(300, Math.max(120, window.height - 340))
+            height: Math.min(300, Math.max(120, host.height - 340))
             color: theme.page
             border.color: theme.rule
             radius: 8

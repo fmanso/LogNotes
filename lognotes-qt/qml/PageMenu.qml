@@ -3,14 +3,14 @@ import QtQuick.Controls
 
 Popup {
     id: pageMenu
-    property var window
+    property var host
     property Theme theme
     signal renameRequested()
     signal deleteRequested()
 
     // The menu's own buttons keep the same theme and focus hand-back as the root's.
     component QuietButton: QuietButtonBase {
-        window: pageMenu.window
+        host: pageMenu.host
         theme: pageMenu.theme
     }
 

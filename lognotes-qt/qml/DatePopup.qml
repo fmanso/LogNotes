@@ -5,12 +5,12 @@ import QtQuick.Controls
 // `Calendar` as a singleton that cannot be instantiated, so this is built from MonthGrid.
 Popup {
     id: datePopup
-    property var window
+    property var host
     property var journal
     property Theme theme
 
     component QuietButton: QuietButtonBase {
-        window: datePopup.window
+        host: datePopup.host
         theme: datePopup.theme
     }
     property int row: -1
@@ -70,19 +70,19 @@ Popup {
         const iso = Qt.formatDate(picked, "yyyy-MM-dd")
         if (purpose === "open") {
             close()
-            window.openPage(iso)
+            host.openPage(iso)
             return
         }
-        const pending = window.slashPending
+        const pending = host.slashPending
         const text = pending !== null ? rewrite(pending, purpose === "insert" ? "[[" + iso + "]]" : "") : ""
-        window.slashPending = null
-        window.rebuilding = true
+        host.slashPending = null
+        host.rebuilding = true
         if (pending !== null) {
             const link = purpose === "insert" ? "[[" + iso + "]]" : ""
-            window.editingRow = pending.row
-            window.focusRow = pending.row
-            window.focusCursor = pending.start + link.length
-            window.wantsFocus = true
+            host.editingRow = pending.row
+            host.focusRow = pending.row
+            host.focusCursor = pending.start + link.length
+            host.wantsFocus = true
             if (purpose === "insert") {
                 journal.edit(pending.row, text)
             } else {
@@ -97,10 +97,10 @@ Popup {
     // Backing out leaves the token exactly as it was typed, and writes it: the menu had taken saving
     // out of the debounce's hands.
     function cancel() {
-        const pending = window.slashPending
-        window.slashPending = null
+        const pending = host.slashPending
+        host.slashPending = null
         if (pending !== null && pending.text !== pending.saved) {
-            window.rebuilding = true
+            host.rebuilding = true
             journal.edit(pending.row, pending.text)
         }
         close()
@@ -264,10 +264,10 @@ Popup {
                 text: qsTr("Clear")
                 visible: datePopup.purpose === "schedule"
                 onClicked: {
-                    const pending = window.slashPending
+                    const pending = host.slashPending
                     const text = pending !== null ? datePopup.rewrite(pending, "") : ""
-                    window.slashPending = null
-                    window.rebuilding = true
+                    host.slashPending = null
+                    host.rebuilding = true
                     if (pending !== null) {
                         journal.set_scheduled_with_content(pending.row, "", text)
                     } else {

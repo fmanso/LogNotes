@@ -4,22 +4,22 @@ import QtQuick.Controls
 // ---- the settings page ----------------------------------------------------------------
 Rectangle {
     id: settingsPage
-    property var window
+    property var host
     property var journal
     property Theme theme
 
     component QuietButton: QuietButtonBase {
-        window: settingsPage.window
+        host: settingsPage.host
         theme: settingsPage.theme
     }
     objectName: "settingsPage"
     color: theme.page
-    visible: window.settingsOpen
-    focus: window.settingsOpen
+    visible: host.settingsOpen
+    focus: host.settingsOpen
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Escape) {
-            window.closeSettings()
+            host.closeSettings()
             event.accepted = true
         }
     }
@@ -71,7 +71,7 @@ Rectangle {
                         width: parent.width - fontChangeButton.width - 12
                         text: journal.font_family === ""
                               ? qsTr("Note font: Default")
-                              : (window.fontInstalled(journal.font_family)
+                              : (host.fontInstalled(journal.font_family)
                                  ? qsTr("Note font: %1").arg(journal.font_family)
                                  : qsTr("Note font: %1 (not installed)").arg(journal.font_family))
                         color: theme.text
@@ -88,7 +88,7 @@ Rectangle {
                         topPadding: 7
                         bottomPadding: 7
                         Accessible.name: qsTr("Change the note font")
-                        onClicked: window.openFontDialog()
+                        onClicked: host.openFontDialog()
                     }
                 }
 
@@ -212,7 +212,7 @@ Rectangle {
 
                 Repeater {
                     id: remoteHistory
-                    model: window.remoteValue(journal.remote_history) || []
+                    model: host.remoteValue(journal.remote_history) || []
 
                     Label {
                         objectName: "remoteHistoryRow"
@@ -287,19 +287,19 @@ Rectangle {
                         spacing: 12
 
                         Label {
-                            text: window.backupLabel(modelData.name)
+                            text: host.backupLabel(modelData.name)
                             color: theme.textMuted
                             font.pixelSize: 12
                         }
 
                         Label {
-                            text: window.backupKindLabel(modelData.kind)
+                            text: host.backupKindLabel(modelData.kind)
                             color: theme.textGhost
                             font.pixelSize: 11
                         }
 
                         Label {
-                            text: window.sizeText(modelData.bytes)
+                            text: host.sizeText(modelData.bytes)
                             color: theme.textGhost
                             font.pixelSize: 12
                         }
@@ -308,7 +308,7 @@ Rectangle {
                             objectName: "restoreBackup"
                             text: qsTr("Restore")
                             onClicked: {
-                                window.askRestore(modelData.path, modelData.name)
+                                host.askRestore(modelData.path, modelData.name)
                             }
                         }
                     }
@@ -344,13 +344,13 @@ Rectangle {
                     QuietButton {
                         objectName: "exportButton"
                         text: qsTr("Export to a folder…")
-                        onClicked: window.chooseExportFolder()
+                        onClicked: host.chooseExportFolder()
                     }
 
                     QuietButton {
                         objectName: "importButton"
                         text: qsTr("Import from a folder…")
-                        onClicked: window.chooseImportFolder()
+                        onClicked: host.chooseImportFolder()
                     }
                 }
 

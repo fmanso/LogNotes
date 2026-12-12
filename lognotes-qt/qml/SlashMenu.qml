@@ -7,11 +7,11 @@ import QtQuick.Controls
 // because saving is held for as long as it is open.
 Popup {
     id: slashMenu
-    property var window
+    property var host
     property Theme theme
     objectName: "slashPopup"
     parent: Overlay.overlay
-    visible: window.slashRow >= 0 && window.slashItems.length > 0
+    visible: host.slashRow >= 0 && host.slashItems.length > 0
     focus: false
     modal: false
     closePolicy: Popup.CloseOnPressOutside
@@ -20,10 +20,10 @@ Popup {
 
     // Under the caret, kept inside the window: a command menu that opens off the edge of the
     // window is a command menu nobody can read.
-    x: Math.max(12, Math.min(window.slashAnchor.x, window.width - width - 12))
+    x: Math.max(12, Math.min(host.slashAnchor.x, host.width - width - 12))
     y: {
-        const below = window.slashAnchor.y
-        return below + implicitHeight > window.height - 12
+        const below = host.slashAnchor.y
+        return below + implicitHeight > host.height - 12
                 ? Math.max(12, below - implicitHeight - 28) : below
     }
 
@@ -33,7 +33,7 @@ Popup {
         radius: 8
     }
 
-    onClosed: window.closeSlash()
+    onClosed: host.closeSlash()
 
     Column {
         id: slashColumn
@@ -42,18 +42,18 @@ Popup {
         spacing: 1
 
         Repeater {
-            model: window.slashItems
+            model: host.slashItems
 
             delegate: Rectangle {
                 objectName: "slashRow"
                 width: slashColumn.width
                 height: 27
                 radius: 6
-                color: index === window.slashSelected ? theme.hover : "transparent"
+                color: index === host.slashSelected ? theme.hover : "transparent"
 
                 Accessible.role: Accessible.ListItem
                 Accessible.name: modelData.name
-                Accessible.selected: index === window.slashSelected
+                Accessible.selected: index === host.slashSelected
 
                 Label {
                     text: modelData.name
@@ -80,13 +80,13 @@ Popup {
                 }
 
                 TapHandler {
-                    onSingleTapped: window.pickSlash(index)
+                    onSingleTapped: host.pickSlash(index)
                 }
 
                 HoverHandler {
                     onHoveredChanged: {
                         if (hovered) {
-                            window.slashSelected = index
+                            host.slashSelected = index
                         }
                     }
                 }

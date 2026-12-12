@@ -4,14 +4,14 @@ import QtQuick.Controls
 // The unreadable-store pane and the two note lines.
 Item {
     id: statusOverlay
-    property var window
+    property var host
     property var journal
     property Theme theme
     anchors.fill: parent
 
 
     component QuietButton: QuietButtonBase {
-        window: statusOverlay.window
+        host: statusOverlay.host
         theme: statusOverlay.theme
     }
 
@@ -54,7 +54,7 @@ Rectangle {
                 objectName: "restoreBackupFromError"
                 visible: journal.can_restore
                 text: qsTr("Restore a backup…")
-                onClicked: window.openRestoreFileDialog()
+                onClicked: host.openRestoreFileDialog()
             }
 
             QuietButton {
@@ -81,7 +81,7 @@ Label {
 
 Label {
     objectName: "journalNote"
-    visible: journal.ready && journal.error === "" && journal.note !== "" && !window.settingsOpen
+    visible: journal.ready && journal.error === "" && journal.note !== "" && !host.settingsOpen
     anchors.bottom: parent.bottom
     anchors.right: parent.right
     anchors.margins: 14

@@ -56,6 +56,8 @@ ApplicationWindow {
     }
     readonly property var appTheme: theme
     readonly property var appJournal: journal
+    property alias searchField: topBar.field
+    property alias searchFieldBox: topBar.fieldBox
     // The theme the store remembered, or light until it says otherwise.
     property bool darkTheme: journal.theme === "dark"
     // A property change cannot deliver the first value, so the reveal covers a store that answers
@@ -94,30 +96,6 @@ ApplicationWindow {
     // snapshot landing now must not pull focus back into an editor the user just left.
     function shellFocusTaken() {
         root.wantsFocus = false
-    }
-
-    // The collections are one Tab station; Up and Down move through both lists in visual order.
-    function sidebarRowItems() {
-        let rows = []
-        for (let index = 0; index < favouritesRepeater.count; index++) {
-            rows.push(favouritesRepeater.itemAt(index))
-        }
-        for (let index = 0; index < recentRepeater.count; index++) {
-            rows.push(recentRepeater.itemAt(index))
-        }
-        return rows
-    }
-
-    function focusSidebarRow(from, step) {
-        const rows = root.sidebarRowItems()
-        const at = rows.indexOf(from)
-        if (at < 0) {
-            return
-        }
-        const next = Math.max(0, Math.min(rows.length - 1, at + step))
-        if (next !== at) {
-            rows[next].forceActiveFocus()
-        }
     }
 
     // A selected folder as a plain path: Qt hands it over as a file:// URL.
@@ -543,14 +521,14 @@ ApplicationWindow {
     // Every button in the window: an outlined, quiet control in the app's own palette, instead of the
     // control style's default dark chrome (which read as a different application on a cream page).
     component QuietButton: QuietButtonBase {
-        window: root
+        host: root
         theme: appTheme
     }
 
     // Every glyph is a rectangle: a font glyph can resolve through the colour emoji font and arrive in
     // someone else's colour.
     component WindowControl: WindowControlBase {
-        window: root
+        host: root
         theme: appTheme
     }
 
@@ -1720,18 +1698,6 @@ ApplicationWindow {
         return hit.where === today ? qsTr("today") : formatDay(hit.where)
     }
 
-    Timer {
-        id: searchDebounce
-        interval: 120
-        onTriggered: {
-            journal.search(searchField.text)
-            if (searchField.text.trim() !== "") {
-                root.searchOpen = true
-            } else {
-                root.searchOpen = false
-            }
-        }
-    }
 
     // "from Nov 1" goes to the block itself: its journal day, or the page it lives on, with the caret
     // in it — the same move a search hit makes.
@@ -1753,570 +1719,50 @@ ApplicationWindow {
 
     SlashMenu {
         id: slashMenu
-        window: root
+        host: root
         theme: appTheme
     }
 
     LinkMenu {
         id: linkMenu
-        window: root
+        host: root
         theme: appTheme
     }
 
     DatePopup {
         id: datePopup
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
     DumpDialog {
         id: dumpDialog
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
-    // ---- the shell: a bar across the top, the sidebar under it -------------------------------
-    Rectangle {
+    TopBar {
         id: topBar
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: 48
-        color: theme.panel
-
-        Rectangle {
-            anchors.bottom: parent.bottom
-            width: parent.width
-            height: 1
-            color: theme.rule
-        }
-
-        QuietButton {
-            id: sidebarButton
-            objectName: "sidebarButton"
-            anchors.left: parent.left
-            anchors.leftMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.sidebarOpen ? qsTr("\u2039") : qsTr("\u203a")
-            width: 28
-            height: 28
-            leftPadding: 0
-            rightPadding: 0
-            Accessible.name: root.sidebarOpen ? qsTr("Hide sidebar") : qsTr("Show sidebar")
-            onClicked: root.sidebarOpen = !root.sidebarOpen
-        }
-
-        Label {
-            id: brand
-            anchors.left: sidebarButton.right
-            anchors.leftMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("LogNotes")
-            color: theme.text
-            font.pixelSize: 14
-            font.bold: true
-        }
-
-        Row {
-            id: windowControls
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            visible: root.customChrome
-            spacing: 0
-
-            WindowControl {
-                objectName: "minimizeButton"
-                kind: "minimize"
-                onClicked: root.showMinimized()
-            }
-
-            WindowControl {
-                objectName: "maximizeButton"
-                kind: root.visibility === Window.Maximized ? "restore" : "maximize"
-                onClicked: root.visibility === Window.Maximized ? root.showNormal() : root.showMaximized()
-            }
-
-            WindowControl {
-                objectName: "closeButton"
-                kind: "close"
-                onClicked: root.close()
-            }
-        }
-
-        // The search field: typing in it opens the results just below.
-        Rectangle {
-            id: searchFieldBox
-            objectName: "searchFieldBox"
-            anchors.left: brand.right
-            anchors.leftMargin: 18
-            anchors.right: root.customChrome ? windowControls.left : parent.right
-            anchors.rightMargin: 14
-            anchors.verticalCenter: parent.verticalCenter
-            height: 28
-            radius: 14
-            color: theme.page
-            border.color: searchField.activeFocus ? theme.accent : theme.border
-            clip: true
-
-            TextInput {
-                id: searchField
-                objectName: "searchField"
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                verticalAlignment: TextInput.AlignVCenter
-                color: theme.text
-                font.pixelSize: 13
-                selectByMouse: true
-                activeFocusOnTab: true
-                Accessible.role: Accessible.EditableText
-                Accessible.name: qsTr("Search pages and notes")
-                Accessible.description: qsTr("Type to search pages and blocks")
-                onTextChanged: searchDebounce.restart()
-                onActiveFocusChanged: {
-                    if (!activeFocus) {
-                        root.searchOpen = false
-                    }
-                }
-
-                Keys.onPressed: (event) => {
-                    if (event.key === Qt.Key_Down) {
-                        root.searchMove(1)
-                        event.accepted = true
-                    } else if (event.key === Qt.Key_Up) {
-                        root.searchMove(-1)
-                        event.accepted = true
-                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                        if (event.modifiers & Qt.ControlModifier) {
-                            root.openAllResults()
-                            event.accepted = true
-                        } else if (root.searchOpen) {
-                            root.searchActivate(root.searchSelected)
-                            event.accepted = true
-                        }
-                    } else if (event.key === Qt.Key_Escape) {
-                        root.searchOpen = false
-                        searchField.text = ""
-                        event.accepted = true
-                    }
-                }
-            }
-
-            // A plain TextInput has no placeholder, so the hint is its own label underneath it.
-            Label {
-                objectName: "searchPlaceholder"
-                anchors.left: parent.left
-                anchors.leftMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                visible: searchField.text === ""
-                text: qsTr("Search pages and notes…")
-                color: theme.textGhost
-                font.pixelSize: 13
-            }
-        }
+        host: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    // The sidebar: pinned destinations and theme around scrolling collections.
-    Rectangle {
+    Sidebar {
         id: sidebar
-        objectName: "sidebar"
-        visible: root.sidebarOpen
+        host: root
+        theme: appTheme
+        journal: appJournal
         anchors.top: topBar.bottom
         anchors.bottom: parent.bottom
         anchors.left: parent.left
-        width: 184
-        color: theme.panel
-
-        Rectangle {
-            anchors.right: parent.right
-            width: 1
-            height: parent.height
-            color: theme.rule
-        }
-
-        Column {
-            id: sidebarNavigation
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.topMargin: 10
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            spacing: 2
-
-            QuietButton {
-                objectName: "journalButton"
-                width: parent.width
-                height: 28
-                activeFocusOnTab: true
-                text: qsTr("Journal")
-                variant: (journal.view === "journal" && !root.settingsOpen) ? "active" : "default"
-                onClicked: root.goJournal()
-            }
-
-            Row {
-                id: historyButtons
-                width: parent.width
-                height: 28
-                spacing: 2
-
-                QuietButton {
-                    objectName: "backButton"
-                    width: (historyButtons.width - historyButtons.spacing) / 2
-                    height: 28
-                    leftPadding: 4
-                    rightPadding: 4
-                    activeFocusOnTab: true
-                    text: qsTr("Back")
-                    enabled: root.canGoBack
-                    onClicked: root.goBack()
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Alt+Left")
-                }
-
-                QuietButton {
-                    objectName: "forwardButton"
-                    width: (historyButtons.width - historyButtons.spacing) / 2
-                    height: 28
-                    leftPadding: 4
-                    rightPadding: 4
-                    activeFocusOnTab: true
-                    text: qsTr("Forward")
-                    enabled: root.canGoForward
-                    onClicked: root.goForward()
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Alt+Right")
-                }
-            }
-
-            QuietButton {
-                objectName: "newBoardButton"
-                width: parent.width
-                height: 28
-                activeFocusOnTab: true
-                text: qsTr("New board")
-                onClicked: root.openNewBoard()
-            }
-
-            QuietButton {
-                objectName: "dateButton"
-                width: parent.width
-                height: 28
-                activeFocusOnTab: true
-                text: qsTr("Go to date")
-                onClicked: root.openDatePopup(-1, "open")
-            }
-
-            QuietButton {
-                objectName: "settingsButton"
-                width: parent.width
-                height: 28
-                activeFocusOnTab: true
-                text: qsTr("Settings")
-                variant: root.settingsOpen ? "active" : "default"
-                onClicked: root.openSettings()
-            }
-        }
-
-        Rectangle {
-            id: sidebarNavigationRule
-            anchors.top: sidebarNavigation.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.topMargin: 8
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            height: 1
-            color: theme.rule
-        }
-
-        Flickable {
-            id: sidebarCollections
-            objectName: "sidebarCollections"
-            anchors.top: sidebarNavigationRule.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: sidebarFooter.top
-            anchors.margins: 10
-            contentHeight: sidebarColumn.height
-            clip: true
-
-            ScrollBar.vertical: ScrollBar {
-                objectName: "sidebarScrollBar"
-                policy: ScrollBar.AsNeeded
-            }
-
-            Column {
-                id: sidebarColumn
-                width: parent.width
-                spacing: 2
-
-                Label {
-                    visible: root.sidebarFavourites.length === 0 && root.sidebarRecent.length === 0
-                    width: parent.width - 12
-                    x: 6
-                    topPadding: 6
-                    text: qsTr("Pages you open or star will appear here.")
-                    color: theme.textGhost
-                    font.pixelSize: 11
-                    wrapMode: Text.WordWrap
-                }
-
-                Label {
-                    visible: root.sidebarFavourites.length > 0
-                    text: qsTr("Favourites")
-                    color: theme.textGhost
-                    font.pixelSize: 10
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 0.6
-                    leftPadding: 6
-                    topPadding: 2
-                    bottomPadding: 2
-                }
-
-                Repeater {
-                    id: favouritesRepeater
-                    model: root.sidebarFavourites
-
-                    delegate: Item {
-                        id: favouriteRow
-                        objectName: "sidebarRow"
-                        width: sidebarColumn.width
-                        height: 26
-                        property bool hovered: false
-                        property bool isActive: root.isCurrentPage(modelData)
-                        // One Tab station for both collections: the first favourite, or the first
-                        // recent when Favourites is empty. Up/Down walk the rows; a row reached by
-                        // arrow joins the chain while it holds focus so Tab leaves forward.
-                        property string rowPage: modelData
-                        activeFocusOnTab: activeFocus || index === 0
-                        readonly property color focusRing: activeFocus ? theme.accent : "transparent"
-                        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
-
-                        Accessible.role: Accessible.ListItem
-                        Accessible.name: modelData
-                        Accessible.focusable: true
-                        Accessible.selected: isActive
-
-                        Keys.onPressed: (event) => {
-                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                                    || event.key === Qt.Key_Space) {
-                                root.openPage(modelData)
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Up) {
-                                root.focusSidebarRow(favouriteRow, -1)
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Down) {
-                                root.focusSidebarRow(favouriteRow, 1)
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Tab) {
-                                themeButton.forceActiveFocus()
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Backtab) {
-                                settingsButton.forceActiveFocus()
-                                event.accepted = true
-                            }
-                        }
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 5
-                            color: parent.isActive || parent.hovered ? theme.hover : "transparent"
-                            border.width: favouriteRow.activeFocus ? 2 : 0
-                            border.color: theme.accent
-                        }
-
-                        Rectangle {
-                            objectName: parent.isActive ? "activeSidebarRow" : ""
-                            visible: parent.isActive
-                            width: 2
-                            height: 14
-                            radius: 1
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: theme.accent
-                        }
-
-                        Label {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "\u2605"
-                            color: theme.warning
-                            font.pixelSize: 10
-                        }
-
-                        Label {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 20
-                            anchors.right: parent.right
-                            anchors.rightMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: modelData
-                            color: theme.text
-                            font.pixelSize: 12
-                            font.bold: parent.isActive
-                            elide: Text.ElideRight
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onEntered: parent.hovered = true
-                            onExited: parent.hovered = false
-                            onClicked: {
-                                favouriteRow.forceActiveFocus()
-                                root.openPage(modelData)
-                            }
-                        }
-                    }
-                }
-
-                Label {
-                    visible: root.sidebarRecent.length > 0
-                    text: qsTr("Recent")
-                    color: theme.textGhost
-                    font.pixelSize: 10
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 0.6
-                    leftPadding: 6
-                    topPadding: 12
-                    bottomPadding: 2
-                }
-
-                Repeater {
-                    id: recentRepeater
-                    model: root.sidebarRecent
-
-                    delegate: Item {
-                        id: recentRow
-                        objectName: "sidebarRow"
-                        width: sidebarColumn.width
-                        height: 26
-                        property bool hovered: false
-                        property bool isActive: root.isCurrentPage(modelData)
-                        // The recent list is the station only when Favourites has no rows; a row
-                        // reached by arrow joins the chain while it holds focus.
-                        property string rowPage: modelData
-                        activeFocusOnTab: activeFocus
-                                           || (index === 0 && root.sidebarFavourites.length === 0)
-                        readonly property color focusRing: activeFocus ? theme.accent : "transparent"
-                        onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
-
-                        Accessible.role: Accessible.ListItem
-                        Accessible.name: modelData
-                        Accessible.focusable: true
-                        Accessible.selected: isActive
-
-                        Keys.onPressed: (event) => {
-                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                                    || event.key === Qt.Key_Space) {
-                                root.openPage(modelData)
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Up) {
-                                root.focusSidebarRow(recentRow, -1)
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Down) {
-                                root.focusSidebarRow(recentRow, 1)
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Tab) {
-                                themeButton.forceActiveFocus()
-                                event.accepted = true
-                            } else if (event.key === Qt.Key_Backtab) {
-                                settingsButton.forceActiveFocus()
-                                event.accepted = true
-                            }
-                        }
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: 5
-                            color: parent.isActive || parent.hovered ? theme.hover : "transparent"
-                            border.width: recentRow.activeFocus ? 2 : 0
-                            border.color: theme.accent
-                        }
-
-                        Rectangle {
-                            objectName: parent.isActive ? "activeSidebarRow" : ""
-                            visible: parent.isActive
-                            width: 2
-                            height: 14
-                            radius: 1
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: theme.accent
-                        }
-
-                        Label {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 8
-                            anchors.right: parent.right
-                            anchors.rightMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: modelData
-                            color: theme.text
-                            font.pixelSize: 12
-                            font.bold: parent.isActive
-                            elide: Text.ElideRight
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onEntered: parent.hovered = true
-                            onExited: parent.hovered = false
-                            onClicked: {
-                                recentRow.forceActiveFocus()
-                                root.openPage(modelData)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Item {
-            id: sidebarFooter
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 44
-
-            Rectangle {
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                height: 1
-                color: theme.rule
-            }
-
-            QuietButton {
-                objectName: "themeButton"
-                anchors.left: parent.left
-                anchors.leftMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: 28
-                height: 28
-                activeFocusOnTab: true
-                text: root.darkTheme ? qsTr("\u2600") : qsTr("\u263e")
-                Accessible.name: root.darkTheme ? qsTr("Switch to light theme")
-                                                : qsTr("Switch to dark theme")
-                onClicked: journal.apply_theme(root.darkTheme ? "light" : "dark")
-            }
-        }
     }
 
     SearchPanel {
         id: searchPanel
-        window: root
+        host: root
         theme: appTheme
         hits: searchModel
         x: searchFieldBox.x
@@ -2324,212 +1770,38 @@ ApplicationWindow {
         width: searchFieldBox.width
     }
 
-    Rectangle {
+    PageHeader {
         id: pageHeader
-        objectName: "pageHeader"
-        visible: root.namedPageHeaderVisible
+        host: root
+        theme: appTheme
+        journal: appJournal
         anchors.top: topBar.bottom
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
         anchors.right: parent.right
         anchors.leftMargin: 28
         anchors.rightMargin: 28
-        height: 44
-        color: "transparent"
-
-        Label {
-            id: pageHeading
-            objectName: "pageHeading"
-            anchors.left: parent.left
-            anchors.right: favouriteStar.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: journal.page_name
-            color: theme.text
-            font.family: root.noteFont
-            font.pixelSize: 22
-            font.bold: true
-            elide: Text.ElideRight
-        }
-
-        Item {
-            id: favouriteStar
-            objectName: "favouriteStar"
-            width: 32
-            height: 32
-            anchors.right: pageMenuButton.left
-            anchors.verticalCenter: parent.verticalCenter
-            activeFocusOnTab: true
-            readonly property color focusRing: activeFocus ? theme.accent : "transparent"
-            onActiveFocusChanged: if (activeFocus) root.shellFocusTaken()
-
-            Accessible.role: Accessible.Button
-            Accessible.name: journal.page_favourite
-                             ? qsTr("Unstar %1").arg(journal.page_name)
-                             : qsTr("Star %1").arg(journal.page_name)
-
-            function activate() {
-                journal.toggle_favourite(journal.page_name, !journal.page_favourite)
-            }
-
-            Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                        || event.key === Qt.Key_Space) {
-                    favouriteStar.activate()
-                    event.accepted = true
-                }
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: 6
-                color: "transparent"
-                border.width: favouriteStar.activeFocus ? 2 : 0
-                border.color: theme.accent
-            }
-
-            Label {
-                anchors.centerIn: parent
-                text: journal.page_favourite ? "\u2605" : "\u2606"
-                color: journal.page_favourite ? theme.warning : theme.textGhost
-                font.pixelSize: 18
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    favouriteStar.forceActiveFocus()
-                    favouriteStar.activate()
-                }
-            }
-        }
-
-        QuietButton {
-            id: pageMenuButton
-            objectName: "pageMenuButton"
-            text: qsTr("…")
-            height: 28
-            activeFocusOnTab: true
-            Accessible.name: qsTr("Page actions")
-            anchors.right: viewSwitch.left
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            onClicked: {
-                root.pageActionName = journal.page_name
-                pageMenu.open()
-            }
-        }
-
-        Row {
-            id: viewSwitch
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-
-            QuietButton {
-                objectName: "outlineButton"
-                text: qsTr("Outline")
-                height: 28
-                activeFocusOnTab: true
-                Accessible.name: qsTr("Outline view")
-                variant: journal.view === "board" ? "default" : "active"
-                onClicked: {
-                    if (journal.view !== "page") {
-                        root.leaveView(function () {
-                            root.rebuilding = true
-                            journal.show_outline(journal.page_name)
-                        })
-                    }
-                }
-            }
-
-            QuietButton {
-                objectName: "boardButton"
-                text: qsTr("Board")
-                height: 28
-                activeFocusOnTab: true
-                Accessible.name: qsTr("Board view")
-                variant: journal.view === "board" ? "active" : "default"
-                onClicked: {
-                    if (journal.view !== "board") {
-                        root.leaveView(function () {
-                            root.rebuilding = true
-                            journal.open_board(journal.page_name)
-                        })
-                    }
-                }
-            }
-
-            QuietButton {
-                objectName: "boardBlockButton"
-                text: qsTr("Block +")
-                height: 28
-                activeFocusOnTab: true
-                visible: journal.view === "board"
-                onClicked: journal.board_begin_pick()
-            }
-        }
     }
 
     PageMenu {
         id: pageMenu
-        window: root
+        host: root
         theme: appTheme
-        parent: pageMenuButton
+        parent: pageHeader.menuButton
         onRenameRequested: renamePageDialog.open()
         onDeleteRequested: deletePageDialog.open()
     }
 
-    Rectangle {
+    RemoteStrip {
         id: remoteStrip
-        objectName: "remoteStrip"
-        visible: journal.ready && journal.error === "" && journal.view === "journal"
-                 && !root.settingsOpen
+        host: root
+        theme: appTheme
+        journal: appJournal
         anchors.top: topBar.bottom
         anchors.topMargin: 20
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
         anchors.leftMargin: 28
         anchors.right: parent.right
         anchors.rightMargin: 28
-        height: 22
-        color: "transparent"
-
-        readonly property var current: root.remoteValue(journal.remote_current)
-
-        Row {
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 10
-
-            Label {
-                objectName: "remoteStripLabel"
-                text: remoteStrip.current ? remoteStrip.current.label : ""
-                color: theme.textMuted
-                font.pixelSize: 12
-                font.bold: true
-            }
-
-            Label {
-                objectName: "remoteStripPercent"
-                text: remoteStrip.current
-                      ? (remoteStrip.current.percent
-                         ? remoteStrip.current.percent + "%"
-                         : qsTr("no written days"))
-                      : ""
-                color: theme.text
-                font.pixelSize: 12
-            }
-
-            Label {
-                objectName: "remoteStripCounts"
-                text: remoteStrip.current
-                      ? qsTr("%1 of %2 written days")
-                        .arg(remoteStrip.current.remote)
-                        .arg(remoteStrip.current.written)
-                      : ""
-                color: theme.textGhost
-                font.pixelSize: 12
-            }
-        }
     }
 
     ListView {
@@ -3417,27 +2689,27 @@ ApplicationWindow {
 
     StatusOverlay {
         id: statusOverlay
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
     NewBoardDialog {
         id: newBoardDialog
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
     BlockPicker {
         id: blockPicker
-        window: root
+        host: root
         journal: appJournal
     }
 
     SettingsPage {
         id: settingsPage
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
         anchors.top: topBar.bottom
@@ -3472,7 +2744,7 @@ ApplicationWindow {
 
     ImportModeChooser {
         id: importModeChooser
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
@@ -3492,35 +2764,35 @@ ApplicationWindow {
 
     FontDialog {
         id: fontDialog
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
     RenamePageDialog {
         id: renamePageDialog
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
     DeletePageDialog {
         id: deletePageDialog
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
     ConfirmRestore {
         id: confirmRestore
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
 
     ConfirmReplace {
         id: confirmReplace
-        window: root
+        host: root
         theme: appTheme
         journal: appJournal
     }
@@ -3540,7 +2812,7 @@ ApplicationWindow {
 
     ShortcutsHelpDialog {
         id: shortcutsHelpDialog
-        window: root
+        host: root
         theme: appTheme
     }
 }

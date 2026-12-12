@@ -3,11 +3,11 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: deletePageDialog
-    property var window
+    property var host
     property var journal
 
     component QuietButton: QuietButtonBase {
-        window: deletePageDialog.window
+        host: deletePageDialog.host
         theme: deletePageDialog.theme
     }
     objectName: "deletePageDialog"
@@ -24,7 +24,7 @@ ThemedDialogBase {
                   ? qsTr("This page still has %1 linked references. Remove them before deleting it.")
                     .arg(journal.page_linked)
                   : qsTr("Delete %1 and its blocks? This can be undone.")
-                    .arg(window.pageActionName)
+                    .arg(host.pageActionName)
             color: theme.text
             font.pixelSize: 13
             wrapMode: Text.WordWrap

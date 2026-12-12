@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: newBoardDialog
-    property var window
+    property var host
     property var journal
     property bool fieldFocused: boardNameField.activeFocus
 
@@ -13,7 +13,7 @@ ThemedDialogBase {
     }
 
     component QuietButton: QuietButtonBase {
-        window: newBoardDialog.window
+        host: newBoardDialog.host
         theme: newBoardDialog.theme
     }
 

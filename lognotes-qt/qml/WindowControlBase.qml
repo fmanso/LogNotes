@@ -4,7 +4,7 @@ import QtQuick
 // someone else's colour.
 Item {
     id: control
-    property var window
+    property var host
     property Theme theme
     property string kind: "minimize"
     property bool hovered: false
@@ -14,7 +14,7 @@ Item {
     height: 48
     activeFocusOnTab: true
     readonly property color focusRing: activeFocus ? theme.accent : "transparent"
-    onActiveFocusChanged: if (activeFocus) window.shellFocusTaken()
+    onActiveFocusChanged: if (activeFocus) host.shellFocusTaken()
     Accessible.role: Accessible.Button
     Accessible.name: control.kind === "close" ? qsTr("Close")
                     : (control.kind === "restore" ? qsTr("Restore")

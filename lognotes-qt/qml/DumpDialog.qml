@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 ThemedDialogBase {
     id: dumpDialog
-    property var window
+    property var host
     property var journal
     property bool fieldFocused: dumpRaw.activeFocus
 
@@ -20,19 +20,19 @@ ThemedDialogBase {
             state = { ready: false, hint: "", pending: false, sheet: null,
                       applying: false, error: "", raw: "" }
         }
-        window.dumpState = state
-        window.dumpReady = state.ready === true
-        window.dumpHint = state.hint || ""
+        host.dumpState = state
+        host.dumpReady = state.ready === true
+        host.dumpHint = state.hint || ""
 
         if (state.sheet) {
-            window.dumpGeneration = state.sheet.generation
+            host.dumpGeneration = state.sheet.generation
             const checked = {}
             dumpModel.clear()
             for (let i = 0; i < state.sheet.lines.length; i++) {
                 dumpModel.append(state.sheet.lines[i])
                 checked[i] = true
             }
-            window.dumpChecked = checked
+            host.dumpChecked = checked
             dumpList.currentIndex = dumpModel.count > 0 ? 0 : -1
             if (!dumpDialog.opened) {
                 dumpDialog.open()
@@ -42,7 +42,7 @@ ThemedDialogBase {
         }
 
         if (state.pending || state.error !== ""
-                || (!window.dumpReady && window.dumpRow >= 0)) {
+                || (!host.dumpReady && host.dumpRow >= 0)) {
             if (!dumpDialog.opened) {
                 dumpDialog.open()
             }
@@ -55,7 +55,7 @@ ThemedDialogBase {
     }
 
     component QuietButton: QuietButtonBase {
-        window: dumpDialog.window
+        host: dumpDialog.host
         theme: dumpDialog.theme
     }
     objectName: "dumpDialog"
@@ -67,7 +67,7 @@ ThemedDialogBase {
     function selectionCount() {
         let count = 0
         for (let i = 0; i < dumpModel.count; i++) {
-            if (window.dumpChecked[i]) {
+            if (host.dumpChecked[i]) {
                 count += 1
             }
         }
@@ -75,8 +75,8 @@ ThemedDialogBase {
     }
 
     function toggle(index) {
-        const value = !window.dumpChecked[index]
-        let next = Object.assign({}, window.dumpChecked)
+        const value = !host.dumpChecked[index]
+        let next = Object.assign({}, host.dumpChecked)
         next[index] = value
         if (!value) {
             const depth = dumpModel.get(index).depth
@@ -87,13 +87,13 @@ ThemedDialogBase {
                 next[i] = false
             }
         }
-        window.dumpChecked = next
+        host.dumpChecked = next
     }
 
     function acceptedIndices() {
         let out = []
         for (let i = 0; i < dumpModel.count; i++) {
-            if (window.dumpChecked[i]) {
+            if (host.dumpChecked[i]) {
                 out.push(i)
             }
         }
@@ -105,11 +105,11 @@ ThemedDialogBase {
         if (indices.length === 0) {
             return
         }
-        journal.accept_dump(window.dumpGeneration, JSON.stringify(indices))
+        journal.accept_dump(host.dumpGeneration, JSON.stringify(indices))
     }
 
     function reject() {
-        journal.reject_dump(window.dumpGeneration)
+        journal.reject_dump(host.dumpGeneration)
     }
 
     onOpened: dumpFocus.restart()
@@ -119,7 +119,7 @@ ThemedDialogBase {
         interval: 50
         repeat: false
         onTriggered: {
-            if (window.dumpState.sheet) {
+            if (host.dumpState.sheet) {
                 dumpList.forceActiveFocus()
             } else {
                 dumpContent.forceActiveFocus()
@@ -135,22 +135,22 @@ ThemedDialogBase {
 
         Keys.onEscapePressed: dumpDialog.reject()
         Keys.onUpPressed: {
-            if (window.dumpState.sheet) {
+            if (host.dumpState.sheet) {
                 dumpList.decrementCurrentIndex()
             }
         }
         Keys.onDownPressed: {
-            if (window.dumpState.sheet) {
+            if (host.dumpState.sheet) {
                 dumpList.incrementCurrentIndex()
             }
         }
         Keys.onReturnPressed: {
-            if (window.dumpState.sheet) {
+            if (host.dumpState.sheet) {
                 dumpDialog.accept()
             }
         }
         Keys.onSpacePressed: {
-            if (window.dumpState.sheet && dumpList.currentIndex >= 0) {
+            if (host.dumpState.sheet && dumpList.currentIndex >= 0) {
                 dumpDialog.toggle(dumpList.currentIndex)
             }
         }
@@ -158,7 +158,7 @@ ThemedDialogBase {
         Column {
             width: parent.width
             spacing: 10
-            visible: window.dumpState.pending
+            visible: host.dumpState.pending
 
             Label {
                 text: qsTr("Sorting…")
@@ -183,7 +183,7 @@ ThemedDialogBase {
         Column {
             width: parent.width
             spacing: 8
-            visible: window.dumpState.sheet !== null
+            visible: host.dumpState.sheet !== null
 
             ListView {
                 id: dumpList
@@ -217,7 +217,7 @@ ThemedDialogBase {
                     Accessible.role: Accessible.ListItem
                     Accessible.name: model.text
                     Accessible.selectable: true
-                    Accessible.selected: window.dumpChecked[index] === true
+                    Accessible.selected: host.dumpChecked[index] === true
 
                     Rectangle {
                         id: dumpCheck
@@ -227,17 +227,17 @@ ThemedDialogBase {
                         width: 16
                         height: 16
                         radius: 3
-                        color: window.dumpChecked[index] ? theme.accent : "transparent"
-                        border.color: window.dumpChecked[index] ? theme.accent : theme.border
+                        color: host.dumpChecked[index] ? theme.accent : "transparent"
+                        border.color: host.dumpChecked[index] ? theme.accent : theme.border
 
                         Accessible.role: Accessible.CheckBox
                         Accessible.name: qsTr("Select %1").arg(model.text)
                         Accessible.checkable: true
-                        Accessible.checked: window.dumpChecked[index] === true
+                        Accessible.checked: host.dumpChecked[index] === true
 
                         Label {
                             anchors.centerIn: parent
-                            visible: window.dumpChecked[index]
+                            visible: host.dumpChecked[index]
                             text: "\u2713"
                             color: theme.page
                             font.pixelSize: 11
@@ -336,13 +336,13 @@ ThemedDialogBase {
         Column {
             width: parent.width
             spacing: 10
-            visible: window.dumpState.error !== "" || !window.dumpReady
+            visible: host.dumpState.error !== "" || !host.dumpReady
 
             Label {
                 width: parent.width
-                text: window.dumpState.error !== ""
-                      ? window.dumpState.error
-                      : window.dumpHint
+                text: host.dumpState.error !== ""
+                      ? host.dumpState.error
+                      : host.dumpHint
                 color: theme.text
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap
@@ -350,12 +350,12 @@ ThemedDialogBase {
 
             TextEdit {
                 id: dumpRaw
-                visible: window.dumpState.raw !== ""
+                visible: host.dumpState.raw !== ""
                 width: parent.width
                 height: Math.min(contentHeight, 160)
                 readOnly: true
                 selectByMouse: true
-                text: window.dumpState.raw
+                text: host.dumpState.raw
                 color: theme.textMuted
                 font.pixelSize: 12
                 wrapMode: TextEdit.Wrap
@@ -368,7 +368,7 @@ ThemedDialogBase {
                 QuietButton {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: window.dumpState.raw !== ""
+                    visible: host.dumpState.raw !== ""
                     objectName: "dumpCopy"
                     text: qsTr("Copy")
                     onClicked: {
