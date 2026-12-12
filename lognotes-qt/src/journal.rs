@@ -1750,6 +1750,11 @@ impl qobject::Journal {
         let name = name.as_str();
         // Show it at once; the write only has to reach the store before the next launch.
         self.as_mut().set_theme(QString::from(name));
+        // A fancy built-in's preset font lands in the legacy setting on activation, so the notes
+        // change family with the colours rather than on the next snapshot.
+        if let Some(family) = theme::preset_font_family(name) {
+            self.as_mut().set_font_family(QString::from(family));
+        }
 
         let dates = self.dates.clone();
         if dates.is_empty() || self.worker.is_none() {
@@ -2805,7 +2810,7 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
             store.record_visit(page).map_err(fail)?;
             Ok(())
         }
-        Command::SetTheme { name } => store.set_setting("theme", &name).map_err(fail),
+        Command::SetTheme { name } => theme::activate_theme(store, &name),
         Command::SetFontFamily { name } => theme::apply_font(store, &name),
         Command::SaveCustomTheme { json } => theme::save_custom(store, &json).map(|_| ()),
         Command::DeleteCustomTheme { id } => theme::delete_custom(store, &id),

@@ -26,9 +26,16 @@ Rectangle {
                     && entry.id.toLowerCase().indexOf(query) < 0) {
                 continue
             }
+            let baseName = qsTr("Light")
+            for (let baseIndex = 0; baseIndex < host.themeList.length; baseIndex++) {
+                if (host.themeList[baseIndex].id === entry.base) {
+                    baseName = host.themeList[baseIndex].name
+                    break
+                }
+            }
             const detail = entry.builtin
                     ? qsTr("Built in · %1").arg(host.densityLabel(entry.density))
-                    : qsTr("%1 based · %2").arg(entry.base === "dark" ? qsTr("Dark") : qsTr("Light"))
+                    : qsTr("%1 based · %2").arg(baseName)
                              .arg(host.densityLabel(entry.density))
             themePickerModel.append({
                 "id": entry.id,
@@ -207,6 +214,7 @@ Rectangle {
                         }
 
                         Label {
+                            objectName: "themeRowDetail"
                             width: parent.width
                             text: model.detail
                             color: theme.textFaint

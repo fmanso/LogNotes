@@ -77,11 +77,15 @@ the caret and the saved text at the mercy of a renderer.
 is still one file to back up and nothing to keep in step. The cost is that the theme is unknown until the
 store answers, so the window fades in on the first snapshot rather than appearing light and turning dark.
 Custom themes are data in the same table — the active id in `theme`, the themes themselves as one JSON
-value — and the bridge resolves them onto their light or dark base, so the palette has one source every
-surface (window, rendered HTML, diagrams, board) derives from. The built-in palettes are unchanged, a
-custom theme inherits every token it does not override, and density and the note font are theme tokens
-beside the colours; a stored theme setting that cannot be read falls back to Light in memory and is left
-as stored.
+value — and the bridge resolves them onto any built-in base: there are ten built-ins, Light and Dark
+unchanged and pixel-identical, plus eight fancy ones (Sepia, Sakura, Nord, Forest, Tokyo Night,
+Catppuccin, Rose Pine, Leonida Sunset) at Comfortable density, so the palette has one source every
+surface (window, rendered HTML, diagrams, board) derives from. A custom theme inherits every token it
+does not override from its base's table. Density is a theme token beside the colours, and so is a
+custom theme's note font; a fancy built-in instead carries a preset family that activation writes to
+the legacy `font_family` setting, where the font picker also writes under any built-in. A stored theme
+setting that cannot be read falls back to Light in memory and is left as stored, which is also what an
+older binary does with a fancy id it does not know.
 
 **Code is lexed, not parsed, and coloured by the resolved palette.** A fence's language picks one of six
 families in core's `code` module, and a lexer — not a parser — turns its body into keyword, string, comment

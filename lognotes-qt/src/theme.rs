@@ -246,6 +246,344 @@ fn dark_tokens() -> Tokens {
     }
 }
 
+/// Sepia, the fancy light built-in (Liberation Serif).
+fn sepia_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#f6efe3"),
+        panel: t("#efe5d0"),
+        rule: t("#e6d9bd"),
+        border: t("#d6c298"),
+        hover: t("#eadfc6"),
+        chip_bg: t("#eee2c8"),
+        scrim: t("#4a3a24"),
+        text: t("#2e2620"),
+        text_muted: t("#63503a"),
+        text_faint: t("#937f63"),
+        text_ghost: t("#a79473"),
+        accent: t("#9a5b2e"),
+        accent_bg: t("#f1dfc9"),
+        danger: t("#9d3b34"),
+        danger_bg: t("#f5e0da"),
+        danger_text: t("#7c2d28"),
+        success: t("#5f7248"),
+        success_bg: t("#e8ecd8"),
+        warning: t("#a8792a"),
+        warning_bg: t("#f5e8cd"),
+        marker_idle: t("#dfd0b0"),
+        on_marker: t("#ffffff"),
+        highlight: t("#eed9a8"),
+        code_keyword: t("#9a5b2e"),
+        code_string: t("#68784a"),
+        code_comment: t("#a08a68"),
+        code_number: t("#b45a28"),
+    }
+}
+
+/// Sakura, the fancy light built-in (iA Writer Duospace).
+fn sakura_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#fdf3f5"),
+        panel: t("#f9e7ed"),
+        rule: t("#f1d7e1"),
+        border: t("#e2b7c9"),
+        hover: t("#f6dfea"),
+        chip_bg: t("#fae8ef"),
+        scrim: t("#59303f"),
+        text: t("#392430"),
+        text_muted: t("#714f60"),
+        text_faint: t("#a27f91"),
+        text_ghost: t("#b596a6"),
+        accent: t("#ad3759"),
+        accent_bg: t("#f8dbe5"),
+        danger: t("#a83a3a"),
+        danger_bg: t("#f8e1e1"),
+        danger_text: t("#832e2e"),
+        success: t("#5d7d4f"),
+        success_bg: t("#e6efdc"),
+        warning: t("#ac7a2e"),
+        warning_bg: t("#f8ecd2"),
+        marker_idle: t("#efd3dd"),
+        on_marker: t("#ffffff"),
+        highlight: t("#f6d9bd"),
+        code_keyword: t("#ad3759"),
+        code_string: t("#6d8a52"),
+        code_comment: t("#ae8a9c"),
+        code_number: t("#c06a2c"),
+    }
+}
+
+/// Nord, the fancy dark built-in (Liberation Sans).
+fn nord_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#2e3440"),
+        panel: t("#3b4252"),
+        rule: t("#434c5e"),
+        border: t("#505a6e"),
+        hover: t("#434c5e"),
+        chip_bg: t("#40495c"),
+        scrim: t("#1b1f28"),
+        text: t("#d8dee9"),
+        text_muted: t("#aeb8cc"),
+        text_faint: t("#8d99b3"),
+        text_ghost: t("#7d8aa3"),
+        accent: t("#81a1c1"),
+        accent_bg: t("#3d4a63"),
+        danger: t("#bf616a"),
+        danger_bg: t("#4b3238"),
+        danger_text: t("#e2a3ab"),
+        success: t("#a3be8c"),
+        success_bg: t("#3a4633"),
+        warning: t("#ebcb8b"),
+        warning_bg: t("#4d4230"),
+        marker_idle: t("#4c566a"),
+        on_marker: t("#ffffff"),
+        highlight: t("#4c566a"),
+        code_keyword: t("#81a1c1"),
+        code_string: t("#a3be8c"),
+        code_comment: t("#7d8aa5"),
+        code_number: t("#b48ead"),
+    }
+}
+
+/// Forest, the fancy dark built-in (Noto Serif).
+fn forest_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#141f19"),
+        panel: t("#1c2a22"),
+        rule: t("#25382e"),
+        border: t("#324a3c"),
+        hover: t("#22352a"),
+        chip_bg: t("#213329"),
+        scrim: t("#050807"),
+        text: t("#dfead9"),
+        text_muted: t("#a9bda6"),
+        text_faint: t("#7f957f"),
+        text_ghost: t("#6d8570"),
+        accent: t("#9ccc8f"),
+        accent_bg: t("#274434"),
+        danger: t("#df8a76"),
+        danger_bg: t("#3f2a24"),
+        danger_text: t("#eeb0a2"),
+        success: t("#a8d08d"),
+        success_bg: t("#2c3d24"),
+        warning: t("#d9b36c"),
+        warning_bg: t("#40351f"),
+        marker_idle: t("#2b4034"),
+        on_marker: t("#ffffff"),
+        highlight: t("#4d4423"),
+        code_keyword: t("#9ccc8f"),
+        code_string: t("#d8c98a"),
+        code_comment: t("#7c9478"),
+        code_number: t("#e0a370"),
+    }
+}
+
+/// Tokyo Night, the fancy dark built-in (JetBrainsMono Nerd Font).
+fn tokyo_night_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#1a1b26"),
+        panel: t("#24283b"),
+        rule: t("#292e42"),
+        border: t("#414868"),
+        hover: t("#292e42"),
+        chip_bg: t("#24283b"),
+        scrim: t("#0e0e14"),
+        text: t("#c0caf5"),
+        text_muted: t("#a9b1d6"),
+        text_faint: t("#6f7aa8"),
+        text_ghost: t("#565f89"),
+        accent: t("#7aa2f7"),
+        accent_bg: t("#27334f"),
+        danger: t("#f7768e"),
+        danger_bg: t("#3d2733"),
+        danger_text: t("#ff9db0"),
+        success: t("#9ece6a"),
+        success_bg: t("#2f3d26"),
+        warning: t("#e0af68"),
+        warning_bg: t("#453622"),
+        marker_idle: t("#292e42"),
+        on_marker: t("#ffffff"),
+        highlight: t("#3b4261"),
+        code_keyword: t("#bb9af7"),
+        code_string: t("#9ece6a"),
+        code_comment: t("#565f89"),
+        code_number: t("#ff9e64"),
+    }
+}
+
+/// Catppuccin, the fancy dark built-in (iA Writer Mono S).
+fn catppuccin_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#1e1e2e"),
+        panel: t("#26263a"),
+        rule: t("#313244"),
+        border: t("#45475a"),
+        hover: t("#313244"),
+        chip_bg: t("#2b2b3f"),
+        scrim: t("#11111b"),
+        text: t("#cdd6f4"),
+        text_muted: t("#bac2de"),
+        text_faint: t("#a6adc8"),
+        text_ghost: t("#7f849c"),
+        accent: t("#89b4fa"),
+        accent_bg: t("#37415f"),
+        danger: t("#f38ba8"),
+        danger_bg: t("#4a2e3c"),
+        danger_text: t("#f5b3c8"),
+        success: t("#a6e3a1"),
+        success_bg: t("#2f4430"),
+        warning: t("#f9e2af"),
+        warning_bg: t("#4a3f2a"),
+        marker_idle: t("#45475a"),
+        on_marker: t("#1e1e2e"),
+        highlight: t("#45475a"),
+        code_keyword: t("#cba6f7"),
+        code_string: t("#a6e3a1"),
+        code_comment: t("#7f849c"),
+        code_number: t("#fab387"),
+    }
+}
+
+/// Rose Pine, the fancy light built-in (iA Writer Quattro S).
+fn rose_pine_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#faf4ed"),
+        panel: t("#f2e9e1"),
+        rule: t("#e9e2d8"),
+        border: t("#cecacd"),
+        hover: t("#f0e8dd"),
+        chip_bg: t("#efe8e0"),
+        scrim: t("#575279"),
+        text: t("#575279"),
+        text_muted: t("#6e6a86"),
+        text_faint: t("#9893a5"),
+        text_ghost: t("#aaa3b5"),
+        accent: t("#3a7381"),
+        accent_bg: t("#dfe9e7"),
+        danger: t("#b4637a"),
+        danger_bg: t("#f3dde2"),
+        danger_text: t("#96526a"),
+        success: t("#68866a"),
+        success_bg: t("#e3ebdd"),
+        warning: t("#a8742a"),
+        warning_bg: t("#f9ecd4"),
+        marker_idle: t("#e7e0d8"),
+        on_marker: t("#ffffff"),
+        highlight: t("#e5d9c8"),
+        code_keyword: t("#907aa9"),
+        code_string: t("#286983"),
+        code_comment: t("#9893a5"),
+        code_number: t("#c26a45"),
+    }
+}
+
+/// Leonida Sunset, the fancy dark built-in (Adwaita Sans): a neon sunset over midnight violet.
+fn leonida_sunset_tokens() -> Tokens {
+    let t = |v: &str| v.to_string();
+    Tokens {
+        page: t("#160a2b"),
+        panel: t("#241045"),
+        rule: t("#2e1657"),
+        border: t("#4a2b66"),
+        hover: t("#2c1452"),
+        chip_bg: t("#2a1250"),
+        scrim: t("#090314"),
+        text: t("#f7ecf6"),
+        text_muted: t("#d9c8e4"),
+        text_faint: t("#9b86ba"),
+        text_ghost: t("#8b7aa8"),
+        accent: t("#ff5da2"),
+        accent_bg: t("#451d66"),
+        danger: t("#ff4d6d"),
+        danger_bg: t("#4a1f33"),
+        danger_text: t("#ffa3b8"),
+        success: t("#3ddc97"),
+        success_bg: t("#14402f"),
+        warning: t("#ffd166"),
+        warning_bg: t("#4a3a17"),
+        marker_idle: t("#451d66"),
+        on_marker: t("#2b0a33"),
+        highlight: t("#571f73"),
+        code_keyword: t("#d96bff"),
+        code_string: t("#ffd166"),
+        code_comment: t("#8b7aa8"),
+        code_number: t("#ff8f4d"),
+    }
+}
+
+/// The eight fancy built-in ids in picker order: alphabetical by display name.
+pub const FANCY_BUILTIN_IDS: [&str; 8] = [
+    "catppuccin",
+    "forest",
+    "leonida-sunset",
+    "nord",
+    "rose-pine",
+    "sakura",
+    "sepia",
+    "tokyo-night",
+];
+
+/// Whether an id names one of the ten built-ins.
+pub fn is_builtin_id(id: &str) -> bool {
+    id == "light" || id == "dark" || FANCY_BUILTIN_IDS.contains(&id)
+}
+
+/// The display name of a built-in id; an unknown id reads as Light, the fallback theme.
+pub fn builtin_name(id: &str) -> &'static str {
+    match id {
+        "dark" => "Dark",
+        "sepia" => "Sepia",
+        "sakura" => "Sakura",
+        "nord" => "Nord",
+        "forest" => "Forest",
+        "tokyo-night" => "Tokyo Night",
+        "catppuccin" => "Catppuccin",
+        "rose-pine" => "Rose Pine",
+        "leonida-sunset" => "Leonida Sunset",
+        _ => "Light",
+    }
+}
+
+/// The token table of a built-in id, with Light as the fallback for an unknown id. The one place
+/// resolution and the GUI-side rebuild take a base's colours from.
+pub fn builtin_tokens(id: &str) -> Tokens {
+    match id {
+        "dark" => dark_tokens(),
+        "sepia" => sepia_tokens(),
+        "sakura" => sakura_tokens(),
+        "nord" => nord_tokens(),
+        "forest" => forest_tokens(),
+        "tokyo-night" => tokyo_night_tokens(),
+        "catppuccin" => catppuccin_tokens(),
+        "rose-pine" => rose_pine_tokens(),
+        "leonida-sunset" => leonida_sunset_tokens(),
+        _ => light_tokens(),
+    }
+}
+
+/// The preset note-font family a fancy built-in writes to the legacy setting when it is activated.
+/// Light and Dark carry none, and neither do custom themes.
+pub fn preset_font_family(id: &str) -> Option<&'static str> {
+    match id {
+        "sepia" => Some("Liberation Serif"),
+        "sakura" => Some("iA Writer Duospace"),
+        "nord" => Some("Liberation Sans"),
+        "forest" => Some("Noto Serif"),
+        "tokyo-night" => Some("JetBrainsMono Nerd Font"),
+        "catppuccin" => Some("iA Writer Mono S"),
+        "rose-pine" => Some("iA Writer Quattro S"),
+        "leonida-sunset" => Some("Adwaita Sans"),
+        _ => None,
+    }
+}
+
 /// A stored custom theme: a base plus only the tokens the user overrode.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeDef {
@@ -274,17 +612,14 @@ pub struct ResolvedTheme {
 
 impl ResolvedTheme {
     fn builtin(id: &str) -> ResolvedTheme {
-        let (name, tokens) = if id == "dark" {
-            ("Dark", dark_tokens())
-        } else {
-            ("Light", light_tokens())
-        };
         ResolvedTheme {
             id: id.to_string(),
-            name: name.to_string(),
+            name: builtin_name(id).to_string(),
             base: id.to_string(),
             builtin: true,
-            tokens,
+            tokens: builtin_tokens(id),
+            // A fancy built-in's preset font is applied on activation to the legacy setting, not
+            // carried as a token, so the font picker can still change it afterwards.
             font_family: None,
             density: "comfortable".to_string(),
             overrides: Vec::new(),
@@ -292,11 +627,7 @@ impl ResolvedTheme {
     }
 
     fn resolve(def: &ThemeDef) -> ResolvedTheme {
-        let mut tokens = if def.base == "dark" {
-            dark_tokens()
-        } else {
-            light_tokens()
-        };
+        let mut tokens = builtin_tokens(&def.base);
         for (key, value) in &def.overrides {
             tokens.set(key, value);
         }
@@ -354,8 +685,9 @@ impl ResolvedTheme {
     }
 }
 
-/// The two built-ins and every stored custom theme, with the active one resolved and any fallback
-/// named. Fallback is in-memory only: resolution never writes, so a broken stored value survives.
+/// The ten built-ins and every stored custom theme, in picker order, with the active one resolved
+/// and any fallback named. Fallback is in-memory only: resolution never writes, so a broken stored
+/// value survives.
 #[derive(Clone, Debug)]
 pub struct Bundle {
     pub themes: Vec<ResolvedTheme>,
@@ -363,12 +695,22 @@ pub struct Bundle {
     pub notice: Option<String>,
 }
 
+/// Every built-in in picker order without any custom theme: Light, Dark, then the fancy eight
+/// alphabetical by name.
+fn builtin_themes() -> Vec<ResolvedTheme> {
+    let mut themes = vec![
+        ResolvedTheme::builtin("light"),
+        ResolvedTheme::builtin("dark"),
+    ];
+    for id in FANCY_BUILTIN_IDS {
+        themes.push(ResolvedTheme::builtin(id));
+    }
+    themes
+}
+
 impl Bundle {
     pub fn builtins_only() -> Bundle {
-        let themes = vec![
-            ResolvedTheme::builtin("light"),
-            ResolvedTheme::builtin("dark"),
-        ];
+        let themes = builtin_themes();
         Bundle {
             active: themes[0].clone(),
             themes,
@@ -404,11 +746,7 @@ pub fn active_from_json(themes_json: &str, id: &str) -> ResolvedTheme {
                 .unwrap_or_default()
                 .to_string()
         };
-        let mut tokens = if text("base") == "dark" {
-            dark_tokens()
-        } else {
-            light_tokens()
-        };
+        let mut tokens = builtin_tokens(&text("base"));
         if let Some(object) = item.get("tokens").and_then(Value::as_object) {
             for (key, value) in object {
                 if let Some(hex) = value.as_str() {
@@ -452,12 +790,16 @@ pub fn resolve_bundle(store: &Store) -> Bundle {
             return bundle;
         }
     };
+    // Picker order: Light, Dark, the custom themes, then the fancy built-ins alphabetical.
     let mut themes = vec![
         ResolvedTheme::builtin("light"),
         ResolvedTheme::builtin("dark"),
     ];
     for def in &customs {
         themes.push(ResolvedTheme::resolve(def));
+    }
+    for id in FANCY_BUILTIN_IDS {
+        themes.push(ResolvedTheme::builtin(id));
     }
     let notice = match active_id.as_deref() {
         None | Some("light") => None,
@@ -502,6 +844,21 @@ pub fn effective_font_family(store: &Store, bundle: &Bundle) -> String {
         Some(family) => family.clone(),
         None => setting_text(store, "font_family").unwrap_or_default(),
     }
+}
+
+/// Activate a theme by id: record it in `theme`, and for a fancy built-in also write its preset
+/// font family to the legacy setting through [`apply_font`], the path the font picker writes.
+/// Light and Dark carry no preset, so activating them never touches the legacy setting; a custom
+/// theme's own font token keeps ruling over it.
+pub fn activate_theme(store: &mut Store, name: &str) -> Result<(), String> {
+    let name = name.trim().to_string();
+    store
+        .set_setting("theme", &name)
+        .map_err(|error| error.to_string())?;
+    if let Some(family) = preset_font_family(&name) {
+        apply_font(store, family)?;
+    }
+    Ok(())
 }
 
 /// Write a font choice where the active theme says it belongs: the legacy setting under a
@@ -556,7 +913,7 @@ fn def_from_json(value: &Value, stored: bool) -> Result<ThemeDef, String> {
             .to_string()
     };
     let id = text("id");
-    if stored && (id.is_empty() || id == "light" || id == "dark") {
+    if stored && (id.is_empty() || is_builtin_id(&id)) {
         return Err("a stored theme has a missing or built-in id".to_string());
     }
     if !id.is_empty() && !valid_id(&id) {
@@ -567,8 +924,8 @@ fn def_from_json(value: &Value, stored: bool) -> Result<ThemeDef, String> {
         return Err("a theme needs a name".to_string());
     }
     let base = text("base");
-    if base != "light" && base != "dark" {
-        return Err("a theme's base must be light or dark".to_string());
+    if !is_builtin_id(&base) {
+        return Err("a theme's base must be a built-in theme".to_string());
     }
     let density = match text("density").as_str() {
         "" => "comfortable".to_string(),
@@ -646,7 +1003,7 @@ pub fn save_custom(store: &mut Store, draft_json: &str) -> Result<String, String
     let value: Value =
         serde_json::from_str(draft_json).map_err(|error| format!("theme draft: {error}"))?;
     let mut def = def_from_json(&value, false)?;
-    if def.id == "light" || def.id == "dark" {
+    if is_builtin_id(&def.id) {
         return Err("the built-in themes cannot be overwritten".to_string());
     }
     let resolved = ResolvedTheme::resolve(&def);
@@ -684,7 +1041,7 @@ pub fn save_custom(store: &mut Store, draft_json: &str) -> Result<String, String
 /// Delete one custom theme. Deleting the active theme falls back to Light by writing the well
 /// understood `light` id; built-ins cannot be deleted.
 pub fn delete_custom(store: &mut Store, id: &str) -> Result<(), String> {
-    if id == "light" || id == "dark" {
+    if is_builtin_id(id) {
         return Err("the built-in themes cannot be deleted".to_string());
     }
     let mut customs = parse_customs(setting_text(store, CUSTOM_THEMES_KEY).as_deref())?;
@@ -776,6 +1133,71 @@ mod tests {
         assert_eq!(dark.tokens.text, "#e6e3dc");
         assert_eq!(dark.tokens.accent, "#8fb6e8");
         assert_eq!(dark.tokens.highlight, "#4a3f28");
+        // Every other role is pinned too: one changed hex in Light or Dark fails here.
+        let expected_light: [(&str, &str); 27] = [
+            ("page", "#faf9f7"),
+            ("panel", "#f2efe9"),
+            ("rule", "#ece7de"),
+            ("border", "#ddd8ce"),
+            ("hover", "#ece7de"),
+            ("chipBg", "#eeeae2"),
+            ("scrim", "#3c3223"),
+            ("text", "#242424"),
+            ("textMuted", "#5b5b5b"),
+            ("textFaint", "#8a857c"),
+            ("textGhost", "#a39c90"),
+            ("accent", "#3a6ea5"),
+            ("accentBg", "#e8eff7"),
+            ("danger", "#a4443c"),
+            ("dangerBg", "#f7e6e4"),
+            ("dangerText", "#7a3a3a"),
+            ("success", "#4a7c59"),
+            ("successBg", "#e4f0e7"),
+            ("warning", "#b07d3a"),
+            ("warningBg", "#f5ebd9"),
+            ("markerIdle", "#e4e0d8"),
+            ("onMarker", "#ffffff"),
+            ("highlight", "#f3e6c8"),
+            ("codeKeyword", "#3a6ea5"),
+            ("codeString", "#4a7c59"),
+            ("codeComment", "#a39c90"),
+            ("codeNumber", "#a4443c"),
+        ];
+        for (key, hex) in expected_light {
+            assert_eq!(light.tokens.get(key), hex, "Light {key}");
+        }
+        let expected_dark: [(&str, &str); 27] = [
+            ("page", "#17181a"),
+            ("panel", "#1f2124"),
+            ("rule", "#2c2f33"),
+            ("border", "#34383d"),
+            ("hover", "#26292d"),
+            ("chipBg", "#25282c"),
+            ("scrim", "#000000"),
+            ("text", "#e6e3dc"),
+            ("textMuted", "#b8b2a6"),
+            ("textFaint", "#a39c90"),
+            ("textGhost", "#8f8a80"),
+            ("accent", "#8fb6e8"),
+            ("accentBg", "#253347"),
+            ("danger", "#e0948a"),
+            ("dangerBg", "#3d2624"),
+            ("dangerText", "#e8b0a8"),
+            ("success", "#8fc79c"),
+            ("successBg", "#223829"),
+            ("warning", "#d8b076"),
+            ("warningBg", "#3b3020"),
+            ("markerIdle", "#3a3f45"),
+            ("onMarker", "#ffffff"),
+            ("highlight", "#4a3f28"),
+            ("codeKeyword", "#8fb6e8"),
+            ("codeString", "#8fc79c"),
+            ("codeComment", "#8f8a80"),
+            ("codeNumber", "#e0948a"),
+        ];
+        for (key, hex) in expected_dark {
+            assert_eq!(dark.tokens.get(key), hex, "Dark {key}");
+        }
         // The ink the built-ins render with is the ink they rendered with before.
         let ink = dark.ink();
         assert_eq!(ink.link, "#8fb6e8");
@@ -807,11 +1229,14 @@ mod tests {
         let mut store = store_with(None, None);
         let draft = r##"{"id":"light","name":"Hijack","base":"light","tokens":{}}"##;
         assert!(save_custom(&mut store, draft).is_err());
+        let fancy_draft = r##"{"id":"nord","name":"Hijack","base":"nord","tokens":{}}"##;
+        assert!(save_custom(&mut store, fancy_draft).is_err());
         assert!(delete_custom(&mut store, "dark").is_err());
+        assert!(delete_custom(&mut store, "sepia").is_err());
         let bundle = resolve_bundle(&store);
         assert_eq!(
             bundle.themes.len(),
-            2,
+            10,
             "only the built-ins were ever stored"
         );
         assert!(bundle.themes.iter().all(|theme| theme.builtin));
@@ -970,6 +1395,188 @@ mod tests {
         // Resolving again gives the same fallback: no error, no half-applied list.
         let again = resolve_bundle(&store);
         assert_eq!(again.active.id, "light");
-        assert_eq!(again.themes.len(), 2);
+        assert_eq!(again.themes.len(), 10);
+    }
+
+    // Scenario: custom-themes / The palette has one source in the bridge / Fancy built-ins are complete and readable
+    #[test]
+    fn fancy_palettes_are_complete_and_readable() {
+        let fancy: [(&str, bool); 8] = [
+            ("sepia", false),
+            ("sakura", false),
+            ("nord", true),
+            ("forest", true),
+            ("tokyo-night", true),
+            ("catppuccin", true),
+            ("rose-pine", false),
+            ("leonida-sunset", true),
+        ];
+        for (id, dark) in fancy {
+            let theme = ResolvedTheme::builtin(id);
+            assert_eq!(theme.is_dark(), dark, "{id} isDark");
+            assert_eq!(theme.density, "comfortable", "{id} density");
+            for key in TOKEN_KEYS {
+                let hex = theme.tokens.get(key);
+                assert_eq!(
+                    normalize_hex(hex).as_deref(),
+                    Some(hex),
+                    "{id} {key} is a valid hex colour"
+                );
+            }
+            let text_ratio = contrast_ratio(&theme.tokens.text, &theme.tokens.page);
+            assert!(text_ratio >= 4.5, "{id} text on page is {text_ratio:.2}");
+            let accent_ratio = contrast_ratio(&theme.tokens.accent, &theme.tokens.page);
+            assert!(
+                accent_ratio >= 4.5,
+                "{id} accent on page is {accent_ratio:.2}"
+            );
+        }
+        // The GUI-side rebuild takes the same table, with Light for an unknown id.
+        let rebuilt = active_from_json(&builtins_json(), "nord");
+        assert_eq!(rebuilt.tokens.page, "#2e3440");
+        assert_eq!(builtin_tokens("no-such-builtin"), light_tokens());
+        assert_eq!(builtin_tokens("nord"), nord_tokens());
+    }
+
+    // Scenario: custom-themes / The note font can live inside a theme / Activating Tokyo Night writes its preset font
+    #[test]
+    fn activating_a_fancy_theme_writes_only_its_preset_font() {
+        let presets: [(&str, &str); 8] = [
+            ("sepia", "Liberation Serif"),
+            ("sakura", "iA Writer Duospace"),
+            ("nord", "Liberation Sans"),
+            ("forest", "Noto Serif"),
+            ("tokyo-night", "JetBrainsMono Nerd Font"),
+            ("catppuccin", "iA Writer Mono S"),
+            ("rose-pine", "iA Writer Quattro S"),
+            ("leonida-sunset", "Adwaita Sans"),
+        ];
+        let mut store = store_with(None, None);
+        for (id, family) in presets {
+            activate_theme(&mut store, id).expect("activate a fancy built-in");
+            assert_eq!(
+                setting_text(&store, "theme").as_deref(),
+                Some(id),
+                "{id} is the active id"
+            );
+            assert_eq!(
+                setting_text(&store, "font_family").as_deref(),
+                Some(family),
+                "{id} writes its preset font"
+            );
+            let bundle = resolve_bundle(&store);
+            assert_eq!(
+                effective_font_family(&store, &bundle),
+                family,
+                "{id} notes take its preset family"
+            );
+        }
+        // Light and Dark carry no preset: activating either leaves the legacy setting alone.
+        for id in ["light", "dark"] {
+            store
+                .set_setting("font_family", "Sentinel Sans")
+                .expect("the sentinel");
+            activate_theme(&mut store, id).expect("activate a plain built-in");
+            assert_eq!(
+                setting_text(&store, "font_family").as_deref(),
+                Some("Sentinel Sans"),
+                "activating {id} never touches the legacy setting"
+            );
+        }
+    }
+
+    // Scenario: custom-themes / The note font can live inside a theme / Activating Tokyo Night writes its preset font
+    // Scenario: custom-themes / The note font can live inside a theme / The font picker can change a fancy theme's font after activation
+    // Scenario: custom-themes / The note font can live inside a theme / Activating Light does not erase the written font
+    #[test]
+    fn tokyo_night_activation_picker_change_and_light() {
+        let mut store = store_with(None, None);
+        store
+            .set_setting("font_family", "Before Sans")
+            .expect("the prior font");
+        activate_theme(&mut store, "tokyo-night").expect("activate Tokyo Night");
+        assert_eq!(
+            setting_text(&store, "font_family").as_deref(),
+            Some("JetBrainsMono Nerd Font")
+        );
+        let bundle = resolve_bundle(&store);
+        assert_eq!(
+            effective_font_family(&store, &bundle),
+            "JetBrainsMono Nerd Font",
+            "the notes change family on activation"
+        );
+        // The picker writes the legacy setting under any built-in, fancy included.
+        apply_font(&mut store, "Picked Face").expect("pick a font under Tokyo Night");
+        assert_eq!(
+            setting_text(&store, "font_family").as_deref(),
+            Some("Picked Face"),
+            "the picked font sticks without reactivating"
+        );
+        let bundle = resolve_bundle(&store);
+        assert_eq!(effective_font_family(&store, &bundle), "Picked Face");
+        // Reactivating reapplies the preset.
+        activate_theme(&mut store, "tokyo-night").expect("reactivate Tokyo Night");
+        assert_eq!(
+            setting_text(&store, "font_family").as_deref(),
+            Some("JetBrainsMono Nerd Font")
+        );
+        // Light has no preset and does not erase what Tokyo Night wrote.
+        activate_theme(&mut store, "light").expect("activate Light");
+        assert_eq!(
+            setting_text(&store, "font_family").as_deref(),
+            Some("JetBrainsMono Nerd Font"),
+            "activating Light keeps the written font"
+        );
+    }
+
+    // Scenario: custom-themes / A theme is data with a base and inherited tokens / A custom theme inherits from a fancy built-in
+    #[test]
+    fn a_custom_theme_inherits_from_nord() {
+        let mut store = store_with(None, None);
+        save_custom(
+            &mut store,
+            r##"{"id":"mine","name":"Mine","base":"nord","tokens":{"accent":"#ff0000"}}"##,
+        )
+        .expect("a Nord-based draft saves");
+        store.set_setting("theme", "mine").expect("activate");
+        let bundle = resolve_bundle(&store);
+        assert_eq!(bundle.active.id, "mine");
+        assert_eq!(bundle.active.base, "nord");
+        assert_eq!(bundle.active.tokens.accent, "#ff0000");
+        assert_eq!(bundle.active.tokens.page, "#2e3440", "page inherits Nord");
+        assert_eq!(bundle.active.tokens.text, "#d8dee9", "text inherits Nord");
+        assert!(bundle.active.is_dark(), "a Nord-based custom is dark");
+        assert!(bundle.notice.is_none());
+    }
+
+    // Scenario: custom-themes / Choosing and editing themes in the window / Picker lists custom themes before the fancy built-ins
+    #[test]
+    fn the_bundle_lists_customs_before_the_fancy_built_ins() {
+        let store = store_with(
+            Some("light"),
+            Some(r##"[{"id":"mine","name":"Mine","base":"nord","tokens":{}}]"##),
+        );
+        let bundle = resolve_bundle(&store);
+        let ids: Vec<&str> = bundle
+            .themes
+            .iter()
+            .map(|theme| theme.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "light",
+                "dark",
+                "mine",
+                "catppuccin",
+                "forest",
+                "leonida-sunset",
+                "nord",
+                "rose-pine",
+                "sakura",
+                "sepia",
+                "tokyo-night",
+            ]
+        );
     }
 }

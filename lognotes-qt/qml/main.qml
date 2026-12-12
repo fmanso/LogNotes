@@ -48,7 +48,7 @@ ApplicationWindow {
     // window closes: the process exits before the timer fires.
     property var unsaved: ({})
 
-    // Every theme the bridge resolved, built-ins first. The palette's single source is the
+    // Every theme the bridge resolved, in picker order. The palette's single source is the
     // bridge: Theme.qml binds the active entry's tokens and QML hardcodes no hex.
     property var themeList: []
     property var activeTheme: ({})
