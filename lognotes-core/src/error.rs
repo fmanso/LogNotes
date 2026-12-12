@@ -37,6 +37,9 @@ pub enum Error {
     #[error("a journal day cannot become a board")]
     BoardOnJournal,
 
+    #[error("a board cannot hold blocks: {0}")]
+    BlockOnBoard(String),
+
     #[error("that page is not a board")]
     NotABoard,
 

@@ -116,10 +116,10 @@ refused while another block links to the page.
 - **WHEN** a block still contains `[[Auth flow]]` and the user tries to delete the board
 - **THEN** the deletion is refused and the message names the remaining references
 
-#### Scenario: Cards on another board
+#### Scenario: Cards are not page links
 
-- **WHEN** a board page is deleted while another board has a block card for one of its blocks
-- **THEN** the deletion is allowed, the other board keeps its card, and the card shows `Missing block`
+- **WHEN** a board is deleted while another board's document holds a card to a block on a plain page
+- **THEN** the deletion is allowed, the other board keeps its card, and the card still reads its block
 
 #### Scenario: Journal day
 

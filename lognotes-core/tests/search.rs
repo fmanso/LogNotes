@@ -1,9 +1,38 @@
 //! The quick switcher's query: pages by name first, then blocks by their text.
 
+use std::path::PathBuf;
+
 use lognotes_core::Store;
 
 fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
+}
+
+fn temp_database(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lognotes-search-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a directory");
+    dir.join("lognotes.db")
+}
+
+/// Pre-U2 data could have a block on a board page. The store refuses to create that state now, so the
+/// fixture writes the block first and then the board row with raw SQL: that is what an old graph holds.
+fn legacy_board_with_block(name: &str, content: &str) -> (PathBuf, i64, i64) {
+    let path = temp_database(name);
+    let (page, block) = {
+        let mut store = Store::open(&path).expect("a store");
+        let page = store.ensure_page(name).expect("a page");
+        let block = store.insert_block(page, None, content).expect("a block");
+        (page, block)
+    };
+    let conn = rusqlite::Connection::open(&path).expect("a raw connection");
+    conn.execute(
+        "INSERT INTO board (page_id, background, created_at, updated_at)
+         VALUES (?1, 'grid', ?2, ?2)",
+        rusqlite::params![page, "2026-12-12T00:00:00Z"],
+    )
+    .expect("a legacy board row");
+    (path, page, block)
 }
 
 fn write(store: &mut Store, day: &str, content: &str) -> i64 {
@@ -197,4 +226,35 @@ fn query_punctuation_cannot_break_the_search() {
             "query {query:?} was refused"
         );
     }
+}
+
+// Scenario: note-storage / A board page cannot hold blocks / Search over a board
+#[test]
+fn a_legacy_block_on_a_board_is_not_in_block_search_or_the_total() {
+    let (path, _page, _block) = legacy_board_with_block("Board Legacy", "legacy text on a board");
+    let mut store = Store::open(&path).expect("the legacy graph");
+
+    let found = store.search("legacy", 5, 20).expect("store.search");
+
+    assert!(
+        found.pages.iter().any(|page| page.name == "Board Legacy"),
+        "the board is still a page you can find and open"
+    );
+    assert!(
+        found.blocks.is_empty(),
+        "a board's legacy block is not a block hit"
+    );
+    assert_eq!(found.total, 1, "the total counts the page, not the block");
+
+    let plain = store.ensure_page("Plain").expect("a page");
+    let block = store
+        .insert_block(plain, None, "legacy text on a plain page")
+        .expect("a block");
+    let found = store.search("legacy", 5, 20).expect("store.search");
+    assert_eq!(found.blocks.len(), 1);
+    assert_eq!(found.blocks[0].block.id, block);
+    assert_eq!(found.total, 2, "the page plus the plain page's block");
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(path.parent().expect("a folder"));
 }

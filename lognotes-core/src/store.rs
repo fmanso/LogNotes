@@ -1077,6 +1077,7 @@ impl Store {
              JOIN block b ON b.id = f.rowid
              JOIN page p ON p.id = b.page_id
              WHERE block_fts MATCH ?1
+               AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)
              ORDER BY bm25(block_fts)
              LIMIT ?2",
         )?;
@@ -1102,7 +1103,11 @@ impl Store {
                 |row| row.get(0),
             )?;
             let block_total: i64 = self.conn.query_row(
-                "SELECT COUNT(*) FROM block_fts WHERE block_fts MATCH ?1",
+                "SELECT COUNT(*) FROM block_fts
+                 JOIN block b ON b.id = block_fts.rowid
+                 JOIN page p ON p.id = b.page_id
+                 WHERE block_fts MATCH ?1
+                   AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)",
                 params![fts_query],
                 |row| row.get(0),
             )?;
@@ -1539,6 +1544,11 @@ impl Store {
                 "a project must be a named page, not a journal day".to_string(),
             ));
         }
+        if read_board(&self.conn, page.id)?.is_some() {
+            return Err(Error::InvalidConsolidation(
+                "a project cannot be a board".to_string(),
+            ));
+        }
         if let Some(since) = since {
             ensure_date(since)?;
         }
@@ -1637,6 +1647,11 @@ impl Store {
         if page.kind != PageKind::Page {
             return Err(Error::InvalidConsolidation(
                 "a project must be a named page, not a journal day".to_string(),
+            ));
+        }
+        if read_board(&self.conn, page.id)?.is_some() {
+            return Err(Error::InvalidConsolidation(
+                "a project cannot be a board".to_string(),
             ));
         }
 
@@ -2632,6 +2647,17 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
             })
         }
         Action::Insert { record } => {
+            if read_board(conn, record.page_id)?.is_some() {
+                let page_name: String = conn
+                    .query_row(
+                        "SELECT name FROM page WHERE id = ?1",
+                        [record.page_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or(Error::NotFound(record.page_id))?;
+                return Err(Error::BlockOnBoard(page_name));
+            }
             insert_row(conn, record)?;
             reindex(conn, record.id)?;
             Ok(Action::Delete {

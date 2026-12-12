@@ -5339,17 +5339,20 @@ pub fn run_navigation() -> ! {
     driver::settle();
     driver::wait_ms(300);
     // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
+    // Scenario: link-authoring / A link to a board opens its canvas / A link to a board
     check(
-        "a board link opens its canvas with no view switch",
+        "a board link opens its canvas with no view switch and adds no block",
         view() == "board"
             && page() == "Board Trip"
+            && page_blocks(&root, "Board Trip").is_empty()
             && !driver::visible(&QString::from("outlineButton"))
             && !driver::visible(&QString::from("boardButton"))
             && driver::visible(&QString::from("boardBlockButton")),
         format!(
-            "view={} page={} outline={} board={} add={}",
+            "view={} page={} blocks={:?} outline={} board={} add={}",
             view(),
             page(),
+            page_blocks(&root, "Board Trip"),
             driver::visible(&QString::from("outlineButton")),
             driver::visible(&QString::from("boardButton")),
             driver::visible(&QString::from("boardBlockButton"))

@@ -32,6 +32,29 @@ When the local Windows database does not exist but a graph exists under `%APPDAT
 - **WHEN** both the roaming and local paths hold a database
 - **THEN** the app uses the local one and leaves the roaming copy untouched
 
+### Requirement: A board page cannot hold blocks
+
+A page that has a row in `board` SHALL NOT accept a new block. The insert SHALL be refused with
+`BlockOnBoard` naming the page and SHALL leave no block row. Deleting a block that pre-U2 data left behind
+SHALL still work, and undo SHALL restore it. Block search SHALL omit blocks whose page is a board, and the
+result total SHALL not count them, so Ctrl+K and the board's block picker agree with the list. A board SHALL
+remain findable as a page.
+
+#### Scenario: Insert on a board
+
+- **WHEN** a block insert names a page that has a board row
+- **THEN** it is refused with `BlockOnBoard` naming the page and no block row is written
+
+#### Scenario: Legacy block delete and undo
+
+- **WHEN** pre-U2 data has a block on a board page and the user deletes it
+- **THEN** the delete succeeds and one undo restores the block
+
+#### Scenario: Search over a board
+
+- **WHEN** a legacy block lives on a board page
+- **THEN** the block is absent from block search and the total, while the board is still found as a page
+
 ### Requirement: Schema upgrades are atomic
 Each schema version step and its `user_version` update SHALL commit in one transaction, so a failed step leaves the database at the previous version and still usable.
 

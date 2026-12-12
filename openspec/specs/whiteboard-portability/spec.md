@@ -8,22 +8,17 @@ ignores.
 
 ## Requirements
 
-### Requirement: Export keeps a board's own blocks and marks the page
+### Requirement: Export marks a board page and writes its document
 
-Exporting a graph SHALL write a board page's own blocks as normal Markdown, SHALL write a `whiteboard:: true`
-marker on the page, and SHALL write the board's Excalidraw document beside it. The document SHALL carry the
-shapes, arrows, text, sticky notes, and block cards.
+Exporting a graph SHALL write a `whiteboard:: true` marker on a board page and SHALL write the board's
+Excalidraw document beside it. A board page holds no blocks, so its page file carries no bullets. The
+document SHALL carry the shapes, arrows, text, sticky notes, and block cards.
 
 #### Scenario: Export a board
 
 - **WHEN** the user exports a graph that contains a board named `Auth flow`
-- **THEN** `pages/Auth flow.md` carries the marker and the page's own blocks, and `boards/Auth flow.excalidraw`
+- **THEN** `pages/Auth flow.md` carries the marker and no blocks, and `boards/Auth flow.excalidraw`
   carries the canvas document
-
-#### Scenario: No board blocks
-
-- **WHEN** a board page has no blocks of its own
-- **THEN** the page file carries only the marker and the board document still exports
 
 #### Scenario: Portal source is on another page
 
@@ -64,9 +59,9 @@ stay a page.
 
 ### Requirement: Import preserves board-only canvas data
 
-Importing a board page SHALL replace its document with the imported one and SHALL leave the page's blocks
-handling to the normal import. A block card whose block id is not in the imported graph SHALL show `Missing
-block` and offer Relink or Remove. The drawing itself SHALL survive.
+Importing a board page SHALL replace its document with the imported one. A block card whose block id is not
+in the imported graph SHALL show `Missing block` and offer Relink or Remove. The drawing itself SHALL
+survive.
 
 #### Scenario: Re-import a board
 

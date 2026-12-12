@@ -203,49 +203,15 @@ fn an_unreadable_page_stops_before_anything_is_written() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Names that are paths
-// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Board document
-// Scenario: whiteboard-portability / Export keeps a board's own blocks and marks the page / Export a board
-#[test]
-fn a_board_exports_its_blocks_and_its_canvas_file() {
-    let dir = temp("lognotes-board-export");
-    let mut store = Store::open_in_memory().expect("a store");
-    let board = store.create_board("Auth flow").expect("a board");
-    let login = store
-        .insert_block(board.id, None, "Login")
-        .expect("a block");
-    let _ = login;
-    let document = r#"{"type":"excalidraw","version":2,"elements":[{"id":"card","type":"embeddable"}],"appState":{}}"#;
-    store
-        .save_board_document(board.id, document)
-        .expect("a document");
-
-    export_markdown(&store, &dir).expect("an export");
-    let text = std::fs::read_to_string(dir.join("pages/Auth flow.md")).expect("the page file");
-    assert!(
-        text.starts_with("whiteboard:: true\n"),
-        "the marker: {text:?}"
-    );
-    assert!(text.contains("- Login"), "the page's own block: {text:?}");
-    assert!(
-        !text.contains("elements"),
-        "the canvas is not in the page file"
-    );
-    assert_eq!(
-        std::fs::read_to_string(dir.join("boards/Auth flow.excalidraw")).expect("the canvas"),
-        document
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / Board document
 // Scenario: whiteboard-portability / Import recognises a board marker before parsing bullets / Marked page
 #[test]
 fn a_marked_page_imports_as_a_board_without_automatic_cards() {
+    // U3 owns rejecting a board file that carries bullets, with the file name in the message. For U2
+    // the file names no blocks, so the marker still creates the board and its empty document.
     let dir = folder(
         "lognotes-board-import",
-        &[("Auth flow", "whiteboard:: true\n\n- Login\n- Token\n")],
+        &[("Auth flow", "whiteboard:: true\n")],
     );
     let mut store = Store::open_in_memory().expect("a store");
     import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
@@ -254,11 +220,14 @@ fn a_marked_page_imports_as_a_board_without_automatic_cards() {
         .board_by_name("Auth flow")
         .expect("a lookup")
         .expect("a board");
-    assert_eq!(contents(&store, "Auth flow"), ["Login", "Token"]);
+    assert!(
+        store.page_blocks(board.page_id).expect("blocks").is_empty(),
+        "the board has no blocks"
+    );
     assert_eq!(
         board.document,
         lognotes_core::EMPTY_DOCUMENT,
-        "the outline does not become cards"
+        "no block becomes a card automatically"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -322,18 +291,19 @@ fn a_board_document_travels_beside_the_page_markdown() {
     assert!(file.exists(), "the canvas is written beside the page");
     assert_eq!(std::fs::read_to_string(&file).expect("the file"), document);
 
-    std::fs::write(
-        dir.join("pages/Auth flow.md"),
-        "whiteboard:: true\n\n- Login again\n",
-    )
-    .expect("a changed board file");
+    // U3 owns rejecting a board file that carries bullets; U2 keeps the document round trip.
+    std::fs::write(dir.join("pages/Auth flow.md"), "whiteboard:: true\n")
+        .expect("a marker-only board file");
     import_markdown(&mut store, &dir, ImportMode::Merge).expect("a re-import");
 
     assert_eq!(
         store.board_document(board.id).expect("the document"),
         document
     );
-    assert_eq!(contents(&store, "Auth flow"), ["Login again"]);
+    assert!(
+        store.page_blocks(board.id).expect("blocks").is_empty(),
+        "a board imports no blocks"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -342,11 +312,8 @@ fn a_board_document_travels_beside_the_page_markdown() {
 fn a_marked_page_without_a_document_becomes_an_empty_board() {
     let dir = temp("lognotes-board-empty-document");
     std::fs::create_dir_all(dir.join("pages")).expect("pages");
-    std::fs::write(
-        dir.join("pages/Auth flow.md"),
-        "whiteboard:: true\n\n- a note\n",
-    )
-    .expect("a page");
+    // U3 owns a marked file that carries bullets; U2 keeps the no-document case to its document.
+    std::fs::write(dir.join("pages/Auth flow.md"), "whiteboard:: true\n").expect("a page");
     let mut store = Store::open_in_memory().expect("a store");
 
     import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
@@ -355,6 +322,7 @@ fn a_marked_page_without_a_document_becomes_an_empty_board() {
         .expect("a lookup")
         .expect("a board");
     assert_eq!(board.document, lognotes_core::EMPTY_DOCUMENT);
+    assert!(store.page_blocks(board.page_id).expect("blocks").is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -406,8 +374,10 @@ fn a_page_name_that_looks_like_a_path_survives_the_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Export keeps a board's own blocks and marks the page / No board blocks
+// Scenario: whiteboard-portability / Export marks a board page and writes its document / Export a board
 // Scenario: whiteboard-portability / Board documents travel beside the Markdown / File name
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Board document
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Names that are paths
 #[test]
 fn a_board_with_no_blocks_still_exports_its_document_under_an_escaped_name() {
     let dir = temp("lognotes-board-no-blocks");
@@ -429,7 +399,7 @@ fn a_board_with_no_blocks_still_exports_its_document_under_an_escaped_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Export keeps a board's own blocks and marks the page / Portal source is on another page
+// Scenario: whiteboard-portability / Export marks a board page and writes its document / Portal source is on another page
 #[test]
 fn a_card_to_another_page_exports_the_source_once() {
     let dir = temp("lognotes-board-card-export");

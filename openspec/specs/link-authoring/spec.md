@@ -116,6 +116,14 @@ The candidate names SHALL be selected by a named query in core, not by a filter 
 - **WHEN** the completion opens with no query
 - **THEN** the most recently opened names come first, then the never-opened ones by name
 
+### Requirement: A link to a board opens its canvas
+A `[[link]]` that names a board SHALL open the board's canvas and SHALL NOT add a block to it. A board page
+holds no blocks.
+
+#### Scenario: A link to a board
+- **WHEN** the user follows a `[[link]]` that names a board
+- **THEN** the board's canvas opens and the board has no blocks
+
 ### Requirement: Completion follows the current graph
 The names offered SHALL come from the same snapshot as the blocks, so a page created, renamed, or deleted since the last edit is reflected without reopening the app.
 

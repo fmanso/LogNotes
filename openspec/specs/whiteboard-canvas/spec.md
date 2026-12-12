@@ -44,8 +44,9 @@ creating a second row.
 
 Opening a board SHALL show the shared page header above an embedded Excalidraw canvas with the stored
 document: the header shows the page's name, star, page menu and, on a board, the add-block command. It
-SHALL NOT offer a view switch, and a board SHALL NOT show blocks. The canvas SHALL load offline from a
-local bundle. Blocks appear on the canvas only as block cards.
+SHALL NOT offer a view switch. A board page SHALL hold no blocks: a block insert SHALL be refused with a
+message, and a block that legacy data left behind SHALL still be readable and deletable. The canvas SHALL
+load offline from a local bundle. Blocks appear on the canvas only as block cards.
 
 #### Scenario: Open a board
 
@@ -58,10 +59,15 @@ local bundle. Blocks appear on the canvas only as block cards.
 - **THEN** its header shows the name, star and page menu beside Block + and shows no Outline or Board
   button
 
-#### Scenario: Blocks are not placed on the canvas
+#### Scenario: A board cannot hold blocks
 
-- **WHEN** a board page has blocks
-- **THEN** they remain ordinary blocks of that page and are not placed on the canvas automatically
+- **WHEN** a block insert names a page that has a board row
+- **THEN** the insert is refused with a message and no block is written
+
+#### Scenario: Legacy block delete
+
+- **WHEN** pre-U2 data has a block on a board page and the user deletes it
+- **THEN** the delete succeeds, and one undo restores the block
 
 #### Scenario: Add a block from the header
 
