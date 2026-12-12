@@ -29,7 +29,7 @@ Popup {
     background: Rectangle {
         color: theme.page
         border.color: theme.border
-        radius: 8
+        radius: theme.dvalue(8)
     }
 
     function sameDay(a, b) {
@@ -112,7 +112,7 @@ Popup {
         id: popupContent
         objectName: "datePopupContent"
         focus: true
-        spacing: 10
+        spacing: theme.dvalue(10)
         width: 252
 
         Keys.onPressed: (event) => {
@@ -139,14 +139,14 @@ Popup {
 
         Row {
             width: parent.width
-            spacing: 6
+            spacing: theme.dvalue(6)
 
             QuietButton {
                 text: "\u2039"
                 width: 28
                 height: 28
-                leftPadding: 0
-                rightPadding: 0
+                leftPadding: theme.dvalue(0)
+                rightPadding: theme.dvalue(0)
                 Accessible.name: qsTr("Previous month")
                 onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
                                                           datePopup.monthAnchor.getMonth() - 1, 1)
@@ -158,7 +158,7 @@ Popup {
                 horizontalAlignment: Text.AlignHCenter
                 anchors.verticalCenter: parent.verticalCenter
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: theme.scaled(13)
                 font.bold: true
             }
 
@@ -166,8 +166,8 @@ Popup {
                 text: "\u203a"
                 width: 28
                 height: 28
-                leftPadding: 0
-                rightPadding: 0
+                leftPadding: theme.dvalue(0)
+                rightPadding: theme.dvalue(0)
                 Accessible.name: qsTr("Next month")
                 onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
                                                           datePopup.monthAnchor.getMonth() + 1, 1)
@@ -183,7 +183,7 @@ Popup {
                     height: 22
                     text: modelData
                     color: theme.textFaint
-                    font.pixelSize: 11
+                    font.pixelSize: theme.scaled(11)
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -202,7 +202,7 @@ Popup {
                     objectName: "dateCell"
                     width: 36
                     height: 32
-                    radius: 6
+                    radius: theme.dvalue(6)
                     property date day: datePopup.cellDate(index)
                     property bool inMonth: day.getMonth() === datePopup.monthAnchor.getMonth()
                     property bool isPicked: datePopup.sameDay(day, datePopup.picked)
@@ -224,7 +224,7 @@ Popup {
                         color: dayCell.isPicked
                                ? theme.page
                                : (dayCell.inMonth ? theme.text : theme.textGhost)
-                        font.pixelSize: 13
+                        font.pixelSize: theme.scaled(13)
                         font.bold: dayCell.isPicked || dayCell.isToday
                     }
 
@@ -253,11 +253,11 @@ Popup {
         Label {
             text: qsTr("Picked: %1").arg(Qt.formatDate(datePopup.picked, "ddd, MMM d, yyyy"))
             color: theme.textMuted
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
         }
 
         Row {
-            spacing: 6
+            spacing: theme.dvalue(6)
             anchors.right: parent.right
 
             QuietButton {

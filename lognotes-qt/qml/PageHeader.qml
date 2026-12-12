@@ -26,7 +26,7 @@ Rectangle {
         text: journal.page_name
         color: theme.text
         font.family: host.noteFont
-        font.pixelSize: 22
+        font.pixelSize: theme.scaled(22)
         font.bold: true
         elide: Text.ElideRight
     }
@@ -61,7 +61,7 @@ Rectangle {
 
         Rectangle {
             anchors.fill: parent
-            radius: 6
+            radius: theme.dvalue(6)
             color: "transparent"
             border.width: favouriteStar.activeFocus ? 2 : 0
             border.color: theme.accent
@@ -71,7 +71,7 @@ Rectangle {
             anchors.centerIn: parent
             text: journal.page_favourite ? "\u2605" : "\u2606"
             color: journal.page_favourite ? theme.warning : theme.textGhost
-            font.pixelSize: 18
+            font.pixelSize: theme.scaled(18)
         }
 
         MouseArea {

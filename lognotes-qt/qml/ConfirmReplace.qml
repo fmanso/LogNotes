@@ -16,13 +16,13 @@ ThemedDialogBase {
 
     contentItem: Column {
         width: 380
-        spacing: 12
+        spacing: theme.dvalue(12)
 
         Label {
             width: parent.width
             text: qsTr("That folder already holds notes with the same kind of names. Exporting will replace them. Board cards are local references and may show Missing block when imported into a different graph; the drawing itself travels in boards/.")
             color: theme.text
-            font.pixelSize: 13
+            font.pixelSize: theme.scaled(13)
             wrapMode: Text.WordWrap
         }
 
@@ -39,7 +39,7 @@ ThemedDialogBase {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: theme.dvalue(8)
 
                 QuietButton {
                     objectName: "cancelExport"

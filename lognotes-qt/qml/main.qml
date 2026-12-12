@@ -23,7 +23,7 @@ ApplicationWindow {
     // Since Qt 6.9 an ApplicationWindow insets its content by the window's safe-area margins, and on
     // Windows `ExpandedClientAreaHint` reports the title bar height as one. The bar below *is* the title
     // bar, so without this its 48 DIP start 31 DIP down and the window colour shows as an empty strip.
-    topPadding: 0
+    topPadding: theme.dvalue(0)
 
     readonly property bool customChrome: Qt.platform.os === "windows"
     flags: root.customChrome
@@ -48,18 +48,92 @@ ApplicationWindow {
     // window closes: the process exits before the timer fires.
     property var unsaved: ({})
 
-    // Every colour in the window, in one place and keyed by theme: a third theme would be another table
-    // of these roles, not a sweep through the file.
+    // Every theme the bridge resolved, built-ins first. The palette's single source is the
+    // bridge: Theme.qml binds the active entry's tokens and QML hardcodes no hex.
+    property var themeList: []
+    property var activeTheme: ({})
+    // Derived in the bridge from the page token's luminance; feeds the Windows frame and the
+    // board's light/dark enum.
+    readonly property bool darkTheme: activeTheme.isDark === true
+    readonly property real densityFactor: activeTheme.densityFactor || 1
+    property bool themePickerOpen: false
+    // The theme editor's font token travels through the root because the font picker is
+    // instantiated here while the editor lives in SettingsPage.qml.
+    property bool fontPickForTheme: false
+    property var themeEditorFont: null
+
     Theme {
         id: theme
+        tokens: root.activeTheme.tokens || ({})
+        densityFactor: root.densityFactor
         darkTheme: root.darkTheme
     }
     readonly property var appTheme: theme
     readonly property var appJournal: journal
+    readonly property var fontDialogItem: fontDialog
     property alias searchField: topBar.field
     property alias searchFieldBox: topBar.fieldBox
-    // The theme the store remembered, or light until it says otherwise.
-    property bool darkTheme: journal.theme === "dark"
+
+    function refreshThemes() {
+        let list = []
+        try {
+            list = JSON.parse(journal.themes || "[]")
+        } catch (error) {
+            list = []
+        }
+        root.themeList = list
+        root.refreshActiveTheme()
+    }
+
+    function refreshActiveTheme() {
+        let found = null
+        for (let index = 0; index < root.themeList.length && !found; index++) {
+            if (root.themeList[index].id === journal.theme) {
+                found = root.themeList[index]
+            }
+        }
+        if (!found) {
+            for (let index = 0; index < root.themeList.length && !found; index++) {
+                if (root.themeList[index].id === "light") {
+                    found = root.themeList[index]
+                }
+            }
+        }
+        root.activeTheme = found || ({})
+    }
+
+    function densityLabel(density) {
+        if (density === "compact") return qsTr("Compact")
+        if (density === "spacious") return qsTr("Spacious")
+        return qsTr("Comfortable")
+    }
+
+    function openThemePicker() {
+        root.themePickerOpen = true
+        themePicker.openPicker()
+    }
+
+    function toggleThemePicker() {
+        if (root.themePickerOpen) {
+            root.themePickerOpen = false
+        } else {
+            root.openThemePicker()
+        }
+    }
+
+    function openThemeEditor(id) {
+        settingsPage.openEditor(id)
+    }
+
+    function openThemeEditorNew() {
+        settingsPage.openEditorNew()
+    }
+
+    // The board's theme is the resolved palette plus isDark, not an id: the canvas colours new
+    // cards from the palette itself and needs only the enum from isDark.
+    function boardThemeObject() {
+        return { "palette": root.activeTheme.tokens || {}, "isDark": root.darkTheme }
+    }
     // A property change cannot deliver the first value, so the reveal covers a store that answers
     // light: without it DWM keeps the frame it picked from the system palette at creation.
     onDarkThemeChanged: journal.apply_window_theme(root.darkTheme)
@@ -674,6 +748,14 @@ ApplicationWindow {
     Connections {
         target: journal
 
+        function onThemesChanged() {
+            root.refreshThemes()
+        }
+
+        function onThemeChanged() {
+            root.refreshActiveTheme()
+        }
+
         function onReadyChanged() {
             // The ready path reveals in `onRevisionChanged`, after the column has been filled; only the
             // failure path has no snapshot to wait for.
@@ -1026,6 +1108,16 @@ ApplicationWindow {
         sequences: ["Ctrl+Shift+R"]
         context: Shortcut.WindowShortcut
         onActivated: root.toggleRemoteDay()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+T"]
+        context: Shortcut.WindowShortcut
+        onActivated: {
+            if (root.claimShortcutAction()) {
+                root.toggleThemePicker()
+            }
+        }
     }
 
     Shortcut {
@@ -1899,6 +1991,13 @@ ApplicationWindow {
         anchors.left: parent.left
     }
 
+    ThemePicker {
+        id: themePicker
+        host: root
+        theme: appTheme
+        journal: appJournal
+    }
+
     SearchPanel {
         id: searchPanel
         host: root
@@ -1954,7 +2053,7 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.margins: 28
         model: journal
-        spacing: 3
+        spacing: theme.dvalue(3)
         clip: true
         // The results view has no editor to hold the caret, so the list takes the focus while it is
         // showing and Esc leaves from here. A window shortcut would need the window to be active.

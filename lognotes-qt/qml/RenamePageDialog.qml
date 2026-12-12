@@ -32,7 +32,7 @@ ThemedDialogBase {
 
     contentItem: Column {
         width: 380
-        spacing: 12
+        spacing: theme.dvalue(12)
 
         QuietField {
             id: renamePageField
@@ -56,7 +56,7 @@ ThemedDialogBase {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: theme.dvalue(8)
 
                 QuietButton {
                     objectName: "cancelRenamePage"

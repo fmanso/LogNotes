@@ -553,6 +553,7 @@ fn a_remote_day_exports_the_marker_and_comes_back_remote() {
 }
 
 // Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is not remote
+// Scenario: markdown-portability / Remote days travel in the Markdown / Export a non-remote day
 #[test]
 fn a_journal_file_without_the_marker_imports_as_not_remote() {
     let dir = temp("lognotes-remote-absent");
@@ -566,6 +567,12 @@ fn a_journal_file_without_the_marker_imports_as_not_remote() {
     assert!(
         !store.remote_on("2026-11-02").expect("the flag"),
         "a file without the marker wins and clears the flag"
+    );
+    export_markdown(&store, &dir).expect("an export");
+    let text = std::fs::read_to_string(dir.join("journals/2026_11_02.md")).expect("the file");
+    assert!(
+        !text.contains("remote-work"),
+        "a non-remote day's file carries no remote-work line: {text:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -25,7 +25,7 @@ ThemedDialogBase {
         id: shortcutsHelpContent
         objectName: "shortcutsContent"
         width: 532
-        spacing: 10
+        spacing: theme.dvalue(10)
         focus: true
 
         Keys.onEscapePressed: shortcutsHelpDialog.close()
@@ -34,7 +34,7 @@ ThemedDialogBase {
             width: parent.width
             text: qsTr("Esc closes this help and returns focus to where it was.")
             color: theme.textMuted
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
             wrapMode: Text.WordWrap
         }
 
@@ -57,6 +57,7 @@ ThemedDialogBase {
                     ["Ctrl+Enter", qsTr("Cycle the block marker")],
                     ["Ctrl+Shift+S", qsTr("Schedule the current block (the block being edited, or the current block row)")],
                     ["Ctrl+Shift+R", qsTr("Toggle remote for the day in view")],
+                    ["Ctrl+Shift+T", qsTr("Theme picker")],
                     ["Tab / Shift+Tab", qsTr("Indent / outdent the block")],
                     ["Backspace in an empty block", qsTr("Delete the empty block")],
                     ["Up / Down at a block edge", qsTr("Move to the previous / next block")],
@@ -77,17 +78,17 @@ ThemedDialogBase {
 
             delegate: Column {
                 width: shortcutsHelpContent.width
-                spacing: 5
+                spacing: theme.dvalue(5)
 
                 Label {
                     objectName: "shortcutsGroup"
                     text: modelData.title
                     color: theme.textGhost
-                    font.pixelSize: 10
+                    font.pixelSize: theme.scaled(10)
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 0.6
                     font.bold: true
-                    topPadding: 6
+                    topPadding: theme.dvalue(6)
                 }
 
                 Repeater {
@@ -95,14 +96,14 @@ ThemedDialogBase {
 
                     delegate: Row {
                         width: shortcutsHelpContent.width
-                        spacing: 10
+                        spacing: theme.dvalue(10)
 
                         Label {
                             objectName: "shortcutsKey"
                             width: 196
                             text: modelData[0]
                             color: theme.text
-                            font.pixelSize: 13
+                            font.pixelSize: theme.scaled(13)
                             font.bold: true
                             elide: Text.ElideRight
                         }
@@ -112,7 +113,7 @@ ThemedDialogBase {
                             width: shortcutsHelpContent.width - 206
                             text: modelData[1]
                             color: theme.textMuted
-                            font.pixelSize: 12
+                            font.pixelSize: theme.scaled(12)
                             wrapMode: Text.WordWrap
                         }
                     }
@@ -127,7 +128,7 @@ ThemedDialogBase {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: theme.dvalue(8)
 
                 QuietButton {
                     objectName: "closeShortcutsHelp"

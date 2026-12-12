@@ -27,12 +27,12 @@ Popup {
     background: Rectangle {
         color: theme.page
         border.color: theme.border
-        radius: 6
+        radius: theme.dvalue(6)
     }
 
     contentItem: Column {
         width: 148
-        spacing: 2
+        spacing: theme.dvalue(2)
 
         Keys.onEscapePressed: (event) => {
             pageMenu.close()

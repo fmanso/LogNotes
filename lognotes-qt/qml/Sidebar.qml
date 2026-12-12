@@ -56,7 +56,7 @@ Rectangle {
         anchors.topMargin: 10
         anchors.leftMargin: 10
         anchors.rightMargin: 10
-        spacing: 2
+        spacing: theme.dvalue(2)
 
         QuietButton {
             objectName: "journalButton"
@@ -72,14 +72,14 @@ Rectangle {
             id: historyButtons
             width: parent.width
             height: 28
-            spacing: 2
+            spacing: theme.dvalue(2)
 
             QuietButton {
                 objectName: "backButton"
                 width: (historyButtons.width - historyButtons.spacing) / 2
                 height: 28
-                leftPadding: 4
-                rightPadding: 4
+                leftPadding: theme.dvalue(4)
+                rightPadding: theme.dvalue(4)
                 activeFocusOnTab: true
                 text: qsTr("Back")
                 enabled: host.canGoBack
@@ -93,8 +93,8 @@ Rectangle {
                 objectName: "forwardButton"
                 width: (historyButtons.width - historyButtons.spacing) / 2
                 height: 28
-                leftPadding: 4
-                rightPadding: 4
+                leftPadding: theme.dvalue(4)
+                rightPadding: theme.dvalue(4)
                 activeFocusOnTab: true
                 text: qsTr("Forward")
                 enabled: host.canGoForward
@@ -165,16 +165,16 @@ Rectangle {
         Column {
             id: sidebarColumn
             width: parent.width
-            spacing: 2
+            spacing: theme.dvalue(2)
 
             Label {
                 visible: host.sidebarFavourites.length === 0 && host.sidebarRecent.length === 0
                 width: parent.width - 12
                 x: 6
-                topPadding: 6
+                topPadding: theme.dvalue(6)
                 text: qsTr("Pages you open or star will appear here.")
                 color: theme.textGhost
-                font.pixelSize: 11
+                font.pixelSize: theme.scaled(11)
                 wrapMode: Text.WordWrap
             }
 
@@ -182,12 +182,12 @@ Rectangle {
                 visible: host.sidebarFavourites.length > 0
                 text: qsTr("Favourites")
                 color: theme.textGhost
-                font.pixelSize: 10
+                font.pixelSize: theme.scaled(10)
                 font.capitalization: Font.AllUppercase
                 font.letterSpacing: 0.6
-                leftPadding: 6
-                topPadding: 2
-                bottomPadding: 2
+                leftPadding: theme.dvalue(6)
+                topPadding: theme.dvalue(2)
+                bottomPadding: theme.dvalue(2)
             }
 
             Repeater {
@@ -238,7 +238,7 @@ Rectangle {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 5
+                        radius: theme.dvalue(5)
                         color: parent.isActive || parent.hovered ? theme.hover : "transparent"
                         border.width: favouriteRow.activeFocus ? 2 : 0
                         border.color: theme.accent
@@ -249,7 +249,7 @@ Rectangle {
                         visible: parent.isActive
                         width: 2
                         height: 14
-                        radius: 1
+                        radius: theme.dvalue(1)
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         color: theme.accent
@@ -261,7 +261,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\u2605"
                         color: theme.warning
-                        font.pixelSize: 10
+                        font.pixelSize: theme.scaled(10)
                     }
 
                     Label {
@@ -272,7 +272,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData
                         color: theme.text
-                        font.pixelSize: 12
+                        font.pixelSize: theme.scaled(12)
                         font.bold: parent.isActive
                         elide: Text.ElideRight
                     }
@@ -284,7 +284,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: favouriteRow.isBoard ? "▦" : ""
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: theme.scaled(10)
                         Accessible.ignored: true
                     }
 
@@ -306,12 +306,12 @@ Rectangle {
                 visible: host.sidebarRecent.length > 0
                 text: qsTr("Recent")
                 color: theme.textGhost
-                font.pixelSize: 10
+                font.pixelSize: theme.scaled(10)
                 font.capitalization: Font.AllUppercase
                 font.letterSpacing: 0.6
-                leftPadding: 6
-                topPadding: 12
-                bottomPadding: 2
+                leftPadding: theme.dvalue(6)
+                topPadding: theme.dvalue(12)
+                bottomPadding: theme.dvalue(2)
             }
 
             Repeater {
@@ -362,7 +362,7 @@ Rectangle {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 5
+                        radius: theme.dvalue(5)
                         color: parent.isActive || parent.hovered ? theme.hover : "transparent"
                         border.width: recentRow.activeFocus ? 2 : 0
                         border.color: theme.accent
@@ -373,7 +373,7 @@ Rectangle {
                         visible: parent.isActive
                         width: 2
                         height: 14
-                        radius: 1
+                        radius: theme.dvalue(1)
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         color: theme.accent
@@ -387,7 +387,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData
                         color: theme.text
-                        font.pixelSize: 12
+                        font.pixelSize: theme.scaled(12)
                         font.bold: parent.isActive
                         elide: Text.ElideRight
                     }
@@ -399,7 +399,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: recentRow.isBoard ? "▦" : ""
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: theme.scaled(10)
                         Accessible.ignored: true
                     }
 
@@ -440,14 +440,15 @@ Rectangle {
             objectName: "themeButton"
             anchors.left: parent.left
             anchors.leftMargin: 10
+            anchors.right: parent.right
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            width: 28
             height: 28
             activeFocusOnTab: true
-            text: host.darkTheme ? qsTr("\u2600") : qsTr("\u263e")
-            Accessible.name: host.darkTheme ? qsTr("Switch to light theme")
-                                            : qsTr("Switch to dark theme")
-            onClicked: journal.apply_theme(host.darkTheme ? "light" : "dark")
+            text: (host.darkTheme ? qsTr("\u2600") : qsTr("\u263e")) + "  "
+                  + (host.activeTheme.name || qsTr("Light"))
+            Accessible.name: qsTr("Theme: %1").arg(host.activeTheme.name || qsTr("Light"))
+            onClicked: host.toggleThemePicker()
         }
     }
 }

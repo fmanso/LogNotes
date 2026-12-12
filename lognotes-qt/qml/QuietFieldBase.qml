@@ -10,14 +10,14 @@ TextField {
     placeholderTextColor: theme.textGhost
     selectionColor: theme.accent
     selectedTextColor: theme.page
-    leftPadding: 10
-    rightPadding: 10
-    topPadding: 7
-    bottomPadding: 7
+    leftPadding: theme.dvalue(10)
+    rightPadding: theme.dvalue(10)
+    topPadding: theme.dvalue(7)
+    bottomPadding: theme.dvalue(7)
 
     background: Rectangle {
         color: theme.page
         border.color: control.activeFocus ? theme.accent : theme.border
-        radius: 6
+        radius: theme.dvalue(6)
     }
 }

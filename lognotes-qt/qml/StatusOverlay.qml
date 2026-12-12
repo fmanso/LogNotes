@@ -23,13 +23,13 @@ Rectangle {
 
     Column {
         anchors.centerIn: parent
-        spacing: 14
+        spacing: theme.dvalue(14)
         width: Math.min(parent.width - 80, 620)
 
         Label {
             text: qsTr("LogNotes could not open its database.")
             color: theme.text
-            font.pixelSize: 18
+            font.pixelSize: theme.scaled(18)
             font.bold: true
         }
 
@@ -48,7 +48,7 @@ Rectangle {
         }
 
         Row {
-            spacing: 10
+            spacing: theme.dvalue(10)
 
             QuietButton {
                 objectName: "restoreBackupFromError"
@@ -85,18 +85,18 @@ Label {
     anchors.bottom: parent.bottom
     anchors.right: parent.right
     anchors.margins: 14
-    leftPadding: 12
-    rightPadding: 12
-    topPadding: 8
-    bottomPadding: 8
+    leftPadding: theme.dvalue(12)
+    rightPadding: theme.dvalue(12)
+    topPadding: theme.dvalue(8)
+    bottomPadding: theme.dvalue(8)
     text: journal.note
     color: theme.textMuted
-    font.pixelSize: 12
+    font.pixelSize: theme.scaled(12)
     wrapMode: Text.WordWrap
     background: Rectangle {
         color: theme.panel
         border.color: theme.border
-        radius: 6
+        radius: theme.dvalue(6)
     }
 }
 }

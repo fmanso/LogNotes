@@ -30,7 +30,7 @@ Popup {
     background: Rectangle {
         color: theme.page
         border.color: theme.border
-        radius: 8
+        radius: theme.dvalue(8)
     }
 
     onClosed: host.closeSlash()
@@ -39,7 +39,7 @@ Popup {
         id: slashColumn
         objectName: "slashMenu"
         width: parent.width
-        spacing: 1
+        spacing: theme.dvalue(1)
 
         Repeater {
             model: host.slashItems
@@ -48,7 +48,7 @@ Popup {
                 objectName: "slashRow"
                 width: slashColumn.width
                 height: 27
-                radius: 6
+                radius: theme.dvalue(6)
                 color: index === host.slashSelected ? theme.hover : "transparent"
 
                 Accessible.role: Accessible.ListItem
@@ -58,7 +58,7 @@ Popup {
                 Label {
                     text: modelData.name
                     color: theme.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.scaled(13)
                     font.bold: true
                     width: 120
                     elide: Text.ElideRight
@@ -70,7 +70,7 @@ Popup {
                 Label {
                     text: modelData.description
                     color: theme.textFaint
-                    font.pixelSize: 12
+                    font.pixelSize: theme.scaled(12)
                     elide: Text.ElideRight
                     anchors.left: parent.left
                     anchors.leftMargin: 136

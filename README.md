@@ -41,9 +41,11 @@ diagrams — and the block you are typing in stays plain text.
   field) lists the shortcuts.
 - **A shell you can work from.** The top bar keeps the wordmark, sidebar toggle, and search; Windows adds
   its window controls. The sidebar pins Journal, Back, Forward, New board, Go to date, and Settings above
-  scrollable Favourites and Recent, with the theme toggle at its foot. Named pages share a header with the
+  scrollable Favourites and Recent, with the active theme's name at its foot opening the theme picker. Named pages share a header with the
   title, star, page menu, and Outline/Board switch. Boards also have Block +. Settings → About names the
-  build version and platform. The note font and the note text size (12–24) are remembered too.
+  build version and platform. The note font and the note text size (12–24) are remembered too, and themes carry
+  their own colours, font, and density: Settings → Appearance → Theme duplicates Light or Dark into a
+  custom theme (`Ctrl+Shift+T` opens the picker anywhere).
 - **A shell you can work from the keyboard.** Every custom control has a written accessible name and a
   role: the star, the page menu, the marker and fold controls, the Outline/Board switch, the sidebar rows,
   the date cells and the window controls. The star, page menu, view switch and pinned sidebar controls are

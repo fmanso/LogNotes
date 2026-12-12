@@ -55,8 +55,8 @@ Rectangle {
         text: host.sidebarOpen ? qsTr("\u2039") : qsTr("\u203a")
         width: 28
         height: 28
-        leftPadding: 0
-        rightPadding: 0
+        leftPadding: theme.dvalue(0)
+        rightPadding: theme.dvalue(0)
         Accessible.name: host.sidebarOpen ? qsTr("Hide sidebar") : qsTr("Show sidebar")
         onClicked: host.sidebarOpen = !host.sidebarOpen
     }
@@ -68,7 +68,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         text: qsTr("LogNotes")
         color: theme.text
-        font.pixelSize: 14
+        font.pixelSize: theme.scaled(14)
         font.bold: true
     }
 
@@ -77,7 +77,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: host.customChrome
-        spacing: 0
+        spacing: theme.dvalue(0)
 
         WindowControl {
             objectName: "minimizeButton"
@@ -108,7 +108,7 @@ Rectangle {
         anchors.rightMargin: 14
         anchors.verticalCenter: parent.verticalCenter
         height: 28
-        radius: 14
+        radius: theme.dvalue(14)
         color: theme.page
         border.color: searchField.activeFocus ? theme.accent : theme.border
         clip: true
@@ -121,7 +121,7 @@ Rectangle {
             anchors.rightMargin: 12
             verticalAlignment: TextInput.AlignVCenter
             color: theme.text
-            font.pixelSize: 13
+            font.pixelSize: theme.scaled(13)
             selectByMouse: true
             activeFocusOnTab: true
             Accessible.role: Accessible.EditableText
@@ -166,7 +166,7 @@ Rectangle {
             visible: searchField.text === ""
             text: qsTr("Search pages and notes…")
             color: theme.textGhost
-            font.pixelSize: 13
+            font.pixelSize: theme.scaled(13)
         }
     }
 }

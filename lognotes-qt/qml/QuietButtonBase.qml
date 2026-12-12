@@ -23,10 +23,10 @@ Button {
     }
     Accessible.name: control.text
     opacity: enabled ? 1 : 0.45
-    leftPadding: 12
-    rightPadding: 12
-    topPadding: 6
-    bottomPadding: 6
+    leftPadding: theme.dvalue(12)
+    rightPadding: theme.dvalue(12)
+    topPadding: theme.dvalue(6)
+    bottomPadding: theme.dvalue(6)
     implicitHeight: Math.max(28, contentItem.implicitHeight + topPadding + bottomPadding)
     background: Rectangle {
         color: control.variant === "primary"
@@ -42,7 +42,7 @@ Button {
                          ? theme.accent
                          : (control.variant === "danger" ? theme.danger : theme.border))
         border.width: control.activeFocus ? 2 : 1
-        radius: 6
+        radius: theme.dvalue(6)
     }
     contentItem: Label {
         text: control.text
@@ -51,7 +51,7 @@ Button {
                : (control.variant === "danger"
                   ? (control.hovered ? theme.page : theme.danger)
                   : theme.text)
-        font.pixelSize: 13
+        font.pixelSize: theme.scaled(13)
         font.bold: control.variant === "primary" || control.variant === "danger" || control.variant === "active"
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter

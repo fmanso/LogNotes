@@ -9,27 +9,27 @@ Dialog {
     property Theme theme
     anchors.centerIn: Overlay.overlay
     modal: true
-    topPadding: 8
-    bottomPadding: 14
-    leftPadding: 14
-    rightPadding: 14
+    topPadding: theme.dvalue(8)
+    bottomPadding: theme.dvalue(14)
+    leftPadding: theme.dvalue(14)
+    rightPadding: theme.dvalue(14)
 
     background: Rectangle {
         color: theme.page
         border.color: theme.border
-        radius: 8
+        radius: theme.dvalue(8)
     }
 
     header: Label {
         visible: control.title !== ""
         text: control.title
         color: theme.text
-        font.pixelSize: 14
+        font.pixelSize: theme.scaled(14)
         font.bold: true
-        topPadding: 12
-        bottomPadding: 4
-        leftPadding: 14
-        rightPadding: 14
+        topPadding: theme.dvalue(12)
+        bottomPadding: theme.dvalue(4)
+        leftPadding: theme.dvalue(14)
+        rightPadding: theme.dvalue(14)
     }
 
     Overlay.modal: Rectangle {

@@ -82,7 +82,6 @@ export function createBlockElement(
   y: number,
   theme: Theme,
 ): ExcalidrawEmbeddableElement {
-  const dark = theme === "dark";
   return {
     id: nextElementId(),
     type: "embeddable",
@@ -91,8 +90,10 @@ export function createBlockElement(
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
     angle: 0,
-    strokeColor: dark ? "#3c4049" : "#d9dde3",
-    backgroundColor: dark ? "#23262d" : "#ffffff",
+    // New cards take their colours from the active palette. Cards already saved in a document
+    // keep the colours they were created with; nothing here recolours them.
+    strokeColor: theme.palette.border,
+    backgroundColor: theme.palette.panel,
     fillStyle: "solid",
     strokeWidth: 1,
     strokeStyle: "solid",

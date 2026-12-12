@@ -53,6 +53,8 @@ mod ffi {
         fn lognotes_scroll_to_end() -> bool;
         #[rust_name = "scroll_y"]
         fn lognotes_scroll_y(name: &QString) -> f64;
+        #[rust_name = "scroll_named"]
+        fn lognotes_scroll_named(name: &QString, y: f64) -> bool;
         #[rust_name = "close_window"]
         fn lognotes_close() -> bool;
         #[rust_name = "journal_property"]
@@ -119,6 +121,7 @@ pub mod key {
     pub const K: i32 = 0x4B;
     pub const B: i32 = 0x42;
     pub const R: i32 = 0x52;
+    pub const T: i32 = 0x54;
     pub const SLASH: i32 = 0x2F;
     pub const PERIOD: i32 = 0x2E;
     pub const QUESTION: i32 = 0x3F;

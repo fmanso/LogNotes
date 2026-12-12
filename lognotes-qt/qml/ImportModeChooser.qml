@@ -16,13 +16,13 @@ ThemedDialogBase {
 
     contentItem: Column {
         width: 412
-        spacing: 12
+        spacing: theme.dvalue(12)
 
         Label {
             width: parent.width
             text: qsTr("Merge replaces the pages and days this folder names and leaves the rest alone. Replace all clears every block first, so pages the folder does not name become empty.")
             color: theme.text
-            font.pixelSize: 13
+            font.pixelSize: theme.scaled(13)
             wrapMode: Text.WordWrap
         }
 
@@ -39,7 +39,7 @@ ThemedDialogBase {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: theme.dvalue(8)
 
                 QuietButton {
                     objectName: "importCancel"

@@ -24,13 +24,13 @@ Rectangle {
     }
     color: theme.page
     border.color: theme.border
-    radius: 10
+    radius: theme.dvalue(10)
     clip: true
 
     Column {
         id: body
         width: parent.width
-        spacing: 0
+        spacing: theme.dvalue(0)
 
         ListView {
             id: searchList
@@ -69,7 +69,7 @@ Rectangle {
                     verticalAlignment: Text.AlignBottom
                     text: model.kind === "page" ? qsTr("Pages") : qsTr("Blocks")
                     color: theme.textFaint
-                    font.pixelSize: 10
+                    font.pixelSize: theme.scaled(10)
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 0.4
                 }
@@ -95,7 +95,7 @@ Rectangle {
                         text: model.title
                         textFormat: model.kind === "block" ? Text.RichText : Text.PlainText
                         color: theme.text
-                        font.pixelSize: 14
+                        font.pixelSize: theme.scaled(14)
                         elide: Text.ElideRight
                     }
 
@@ -108,7 +108,7 @@ Rectangle {
                         visible: model.kind === "page" && host.isBoardName(model.title)
                         text: visible ? "▦" : ""
                         color: theme.textGhost
-                        font.pixelSize: 10
+                        font.pixelSize: theme.scaled(10)
                         Accessible.ignored: true
                     }
 
@@ -119,7 +119,7 @@ Rectangle {
                         anchors.rightMargin: 14
                         text: model.kind === "page" ? qsTr("page") : host.searchWhere(model)
                         color: theme.textFaint
-                        font.pixelSize: 12
+                        font.pixelSize: theme.scaled(12)
                     }
 
                     MouseArea {
@@ -136,11 +136,11 @@ Rectangle {
             visible: host.searchMessage !== ""
             width: parent.width - 28
             x: 14
-            topPadding: 10
-            bottomPadding: 12
+            topPadding: theme.dvalue(10)
+            bottomPadding: theme.dvalue(12)
             text: host.searchMessage
             color: theme.dangerText
-            font.pixelSize: 13
+            font.pixelSize: theme.scaled(13)
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
         }
 
@@ -148,11 +148,11 @@ Rectangle {
             visible: host.searchMessage === "" && hits.count > 0
             width: parent.width - 28
             x: 14
-            topPadding: 8
-            bottomPadding: 10
+            topPadding: theme.dvalue(8)
+            bottomPadding: theme.dvalue(10)
             text: qsTr("↑↓ to move · Enter to open · Esc to close")
             color: theme.textGhost
-            font.pixelSize: 11
+            font.pixelSize: theme.scaled(11)
         }
     }
 }

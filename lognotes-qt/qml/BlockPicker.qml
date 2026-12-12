@@ -50,7 +50,7 @@ Dialog {
     onClosed: journal.board_clear_pick()
 
     contentItem: Column {
-        spacing: 12
+        spacing: theme.dvalue(12)
 
         TextField {
             id: pickerField

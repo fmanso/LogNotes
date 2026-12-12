@@ -6,9 +6,11 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import {
+  LIGHT_THEME,
   connectBridge,
   parseBlockMap,
   parseDocument,
+  parseTheme,
   type Bridge,
   type ParsedDocument,
   type Theme,
@@ -41,7 +43,7 @@ class BoardController {
   private readonly bridgePromise: Promise<Bridge>;
   private readonly pending: Array<(api: ExcalidrawImperativeAPI) => void> = [];
   private snapshot: ControllerState = { status: "idle" };
-  private theme: Theme = "light";
+  private theme: Theme = LIGHT_THEME;
   private api: ExcalidrawImperativeAPI | null = null;
   private initialized = false;
   private fatal = false;
@@ -65,7 +67,7 @@ class BoardController {
 
   isInitialized = (): boolean => this.initialized;
 
-  init = (documentJson: string, theme: string): void => {
+  init = (documentJson: string, theme: unknown): void => {
     if (this.fatal) {
       return;
     }
@@ -107,10 +109,15 @@ class BoardController {
     this.requestBlocks(blockIdsOf(document.elements), true);
   };
 
-  setTheme = (theme: string): void => {
-    const next: Theme = theme === "dark" ? "dark" : "light";
+  setTheme = (theme: unknown): void => {
+    const next = parseTheme(theme);
     this.applyTheme(next);
-    if (this.snapshot.status === "ready" && this.snapshot.theme !== next) {
+    if (
+      this.snapshot.status === "ready" &&
+      (this.snapshot.theme.isDark !== next.isDark ||
+        JSON.stringify(this.snapshot.theme.palette) !==
+          JSON.stringify(next.palette))
+    ) {
       this.snapshot = { ...this.snapshot, theme: next };
       this.emit();
     }
@@ -250,9 +257,9 @@ class BoardController {
     }
   }
 
-  private applyTheme(theme: string): void {
-    this.theme = theme === "dark" ? "dark" : "light";
-    document.documentElement.dataset.theme = this.theme;
+  private applyTheme(theme: Theme): void {
+    this.theme = theme;
+    document.documentElement.dataset.theme = theme.isDark ? "dark" : "light";
   }
 
   private withApi(operation: (api: ExcalidrawImperativeAPI) => void): void {

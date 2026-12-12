@@ -23,7 +23,7 @@ WebEngineView {
             return
         }
         const document = JSON.stringify(journal.board)
-        const theme = JSON.stringify(journal.theme)
+        const theme = JSON.stringify(host.boardThemeObject())
         if (!blockWeb.initialized) {
             blockWeb.initialized = true
             blockWeb.runJavaScript("window.lognotesInit(" + document + "," + theme + ")")
@@ -63,7 +63,13 @@ WebEngineView {
 
         function onThemeChanged() {
             if (blockWeb.loaded && blockWeb.initialized) {
-                blockWeb.runJavaScript("window.lognotesTheme(" + JSON.stringify(journal.theme) + ")")
+                blockWeb.runJavaScript("window.lognotesTheme(" + JSON.stringify(host.boardThemeObject()) + ")")
+            }
+        }
+
+        function onThemesChanged() {
+            if (blockWeb.loaded && blockWeb.initialized) {
+                blockWeb.runJavaScript("window.lognotesTheme(" + JSON.stringify(host.boardThemeObject()) + ")")
             }
         }
 

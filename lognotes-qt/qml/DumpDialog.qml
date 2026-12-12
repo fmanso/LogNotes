@@ -130,7 +130,7 @@ ThemedDialogBase {
     contentItem: Column {
         id: dumpContent
         width: 532
-        spacing: 10
+        spacing: theme.dvalue(10)
         focus: true
 
         Keys.onEscapePressed: dumpDialog.reject()
@@ -157,13 +157,13 @@ ThemedDialogBase {
 
         Column {
             width: parent.width
-            spacing: 10
+            spacing: theme.dvalue(10)
             visible: host.dumpState.pending
 
             Label {
                 text: qsTr("Sorting…")
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: theme.scaled(13)
             }
 
             Item {
@@ -182,7 +182,7 @@ ThemedDialogBase {
 
         Column {
             width: parent.width
-            spacing: 8
+            spacing: theme.dvalue(8)
             visible: host.dumpState.sheet !== null
 
             ListView {
@@ -226,7 +226,7 @@ ThemedDialogBase {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 16
                         height: 16
-                        radius: 3
+                        radius: theme.dvalue(3)
                         color: host.dumpChecked[index] ? theme.accent : "transparent"
                         border.color: host.dumpChecked[index] ? theme.accent : theme.border
 
@@ -240,7 +240,7 @@ ThemedDialogBase {
                             visible: host.dumpChecked[index]
                             text: "\u2713"
                             color: theme.page
-                            font.pixelSize: 11
+                            font.pixelSize: theme.scaled(11)
                         }
                     }
 
@@ -261,7 +261,7 @@ ThemedDialogBase {
                         id: dumpLine
                         x: dumpCheck.x + 24
                         width: parent.width - x - 8
-                        spacing: 8
+                        spacing: theme.dvalue(8)
                         anchors.verticalCenter: parent.verticalCenter
 
                         Label {
@@ -270,7 +270,7 @@ ThemedDialogBase {
                                    - (dumpSchedule.visible ? dumpSchedule.width + dumpLine.spacing : 0)
                             text: model.text
                             color: theme.text
-                            font.pixelSize: 13
+                            font.pixelSize: theme.scaled(13)
                             elide: Text.ElideRight
                         }
 
@@ -280,7 +280,7 @@ ThemedDialogBase {
                             width: 40
                             text: model.marker
                             color: theme.accent
-                            font.pixelSize: 11
+                            font.pixelSize: theme.scaled(11)
                             font.bold: true
                         }
 
@@ -290,7 +290,7 @@ ThemedDialogBase {
                             width: 82
                             text: model.scheduled
                             color: theme.textMuted
-                            font.pixelSize: 11
+                            font.pixelSize: theme.scaled(11)
                         }
                     }
                 }
@@ -308,13 +308,13 @@ ThemedDialogBase {
                           .arg(dumpDialog.selectionCount())
                           .arg(dumpModel.count)
                     color: theme.textMuted
-                    font.pixelSize: 12
+                    font.pixelSize: theme.scaled(12)
                 }
 
                 Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                    spacing: theme.dvalue(8)
 
                     QuietButton {
                         objectName: "dumpCancel"
@@ -335,7 +335,7 @@ ThemedDialogBase {
 
         Column {
             width: parent.width
-            spacing: 10
+            spacing: theme.dvalue(10)
             visible: host.dumpState.error !== "" || !host.dumpReady
 
             Label {
@@ -344,7 +344,7 @@ ThemedDialogBase {
                       ? host.dumpState.error
                       : host.dumpHint
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: theme.scaled(13)
                 wrapMode: Text.WordWrap
             }
 
@@ -357,7 +357,7 @@ ThemedDialogBase {
                 selectByMouse: true
                 text: host.dumpState.raw
                 color: theme.textMuted
-                font.pixelSize: 12
+                font.pixelSize: theme.scaled(12)
                 wrapMode: TextEdit.Wrap
             }
 

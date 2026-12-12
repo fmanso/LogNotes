@@ -97,6 +97,10 @@ bool lognotes_window_expands_client_area();
 // The vertical scroll offset of a named Flickable, for asserting that a load did not move it.
 double lognotes_scroll_y(const QString& name);
 
+// Sets a named Flickable's vertical scroll offset, so a step can reach a control the settings
+// column has scrolled past. Synthetic wheel events do not reach Qt Quick here.
+bool lognotes_scroll_named(const QString& name, double y);
+
 // Whether the journal model reports itself ready.
 bool lognotes_journal_ready();
 

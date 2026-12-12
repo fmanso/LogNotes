@@ -30,6 +30,7 @@ fn main() {
         "qml/PageHeader.qml",
         "qml/RemoteStrip.qml",
         "qml/BoardView.qml",
+        "qml/ThemePicker.qml",
         "qml/BlockRow.qml",
     ]))
     .qt_module("Quick")

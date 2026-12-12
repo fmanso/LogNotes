@@ -28,7 +28,7 @@ Popup {
     background: Rectangle {
         color: theme.page
         border.color: theme.border
-        radius: 8
+        radius: theme.dvalue(8)
     }
 
     onClosed: {
@@ -41,14 +41,14 @@ Popup {
 
     Column {
         width: parent.width
-        spacing: 1
+        spacing: theme.dvalue(1)
 
         Rectangle {
             objectName: "linkCreateRow"
             visible: host.linkCreateName !== ""
             width: linkMenu.width - 10
             height: 27
-            radius: 6
+            radius: theme.dvalue(6)
             color: host.linkCreateName !== "" && host.linkSelected === 0
                    ? theme.hover : "transparent"
 
@@ -65,7 +65,7 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 text: qsTr("Create page “%1”").arg(host.linkCreateName)
                 color: theme.text
-                font.pixelSize: 13
+                font.pixelSize: theme.scaled(13)
                 elide: Text.ElideRight
             }
 
@@ -89,7 +89,7 @@ Popup {
                 objectName: "linkRow"
                 width: linkMenu.width - 10
                 height: 27
-                radius: 6
+                radius: theme.dvalue(6)
                 readonly property int offset: host.linkCreateName !== "" ? 1 : 0
                 color: index + offset === host.linkSelected ? theme.hover : "transparent"
 
@@ -106,7 +106,7 @@ Popup {
                     anchors.verticalCenter: parent.verticalCenter
                     text: host.linkKind === "tag" ? "#" + modelData : modelData
                     color: theme.text
-                    font.pixelSize: 13
+                    font.pixelSize: theme.scaled(13)
                     elide: Text.ElideRight
                 }
 
@@ -131,11 +131,11 @@ Popup {
             visible: host.linkTotal > host.linkItems.length
             width: linkMenu.width - 10
             height: 27
-            leftPadding: 8
+            leftPadding: theme.dvalue(8)
             verticalAlignment: Text.AlignVCenter
             text: qsTr("+%1 more").arg(host.linkTotal - host.linkItems.length)
             color: theme.textGhost
-            font.pixelSize: 13
+            font.pixelSize: theme.scaled(13)
         }
     }
 }

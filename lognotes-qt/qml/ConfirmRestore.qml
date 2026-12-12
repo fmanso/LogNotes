@@ -16,14 +16,14 @@ ThemedDialogBase {
 
     contentItem: Column {
         width: 380
-        spacing: 12
+        spacing: theme.dvalue(12)
 
         Label {
             width: parent.width
             text: qsTr("The notes now open will be replaced by %1. The current database is kept in the backups folder first.")
                   .arg(host.pendingRestoreName)
             color: theme.text
-            font.pixelSize: 13
+            font.pixelSize: theme.scaled(13)
             wrapMode: Text.WordWrap
         }
 
@@ -40,7 +40,7 @@ ThemedDialogBase {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: theme.dvalue(8)
 
                 QuietButton {
                     objectName: "cancelRestore"

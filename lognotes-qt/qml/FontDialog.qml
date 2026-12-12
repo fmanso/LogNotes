@@ -44,6 +44,14 @@ ThemedDialogBase {
     }
 
     function applyFont() {
+        if (host.fontPickForTheme) {
+            // The picker's other job: choosing the theme editor's font token, not applying a
+            // font to the notes. The draft keeps it until the theme is saved.
+            host.fontPickForTheme = false
+            host.themeEditorFont = fontDialog.selectedFamily
+            fontDialog.close()
+            return
+        }
         journal.apply_font_family(fontDialog.selectedFamily)
         fontDialog.close()
     }
@@ -65,7 +73,9 @@ ThemedDialogBase {
     onOpened: {
         fontFilter.text = ""
         fillFonts()
-        const current = fontIndex(journal.font_family)
+        const current = fontIndex(host.fontPickForTheme
+                                  ? (host.themeEditorFont || "")
+                                  : journal.font_family)
         fontList.currentIndex = current >= 0 ? current : 0
         fontDialog.selectedFamily = fontList.currentIndex >= 0
                                     ? fontModel.get(fontList.currentIndex).name : ""
@@ -75,13 +85,13 @@ ThemedDialogBase {
 
     contentItem: Column {
         width: 536
-        spacing: 12
+        spacing: theme.dvalue(12)
 
         Label {
             width: parent.width
             text: qsTr("Used for the notes only. The rest of the window keeps the app font.")
             color: theme.textMuted
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
             wrapMode: Text.WordWrap
         }
 
@@ -114,17 +124,17 @@ ThemedDialogBase {
             height: 104
             color: theme.panel
             border.color: theme.rule
-            radius: 8
+            radius: theme.dvalue(8)
 
             Column {
                 anchors.fill: parent
                 anchors.margins: 14
-                spacing: 6
+                spacing: theme.dvalue(6)
 
                 Label {
                     text: qsTr("PREVIEW")
                     color: theme.textGhost
-                    font.pixelSize: 10
+                    font.pixelSize: theme.scaled(10)
                     font.letterSpacing: 1.2
                     font.bold: true
                 }
@@ -145,7 +155,7 @@ ThemedDialogBase {
                           ? qsTr("Default (%1)").arg(Qt.application.font.family)
                           : fontDialog.selectedFamily
                     color: theme.textFaint
-                    font.pixelSize: 11
+                    font.pixelSize: theme.scaled(11)
                     elide: Text.ElideRight
                 }
             }
@@ -156,7 +166,7 @@ ThemedDialogBase {
             height: Math.min(300, Math.max(120, host.height - 340))
             color: theme.page
             border.color: theme.rule
-            radius: 8
+            radius: theme.dvalue(8)
             clip: true
 
             ListView {
@@ -192,7 +202,7 @@ ThemedDialogBase {
                         anchors.fill: parent
                         color: fontDialog.selectedFamily === model.name || parent.hovered
                                ? theme.hover : "transparent"
-                        radius: 6
+                        radius: theme.dvalue(6)
                     }
 
                     Rectangle {
@@ -200,7 +210,7 @@ ThemedDialogBase {
                         height: parent.height - 12
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        radius: 1
+                        radius: theme.dvalue(1)
                         color: fontDialog.selectedFamily === model.name
                                ? theme.accent : "transparent"
                     }
@@ -211,14 +221,14 @@ ThemedDialogBase {
                         anchors.right: parent.right
                         anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 1
+                        spacing: theme.dvalue(1)
 
                         Label {
                             objectName: "fontFamilyItem"
                             width: parent.width
                             text: model.label
                             color: theme.text
-                            font.pixelSize: 13
+                            font.pixelSize: theme.scaled(13)
                             elide: Text.ElideRight
                         }
 
@@ -227,7 +237,7 @@ ThemedDialogBase {
                             visible: model.detail !== ""
                             text: model.detail
                             color: theme.textFaint
-                            font.pixelSize: 10
+                            font.pixelSize: theme.scaled(10)
                             elide: Text.ElideRight
                         }
                     }
@@ -244,7 +254,7 @@ ThemedDialogBase {
                 visible: fontModel.count === 0
                 text: qsTr("No fonts match.")
                 color: theme.textFaint
-                font.pixelSize: 12
+                font.pixelSize: theme.scaled(12)
             }
         }
 
@@ -263,13 +273,13 @@ ThemedDialogBase {
                 anchors.verticalCenter: parent.verticalCenter
                 text: qsTr("Enter applies. Esc cancels.")
                 color: theme.textGhost
-                font.pixelSize: 11
+                font.pixelSize: theme.scaled(11)
             }
 
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: theme.dvalue(8)
 
                 QuietButton {
                     objectName: "cancelFont"

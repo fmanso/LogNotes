@@ -6,7 +6,68 @@ import type {
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { createBlockElement, toBlockId } from "./scene";
 
-export type Theme = "light" | "dark";
+export type Palette = {
+  page: string;
+  panel: string;
+  border: string;
+  text: string;
+  [key: string]: string;
+};
+
+/** The board's theme: the resolved palette from the bridge plus its luminance verdict. */
+export type Theme = {
+  palette: Palette;
+  isDark: boolean;
+};
+
+const LIGHT_PALETTE: Palette = {
+  page: "#faf9f7",
+  panel: "#f2efe9",
+  border: "#ddd8ce",
+  text: "#242424",
+};
+
+const DARK_PALETTE: Palette = {
+  page: "#17181a",
+  panel: "#1f2124",
+  border: "#34383d",
+  text: "#e6e3dc",
+};
+
+export const LIGHT_THEME: Theme = { palette: LIGHT_PALETTE, isDark: false };
+export const DARK_THEME: Theme = { palette: DARK_PALETTE, isDark: true };
+
+function paletteOr(value: unknown, fallback: Palette): Palette {
+  if (!isRecord(value)) {
+    return fallback;
+  }
+  const text = (key: string, fallbackValue: string): string => {
+    const field = value[key];
+    return typeof field === "string" && field !== "" ? field : fallbackValue;
+  };
+  return {
+    page: text("page", fallback.page),
+    panel: text("panel", fallback.panel),
+    border: text("border", fallback.border),
+    text: text("text", fallback.text),
+  };
+}
+
+/** A theme off the wire: the palette object the app sends now, or the light/dark string it used
+ *  to. Either way the result carries a palette, so card colours never key off the bool alone. */
+export function parseTheme(value: unknown): Theme {
+  if (typeof value === "string") {
+    return value === "dark" ? DARK_THEME : LIGHT_THEME;
+  }
+  if (isRecord(value)) {
+    const isDark = value.isDark === true;
+    return {
+      palette: paletteOr(value.palette, isDark ? DARK_PALETTE : LIGHT_PALETTE),
+      isDark,
+    };
+  }
+  return LIGHT_THEME;
+}
 
 export type BlockData = {
   blockId: number;
@@ -55,10 +116,10 @@ declare global {
   interface Window {
     qt?: { webChannelTransport: unknown };
     QWebChannel?: QWebChannelConstructor;
-    lognotesInit?: (documentJson: string, theme: string) => void;
+    lognotesInit?: (documentJson: string, theme: Theme | string) => void;
     lognotesLoad?: (documentJson: string) => void;
     lognotesBlocks?: (json: string) => void;
-    lognotesTheme?: (theme: string) => void;
+    lognotesTheme?: (theme: Theme | string) => void;
     lognotesAddBlock?: (blockId: number | string) => void;
     lognotesRelink?: (elementId: string, blockId: number | string) => void;
     lognotesFlush?: () => void;
@@ -307,10 +368,10 @@ function missingBlock(blockId: number): BlockData {
 
 function seedDocument(): string {
   const elements: ExcalidrawElement[] = [
-    createBlockElement(1, 120, 140, "light"),
-    createBlockElement(2, 120, 380, "light"),
-    createBlockElement(3, 900, 140, "light"),
-    createBlockElement(99, 900, 380, "light"),
+    createBlockElement(1, 120, 140, LIGHT_THEME),
+    createBlockElement(2, 120, 380, LIGHT_THEME),
+    createBlockElement(3, 900, 140, LIGHT_THEME),
+    createBlockElement(99, 900, 380, LIGHT_THEME),
   ];
   return JSON.stringify({
     type: "excalidraw",

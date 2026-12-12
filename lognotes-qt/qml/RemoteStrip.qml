@@ -17,13 +17,13 @@ Rectangle {
     Row {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 10
+        spacing: theme.dvalue(10)
 
         Label {
             objectName: "remoteStripLabel"
             text: remoteStrip.current ? remoteStrip.current.label : ""
             color: theme.textMuted
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
             font.bold: true
         }
 
@@ -35,7 +35,7 @@ Rectangle {
                      : qsTr("no written days"))
                   : ""
             color: theme.text
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
         }
 
         Label {
@@ -46,7 +46,7 @@ Rectangle {
                     .arg(remoteStrip.current.written)
                   : ""
             color: theme.textGhost
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
         }
     }
 }

@@ -11,6 +11,8 @@ use std::path::Path;
 
 use lognotes_core::markdown;
 
+use crate::theme::ResolvedTheme;
+
 /// What the column shows for a block that carries a diagram.
 #[derive(Clone, Debug, Default)]
 pub struct Drawn {
@@ -20,29 +22,9 @@ pub struct Drawn {
     pub error: String,
 }
 
-/// The colours a diagram is drawn with. A theme is part of the cache key, so both variants can exist
-/// at once and switching theme redraws nothing that was already drawn.
-struct Ink {
-    background: &'static str,
-    text: &'static str,
-    line: &'static str,
-}
-
-fn ink(theme: &str) -> Ink {
-    if theme == "dark" {
-        Ink {
-            background: "#17181a",
-            text: "#e6e3dc",
-            line: "#a39c90",
-        }
-    } else {
-        Ink {
-            background: "#faf9f7",
-            text: "#242424",
-            line: "#8a857c",
-        }
-    }
-}
+/// The colours a diagram is drawn with, taken from the resolved palette: the page behind it, the
+/// text on it, and the faint text for its lines. The whole palette fingerprints the cache key, so
+/// two themes never share a drawn file and switching back redraws nothing.
 
 /// Diagrams already drawn, by the hash of the code that produced them.
 #[derive(Default)]
@@ -52,9 +34,13 @@ pub struct Diagrams {
 
 impl Diagrams {
     /// The diagram for a block's text, or `None` when it has no mermaid fence.
-    pub fn for_text(&mut self, text: &str, theme: &str) -> Option<Drawn> {
+    pub fn for_text(&mut self, text: &str, theme: &ResolvedTheme) -> Option<Drawn> {
         let fence = markdown::mermaid_fence(text)?;
-        let key = hash(&format!("{theme}\u{1f}{}", fence.code));
+        let key = hash(&format!(
+            "{}\u{1f}{}",
+            theme.tokens.fingerprint(),
+            fence.code
+        ));
         let drawn = self
             .drawn
             .entry(key)
@@ -74,15 +60,14 @@ impl Diagrams {
     }
 }
 
-fn render(code: &str, theme: &str, key: u64) -> Result<String, String> {
-    let ink = ink(theme);
+fn render(code: &str, theme: &ResolvedTheme, key: u64) -> Result<String, String> {
     let mut options = mermaid_rs_renderer::RenderOptions::modern();
     // A diagram on a dark page: the card and its text follow the theme, or dark text would land on a
     // dark background and the picture could not be read.
-    options.theme.background = ink.background.to_string();
-    options.theme.text_color = ink.text.to_string();
-    options.theme.primary_text_color = ink.text.to_string();
-    options.theme.line_color = ink.line.to_string();
+    options.theme.background = theme.tokens.page.clone();
+    options.theme.text_color = theme.tokens.text.clone();
+    options.theme.primary_text_color = theme.tokens.text.clone();
+    options.theme.line_color = theme.tokens.text_faint.clone();
 
     let svg = mermaid_rs_renderer::render_with_options(code, options)
         .map_err(|error| format!("diagram error: {}", first_line(&error.to_string())))?;
@@ -136,12 +121,36 @@ fn hash(code: &str) -> u64 {
 mod tests {
     use super::*;
 
+    fn light() -> ResolvedTheme {
+        crate::theme::active_from_json(&crate::theme::builtins_json(), "light")
+    }
+
+    // Scenario: custom-themes / The palette has one source in the bridge / HTML and diagrams follow the palette
+    #[test]
+    fn the_same_diagram_is_drawn_separately_per_palette() {
+        let mut diagrams = Diagrams::default();
+        let text = "```mermaid\ngraph TD\n  A --> B\n```";
+        let day = diagrams.for_text(text, &light()).expect("a mermaid fence");
+        let dark = crate::theme::active_from_json(&crate::theme::builtins_json(), "dark");
+        let night = diagrams.for_text(text, &dark).expect("a mermaid fence");
+        assert!(
+            day.error.is_empty() && night.error.is_empty(),
+            "both palettes draw: {} / {}",
+            day.error,
+            night.error
+        );
+        assert_ne!(
+            day.source, night.source,
+            "the palette fingerprint keeps the two drawings apart"
+        );
+    }
+
     #[test]
     fn a_flowchart_is_drawn_once_and_reused() {
         let mut diagrams = Diagrams::default();
         let text = "```mermaid\ngraph TD\n  A --> B\n```";
 
-        let first = diagrams.for_text(text, "light").expect("a mermaid fence");
+        let first = diagrams.for_text(text, &light()).expect("a mermaid fence");
         assert!(
             first.error.is_empty(),
             "expected a diagram, got {}",
@@ -149,7 +158,7 @@ mod tests {
         );
         assert!(first.source.starts_with("file://"), "got {}", first.source);
 
-        let again = diagrams.for_text(text, "light").expect("a mermaid fence");
+        let again = diagrams.for_text(text, &light()).expect("a mermaid fence");
         assert_eq!(
             again.source, first.source,
             "the same code draws the same file"
@@ -160,7 +169,7 @@ mod tests {
     fn a_broken_diagram_reports_one_quiet_line() {
         let mut diagrams = Diagrams::default();
         let drawn = diagrams
-            .for_text("```mermaid\ngraph TD\n  A -->\n```", "light")
+            .for_text("```mermaid\ngraph TD\n  A -->\n```", &light())
             .expect("a mermaid fence");
 
         assert!(drawn.source.is_empty());
@@ -178,7 +187,7 @@ mod tests {
         // render that, long before a person has typed a single line of diagram.
         let mut diagrams = Diagrams::default();
         let drawn = diagrams
-            .for_text("```mermaid", "light")
+            .for_text("```mermaid", &light())
             .expect("a mermaid fence");
 
         assert!(drawn.source.is_empty());
@@ -195,10 +204,10 @@ mod tests {
 
         assert!(
             diagrams
-                .for_text("```rust\nfn main() {}\n```", "light")
+                .for_text("```rust\nfn main() {}\n```", &light())
                 .is_none()
         );
-        assert!(diagrams.for_text("just a note", "light").is_none());
+        assert!(diagrams.for_text("just a note", &light()).is_none());
     }
 
     #[test]

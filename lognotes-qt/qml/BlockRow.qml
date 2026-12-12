@@ -87,7 +87,7 @@ Item {
                  : model.text)
         color: model.kind === "page-header" ? theme.text : theme.textMuted
         font.family: host.noteFont
-        font.pixelSize: model.kind === "heading" ? 15 : (model.kind === "page-header" ? 22 : 12)
+        font.pixelSize: theme.scaled(model.kind === "heading" ? 15 : (model.kind === "page-header" ? 22 : 12))
         font.bold: true
         font.capitalization: (model.kind === "heading" || model.kind === "page-header")
                              ? Font.MixedCase : Font.AllUppercase
@@ -116,10 +116,10 @@ Item {
         visible: host.offersDayRemote(model.kind, model.date)
         text: qsTr("Remote")
         height: 24
-        leftPadding: 9
-        rightPadding: 9
-        topPadding: 3
-        bottomPadding: 3
+        leftPadding: theme.dvalue(9)
+        rightPadding: theme.dvalue(9)
+        topPadding: theme.dvalue(3)
+        bottomPadding: theme.dvalue(3)
         variant: model.remote ? "active" : "default"
         anchors.right: parent.right
         anchors.bottom: sectionHeading.bottom
@@ -175,7 +175,7 @@ Item {
                 anchors.centerIn: parent
                 text: model.collapsed ? "▸" : "▾"
                 color: theme.textGhost
-                font.pixelSize: 12
+                font.pixelSize: theme.scaled(12)
             }
 
             MouseArea {
@@ -190,7 +190,7 @@ Item {
             x: indentSpacer.width + 8.5
             width: 5
             height: 5
-            radius: 2.5
+            radius: theme.dvalue(2.5)
             anchors.verticalCenter: parent.verticalCenter
             color: model.collapsed ? theme.accent : theme.textGhost
         }
@@ -204,7 +204,7 @@ Item {
             x: indentSpacer.width + 4
             width: 14
             height: 14
-            radius: 3
+            radius: theme.dvalue(3)
             anchors.verticalCenter: parent.verticalCenter
             color: model.marker === "" ? "transparent" : host.markerColour(model.marker)
             border.color: host.markerColour(model.marker)
@@ -224,7 +224,7 @@ Item {
                 visible: model.marker === "DONE"
                 text: "\u2713"
                 color: theme.page
-                font.pixelSize: 10
+                font.pixelSize: theme.scaled(10)
                 font.bold: true
             }
 
@@ -254,7 +254,7 @@ Item {
             x: markerBox.x + markerBox.width + 5
             width: markerLabel.implicitWidth + 10
             height: 18
-            radius: 4
+            radius: theme.dvalue(4)
             anchors.verticalCenter: parent.verticalCenter
             color: model.marker === "TODO"
                    ? theme.warningBg
@@ -265,7 +265,7 @@ Item {
                 anchors.centerIn: parent
                 text: model.marker
                 color: host.markerColour(model.marker)
-                font.pixelSize: 10
+                font.pixelSize: theme.scaled(10)
                 font.bold: true
             }
         }
@@ -277,7 +277,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: scheduledChip.implicitWidth + 12
             height: 20
-            radius: 4
+            radius: theme.dvalue(4)
             color: model.overdue ? theme.dangerBg : theme.chipBg
 
             Label {
@@ -285,7 +285,7 @@ Item {
                 anchors.centerIn: parent
                 text: host.formatDay(model.scheduled)
                 color: model.overdue ? theme.danger : theme.textFaint
-                font.pixelSize: 11
+                font.pixelSize: theme.scaled(11)
             }
         }
 
@@ -301,7 +301,7 @@ Item {
             text: model.text
             color: model.marker === "DONE" ? theme.textFaint : theme.text
             font.family: host.noteFont
-            font.pixelSize: journal.note_size
+            font.pixelSize: theme.scaled(journal.note_size)
             font.strikeout: model.marker === "DONE"
             wrapMode: TextEdit.Wrap
             selectByMouse: true
@@ -540,6 +540,15 @@ Item {
                            && (event.modifiers & Qt.ShiftModifier)) {
                     host.scheduleCurrentBlock()
                     event.accepted = true
+                } else if (event.key === Qt.Key_T
+                           && (event.modifiers & Qt.ControlModifier)
+                           && (event.modifiers & Qt.ShiftModifier)) {
+                    // Claimed here like Ctrl+K and Ctrl+B, so the editor does nothing with it
+                    // and the picker opens exactly once whichever path sees the key first.
+                    if (host.claimShortcutAction()) {
+                        host.toggleThemePicker()
+                    }
+                    event.accepted = true
                 } else if (event.key === Qt.Key_R
                            && (event.modifiers & Qt.ControlModifier)
                            && (event.modifiers & Qt.ShiftModifier)) {
@@ -615,7 +624,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             color: model.marker === "DONE" ? theme.textFaint : theme.text
             font.family: host.noteFont
-            font.pixelSize: journal.note_size
+            font.pixelSize: theme.scaled(journal.note_size)
             font.strikeout: model.marker === "DONE"
             wrapMode: TextEdit.Wrap
 
@@ -659,7 +668,7 @@ Item {
             onLinkActivated: (link) => host.openLink(link)
             color: model.overdue ? theme.danger : theme.text
             font.family: host.noteFont
-            font.pixelSize: journal.note_size
+            font.pixelSize: theme.scaled(journal.note_size)
             elide: Text.ElideRight
             Accessible.role: rowItem.isResultPage ? Accessible.ListItem : Accessible.StaticText
             Accessible.name: model.text
@@ -679,12 +688,12 @@ Item {
             visible: rowItem.isAgenda || rowItem.isReference
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            leftPadding: 6
-            rightPadding: 6
-            topPadding: 2
-            bottomPadding: 2
+            leftPadding: theme.dvalue(6)
+            rightPadding: theme.dvalue(6)
+            topPadding: theme.dvalue(2)
+            bottomPadding: theme.dvalue(2)
             background: Rectangle {
-                radius: 4
+                radius: theme.dvalue(4)
                 color: model.overdue ? theme.dangerBg : theme.chipBg
             }
             text: {
@@ -703,7 +712,7 @@ Item {
                 return day + " · from " + (isDate ? host.formatDay(model.source) : model.source)
             }
             color: model.overdue ? theme.danger : theme.textFaint
-            font.pixelSize: 11
+            font.pixelSize: theme.scaled(11)
             Accessible.role: rowItem.isReference ? Accessible.Button : Accessible.StaticText
             Accessible.name: rowItem.isReference
                              ? qsTr("Open the block this came from") : sourceLabel.text
@@ -733,7 +742,7 @@ Item {
         anchors.left: blockRow.left
         anchors.leftMargin: editor.x
         anchors.right: blockRow.right
-        spacing: 6
+        spacing: theme.dvalue(6)
 
         Rectangle {
             visible: model.diagram !== ""
@@ -741,7 +750,7 @@ Item {
             height: diagramImg.height + 16
             color: theme.panel
             border.color: theme.rule
-            radius: 6
+            radius: theme.dvalue(6)
 
             Image {
                 id: diagramImg
@@ -763,17 +772,17 @@ Item {
             visible: model.diagramError !== ""
             text: model.diagramError
             color: theme.danger
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
             width: parent.width
-            leftPadding: 10
-            rightPadding: 10
-            topPadding: 6
-            bottomPadding: 6
+            leftPadding: theme.dvalue(10)
+            rightPadding: theme.dvalue(10)
+            topPadding: theme.dvalue(6)
+            bottomPadding: theme.dvalue(6)
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             background: Rectangle {
                 color: theme.dangerBg
                 border.color: theme.danger
-                radius: 6
+                radius: theme.dvalue(6)
             }
         }
     }

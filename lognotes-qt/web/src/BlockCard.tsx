@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { blockStore } from "./blockStore";
-import type { Theme } from "./bridge";
+type CardTheme = "light" | "dark";
 
 type Props = {
   elementId: string;
   blockId: number;
-  theme: Theme;
+  theme: CardTheme;
   selected: boolean;
   onOpen: (blockId: number) => void;
   onRelink: (elementId: string) => void;

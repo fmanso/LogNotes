@@ -55,7 +55,6 @@ markdown-portability / Export asks before replacing a folder's notes / Non-empty
 markdown-portability / Export asks before replacing a folder's notes / Export declined
 markdown-portability / Import mode is explicit / Cancel
 markdown-portability / Import and export report what moved / Success note
-markdown-portability / Remote days travel in the Markdown / Export a non-remote day
 
 # navigation-history
 navigation-history / History is session state with a fixed cap / The oldest entry falls off at the cap
@@ -93,6 +92,12 @@ whiteboard-cards / Canvas content that is not a block stays on the canvas / Shap
 
 # whiteboard-portability
 whiteboard-portability / Export warns that the canvas is not in the folder / Canvas loss warning
+
+# remote-work
+
+# custom-themes
+custom-themes / Density is part of a theme / Board cards do not scale
+whiteboard-canvas / The board follows the window theme and keyboard / Custom palette colours new cards
 
 # window-chrome
 window-chrome / The window draws its own frame on Windows / No title bar on Windows

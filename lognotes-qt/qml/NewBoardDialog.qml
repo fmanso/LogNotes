@@ -72,14 +72,14 @@ ThemedDialogBase {
 
     contentItem: Column {
         width: 360
-        spacing: 10
+        spacing: theme.dvalue(10)
 
         Label {
             objectName: "newBoardCopy"
             width: parent.width
             text: qsTr("A board is a canvas. Its cards point at blocks that live on pages and days.")
             color: theme.textMuted
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
             wrapMode: Text.WordWrap
         }
 
@@ -99,7 +99,7 @@ ThemedDialogBase {
             visible: text !== ""
             text: ""
             color: theme.dangerText
-            font.pixelSize: 12
+            font.pixelSize: theme.scaled(12)
             wrapMode: Text.WordWrap
         }
 
@@ -116,7 +116,7 @@ ThemedDialogBase {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: theme.dvalue(8)
 
                 QuietButton {
                     objectName: "cancelNewBoard"
