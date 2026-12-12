@@ -168,6 +168,8 @@ pub mod qobject {
         #[qproperty(bool, can_undo)]
         #[qproperty(bool, can_redo)]
         #[qproperty(u64, revision)]
+        /// The last search answer: `{"error", "query", "total", "hits"}`. `query` is the exact
+        /// dispatched query the answer belongs to, so QML can gate the leading create/go-to row.
         #[qproperty(QString, hits)]
         /// The last completion answer: `{"kind", "query", "generation", "total", "names"}`.
         #[qproperty(QString, completion)]
@@ -2286,10 +2288,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
             Job::Search { query, queue } => {
                 let json = match store.as_ref() {
                     Some(store) => match store.search(&query, SEARCH_PAGES, SEARCH_BLOCKS) {
-                        Ok(results) => search_json(&results, ink(&theme_name(store))),
-                        Err(error) => search_failed(&error.to_string()),
+                        Ok(results) => search_json(&results, ink(&theme_name(store)), &query),
+                        Err(error) => search_failed(&error.to_string(), &query),
                     },
-                    None => search_failed("the database is not open"),
+                    None => search_failed("the database is not open", &query),
                 };
                 let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_search(json));
             }
@@ -3403,16 +3405,17 @@ fn row_of_block(rows: &[Row], block_id: i32) -> i32 {
         .unwrap_or(-1)
 }
 
-/// A search answer the view can read: `{"error": "", "hits": […]}`. A failed query says so instead of
-/// looking like "nothing found".
-fn search_failed(error: &str) -> String {
+/// A search answer the view can read: `{"error": "", "query": "…", "total": 0, "hits": […]}`. The
+/// query echoes what was dispatched so QML can tell whether an answer belongs to the text being typed.
+fn search_failed(error: &str, query: &str) -> String {
     format!(
-        "{{\"error\":{},\"total\":0,\"hits\":[]}}",
-        json_string(error)
+        "{{\"error\":{},\"query\":{},\"total\":0,\"hits\":[]}}",
+        json_string(error),
+        json_string(query)
     )
 }
 
-fn search_json(results: &SearchResults, colours: &markdown::Ink) -> String {
+fn search_json(results: &SearchResults, colours: &markdown::Ink, query: &str) -> String {
     let mut hits: Vec<String> = Vec::new();
 
     for page in &results.pages {
@@ -3440,7 +3443,8 @@ fn search_json(results: &SearchResults, colours: &markdown::Ink) -> String {
     }
 
     format!(
-        "{{\"error\":\"\",\"total\":{},\"hits\":[{}]}}",
+        "{{\"error\":\"\",\"query\":{},\"total\":{},\"hits\":[{}]}}",
+        json_string(query),
         results.total,
         hits.join(",")
     )
@@ -3864,6 +3868,21 @@ mod tests {
         );
         assert_eq!(link_query_json("`#My`", 5), "", "no completion inside code");
         assert_eq!(link_query_json("plain", 5), "");
+    }
+
+    #[test]
+    fn search_answers_echo_the_dispatched_query() {
+        let results = SearchResults::default();
+        let json = search_json(&results, ink("light"), "  My Query ");
+        assert!(
+            json.contains("\"query\":\"  My Query \""),
+            "the answer echoes the exact query: {json}"
+        );
+        let failed = search_failed("boom", "My Query");
+        assert!(
+            failed.contains("\"query\":\"My Query\""),
+            "the failure echoes the query: {failed}"
+        );
     }
 
     #[test]

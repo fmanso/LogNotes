@@ -180,9 +180,6 @@ ApplicationWindow {
     property int searchSelected: -1
     property string searchMessage: ""
     property bool searchOpen: false
-    // The query the current hit list was built for: a new answer with the same JSON does not emit
-    // `hitsChanged`, so the text-change timer re-applies the list only while this is stale.
-    property string searchAppliedQuery: ""
     // Where the block hits start, so the list can label its two groups.
     property int searchFirstBlock: -1
 
@@ -240,6 +237,37 @@ ApplicationWindow {
     // opening the same name again is not a new history step.
     function sameDestination(a, b) {
         return a.kind === b.kind && a.name === b.name && a.query === b.query
+    }
+
+    // A page entry is only usable while the page still exists; the names come from the last snapshot.
+    function pageNameExists(name) {
+        let names = []
+        try {
+            names = JSON.parse(journal.page_names)
+        } catch (error) {
+            names = []
+        }
+        const wanted = name.toLowerCase()
+        for (let index = 0; index < names.length; index++) {
+            if (names[index].toLowerCase() === wanted) return true
+        }
+        return false
+    }
+
+    function entryRestorable(entry) {
+        return entry.kind !== "page" || root.pageNameExists(entry.name)
+    }
+
+    function journalEntry() {
+        return {
+            kind: "journal",
+            name: "",
+            query: "",
+            blockId: -1,
+            cursor: 0,
+            loadedDays: journal.loaded_days,
+            firstRow: 0
+        }
     }
 
     function caretRow() {
@@ -352,13 +380,21 @@ ApplicationWindow {
                 || root.backStack.length === 0) {
             return
         }
-        const entry = root.backStack[root.backStack.length - 1]
+        const stack = root.backStack.slice()
+        let chosen = -1
+        for (let index = stack.length - 1; index >= 0; index--) {
+            if (root.entryRestorable(stack[index])) {
+                chosen = index
+                break
+            }
+        }
+        const entry = chosen >= 0 ? stack[chosen] : root.journalEntry()
         let forward = root.forwardStack.slice()
         forward.push(root.captureViewEntry())
         while (forward.length > root.historyLimit) {
             forward.shift()
         }
-        root.backStack = root.backStack.slice(0, -1)
+        root.backStack = chosen >= 0 ? stack.slice(0, chosen) : []
         root.forwardStack = forward
         root.leaveView(function () { root.restoreEntry(entry) })
     }
@@ -368,13 +404,21 @@ ApplicationWindow {
                 || root.forwardStack.length === 0) {
             return
         }
-        const entry = root.forwardStack[root.forwardStack.length - 1]
+        const stack = root.forwardStack.slice()
+        let chosen = -1
+        for (let index = stack.length - 1; index >= 0; index--) {
+            if (root.entryRestorable(stack[index])) {
+                chosen = index
+                break
+            }
+        }
+        const entry = chosen >= 0 ? stack[chosen] : root.journalEntry()
         let back = root.backStack.slice()
         back.push(root.captureViewEntry())
         while (back.length > root.historyLimit) {
             back.shift()
         }
-        root.forwardStack = root.forwardStack.slice(0, -1)
+        root.forwardStack = chosen >= 0 ? stack.slice(0, chosen) : []
         root.backStack = back
         root.leaveView(function () { root.restoreEntry(entry) })
     }
@@ -394,6 +438,10 @@ ApplicationWindow {
     }
 
     function restoreEntry(entry) {
+        // The backstop for a caller that did not scan the stack: never recreate a deleted page.
+        if (entry.kind === "page" && !root.pageNameExists(entry.name)) {
+            return
+        }
         root.prepareViewChange()
         root.pendingHistoryEntry = entry
         if (entry.kind === "page") {
@@ -729,28 +777,31 @@ ApplicationWindow {
         }
     }
 
-    // A new answer that equals the previous one does not change `hits`, so its signal cannot rebuild
-    // the leading row. Re-apply once the search debounce has had time; `searchAppliedQuery` keeps a
-    // real answer from being applied twice and losing the user's selection.
+    // A leading row belongs to the query that answered. While a new query is pending, take it out;
+    // the answer for the new text will put its own row back.
     Connections {
         target: searchField
         function onTextChanged() {
-            const query = searchField.text.trim()
-            if (query === "") {
-                root.searchAppliedQuery = ""
-            } else if (query !== root.searchAppliedQuery) {
-                searchRefresh.restart()
+            if (!root.searchOpen || searchModel.count === 0) {
+                return
             }
-        }
-    }
-
-    Timer {
-        id: searchRefresh
-        interval: 220
-        repeat: false
-        onTriggered: {
-            if (searchField.text.trim() !== root.searchAppliedQuery) {
-                root.applySearchHits()
+            const lead = searchModel.get(0)
+            if (lead === undefined || lead.lead === undefined
+                    || lead.lead === searchField.text.trim()) {
+                return
+            }
+            searchModel.remove(0)
+            if (root.searchSelected > 0) {
+                root.searchSelected -= 1
+            } else if (root.searchSelected === 0 && searchModel.count === 0) {
+                root.searchSelected = -1
+            }
+            root.searchFirstBlock = -1
+            for (let index = 0; index < searchModel.count; index++) {
+                if (searchModel.get(index).kind === "block") {
+                    root.searchFirstBlock = index
+                    break
+                }
             }
         }
     }
@@ -1646,20 +1697,23 @@ ApplicationWindow {
         }
 
         const query = searchField.text.trim()
+        const answered = body.query === query
         const hits = body.hits.slice()
         // A leading row is a page-kind hit: the group label, the trailing "page", the board
-        // mark (a create title is never a board name) and searchActivate already handle it.
+        // mark (a create title is never a board name) and searchActivate already handle it. It
+        // appears only when the answer belongs to the query now in the field.
         const hasDatePage = hits.some(hit => hit.kind === "page" && hit.page === query)
-        if (root.isDateName(query) && !hasDatePage) {
+        if (answered && root.isDateName(query) && !hasDatePage) {
             hits.unshift({
                 "kind": "page",
                 "title": qsTr("Go to “%1”").arg(query),
                 "where": "page",
                 "blockId": -1,
                 "page": query,
-                "date": ""
+                "date": "",
+                "lead": query
             })
-        } else if (query !== "" && !root.invalidPageQuery(query)
+        } else if (answered && query !== "" && !root.invalidPageQuery(query)
                    && body.error === "" && body.hits.length === 0) {
             hits.unshift({
                 "kind": "page",
@@ -1667,7 +1721,8 @@ ApplicationWindow {
                 "where": "page",
                 "blockId": -1,
                 "page": query,
-                "date": ""
+                "date": "",
+                "lead": query
             })
         }
 
@@ -1695,7 +1750,6 @@ ApplicationWindow {
                 break
             }
         }
-        root.searchAppliedQuery = query
         root.searchMessage = body.error !== ""
                 ? body.error
                 : (searchModel.count === 0 && query !== ""
