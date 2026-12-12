@@ -55,6 +55,7 @@ ApplicationWindow {
         darkTheme: root.darkTheme
     }
     readonly property var appTheme: theme
+    readonly property var appJournal: journal
     // The theme the store remembered, or light until it says otherwise.
     property bool darkTheme: journal.theme === "dark"
     // A property change cannot deliver the first value, so the reveal covers a store that answers
@@ -165,42 +166,6 @@ ApplicationWindow {
             if (root.fontFamilies[index].toLowerCase() === wanted) return true
         }
         return false
-    }
-
-    function fillFonts() {
-        fontModel.clear()
-        const query = fontFilter.text.toLowerCase()
-        const appFont = Qt.application.font.family
-        if (query === "" || "default".indexOf(query) >= 0
-                || appFont.toLowerCase().indexOf(query) >= 0) {
-            fontModel.append({ name: "", label: qsTr("Default"), detail: appFont })
-        }
-        for (let index = 0; index < root.fontFamilies.length; index++) {
-            const family = root.fontFamilies[index]
-            if (query === "" || family.toLowerCase().indexOf(query) >= 0) {
-                fontModel.append({ name: family, label: family, detail: "" })
-            }
-        }
-        fontList.currentIndex = fontModel.count > 0 ? 0 : -1
-        if (fontList.currentIndex >= 0) {
-            fontDialog.selectedFamily = fontModel.get(fontList.currentIndex).name
-            fontDialog.previewFamily = fontDialog.selectedFamily
-        } else {
-            fontDialog.selectedFamily = ""
-            fontDialog.previewFamily = ""
-        }
-    }
-
-    function fontIndex(name) {
-        for (let index = 0; index < fontModel.count; index++) {
-            if (fontModel.get(index).name === name) return index
-        }
-        return -1
-    }
-
-    function applyFont() {
-        journal.apply_font_family(fontDialog.selectedFamily)
-        fontDialog.close()
     }
 
     function toggleFold(row, depth, collapsed) {
@@ -645,21 +610,37 @@ ApplicationWindow {
     }
 
     function openBlockPicker(request) {
-        if (request === "") {
-            return
-        }
-        let parsed = { mode: "add", elementId: "" }
-        try {
-            parsed = JSON.parse(request)
-        } catch (error) {
-            return
-        }
-        root.pickerMode = parsed.mode === "relink" ? "relink" : "add"
-        root.pickerElement = parsed.elementId || ""
-        pickerModel.clear()
-        pickerField.text = ""
-        blockPicker.open()
-        pickerField.forceActiveFocus()
+        blockPicker.openFor(request)
+    }
+
+    function openDatePopup(row, purpose) {
+        datePopup.openFor(row, purpose)
+    }
+
+    function openNewBoard() {
+        newBoardDialog.begin()
+    }
+
+    function openFontDialog() {
+        fontDialog.open()
+    }
+
+    function chooseExportFolder() {
+        exportFolder.open()
+    }
+
+    function chooseImportFolder() {
+        importFolder.open()
+    }
+
+    function askRestore(path, name) {
+        root.pendingRestore = path
+        root.pendingRestoreName = name
+        confirmRestore.open()
+    }
+
+    function openRestoreFileDialog() {
+        restoreBackupFile.open()
     }
 
     function choosePickerBlock(blockId) {
@@ -710,14 +691,7 @@ ApplicationWindow {
             for (const hit of body.hits) {
                 searchModel.append(hit)
             }
-            if (blockPicker.visible) {
-                pickerModel.clear()
-                for (const hit of body.hits) {
-                    if (hit.kind === "block") {
-                        pickerModel.append(hit)
-                    }
-                }
-            }
+            blockPicker.offerHits(body.hits)
             // The preview is a preview: when there is more, the last row says so and opens the rest.
             if (body.total > body.hits.length) {
                 searchModel.append({
@@ -756,7 +730,7 @@ ApplicationWindow {
         }
 
         function onDump_stateChanged() {
-            root.syncDump()
+            dumpDialog.sync()
         }
 
         function onRevisionChanged() {
@@ -855,9 +829,9 @@ ApplicationWindow {
     }
 
     function fieldFocused() {
-        return searchField.activeFocus || renamePageField.activeFocus
-               || boardNameField.activeFocus || pickerField.activeFocus
-               || fontFilter.activeFocus || dumpRaw.activeFocus
+        return searchField.activeFocus || renamePageDialog.fieldFocused
+               || newBoardDialog.fieldFocused || blockPicker.fieldFocused
+               || fontDialog.fieldFocused || dumpDialog.fieldFocused
     }
 
     // The block a shortcut can act on without an editor: the live editing row, else the row
@@ -874,7 +848,7 @@ ApplicationWindow {
     function refuseRemoteDay() {
         journal.show_note(qsTr("could not toggle remote: no journal day in view"))
         if (root.settingsOpen) {
-            settingsScroll.contentY = Math.max(0, settingsScroll.contentHeight - settingsScroll.height)
+            settingsPage.scrollToBottom()
         }
     }
 
@@ -917,7 +891,7 @@ ApplicationWindow {
     function refuseFold(message) {
         journal.show_note(message)
         if (root.settingsOpen) {
-            settingsScroll.contentY = Math.max(0, settingsScroll.contentHeight - settingsScroll.height)
+            settingsPage.scrollToBottom()
         }
     }
 
@@ -972,7 +946,7 @@ ApplicationWindow {
         root.shortcutsReturnItem = root.activeFocusItem ? root.activeFocusItem : null
         root.shortcutsReturnRow = root.editingRow >= 0 ? root.editingRow : root.focusRow
         shortcutsHelpDialog.open()
-        shortcutsHelpContent.forceActiveFocus()
+        shortcutsHelpDialog.focusContent()
     }
 
     function restoreShortcutsFocus() {
@@ -1657,58 +1631,9 @@ ApplicationWindow {
         root.runSlash(root.slashItems[index].action)
     }
 
-    function syncDump() {
-        let state = { ready: false, hint: "", pending: false, sheet: null,
-                      applying: false, error: "", raw: "" }
-        try {
-            state = JSON.parse(journal.dump_state)
-        } catch (error) {
-            state = { ready: false, hint: "", pending: false, sheet: null,
-                      applying: false, error: "", raw: "" }
-        }
-        root.dumpState = state
-        root.dumpReady = state.ready === true
-        root.dumpHint = state.hint || ""
-
-        if (state.sheet) {
-            root.dumpGeneration = state.sheet.generation
-            const checked = {}
-            dumpModel.clear()
-            for (let i = 0; i < state.sheet.lines.length; i++) {
-                dumpModel.append(state.sheet.lines[i])
-                checked[i] = true
-            }
-            root.dumpChecked = checked
-            dumpList.currentIndex = dumpModel.count > 0 ? 0 : -1
-            if (!dumpDialog.opened) {
-                dumpDialog.open()
-            }
-            dumpFocus.restart()
-            return
-        }
-
-        if (state.pending || state.error !== "" || (!root.dumpReady && root.dumpRow >= 0)) {
-            if (!dumpDialog.opened) {
-                dumpDialog.open()
-            }
-            return
-        }
-
-        if (dumpDialog.opened) {
-            dumpDialog.close()
-        }
-    }
 
     ListModel {
         id: searchModel
-    }
-
-    ListModel {
-        id: pickerModel
-    }
-
-    ListModel {
-        id: dumpModel
     }
 
     // ---- the quick switcher ------------------------------------------------------------------
@@ -1838,630 +1763,18 @@ ApplicationWindow {
         theme: appTheme
     }
 
-    // Picking a date is one popup, one decision, Esc always backs out. Qt 6.12 ships Controls'
-    // `Calendar` as a singleton that cannot be instantiated, so this is built from MonthGrid.
-    Popup {
+    DatePopup {
         id: datePopup
-        property int row: -1
-        // "schedule" sets the block's scheduled date; "insert" writes the picked day into the block as a
-        // link, which is what the date commands do.
-        property string purpose: "schedule"
-        property date monthAnchor: new Date(new Date().getFullYear(), new Date().getMonth(), 1)
-        property date picked: new Date()
-
-        parent: Overlay.overlay
-        anchors.centerIn: Overlay.overlay
-        modal: true
-        focus: true
-        padding: 14
-
-        background: Rectangle {
-            color: theme.page
-            border.color: theme.border
-            radius: 8
-        }
-
-        function sameDay(a, b) {
-            return a.getFullYear() === b.getFullYear()
-                    && a.getMonth() === b.getMonth()
-                    && a.getDate() === b.getDate()
-        }
-
-        function cellDate(index) {
-            const first = new Date(monthAnchor.getFullYear(), monthAnchor.getMonth(), 1)
-            const offset = first.getDay()
-            return new Date(first.getFullYear(), first.getMonth(), 1 - offset + index)
-        }
-
-        function openFor(rowIndex, why) {
-            row = rowIndex
-            purpose = why === undefined ? "schedule" : why
-            picked = new Date()
-            monthAnchor = new Date(picked.getFullYear(), picked.getMonth(), 1)
-            open()
-        }
-
-        function shift(days) {
-            picked = new Date(picked.getTime() + days * 86400000)
-            monthAnchor = new Date(picked.getFullYear(), picked.getMonth(), 1)
-        }
-
-        // The block's text with the token swapped for `insert` — empty for the commands that only change
-        // state, the day's link for the ones that write it down. It takes the pending record rather than
-        // reading it back, because accepting clears it before the write.
-        function rewrite(pending, insert) {
-            return pending.text.substring(0, pending.start) + insert
-                    + pending.text.substring(pending.end)
-        }
-
-        // One write, so one Ctrl+Z: the token's removal and the date land together.
-        function accept() {
-            const iso = Qt.formatDate(picked, "yyyy-MM-dd")
-            if (purpose === "open") {
-                close()
-                root.openPage(iso)
-                return
-            }
-            const pending = root.slashPending
-            const text = pending !== null ? rewrite(pending, purpose === "insert" ? "[[" + iso + "]]" : "") : ""
-            root.slashPending = null
-            root.rebuilding = true
-            if (pending !== null) {
-                const link = purpose === "insert" ? "[[" + iso + "]]" : ""
-                root.editingRow = pending.row
-                root.focusRow = pending.row
-                root.focusCursor = pending.start + link.length
-                root.wantsFocus = true
-                if (purpose === "insert") {
-                    journal.edit(pending.row, text)
-                } else {
-                    journal.set_scheduled_with_content(pending.row, iso, text)
-                }
-            } else if (row >= 0) {
-                journal.set_scheduled(row, iso)
-            }
-            close()
-        }
-
-        // Backing out leaves the token exactly as it was typed, and writes it: the menu had taken saving
-        // out of the debounce's hands.
-        function cancel() {
-            const pending = root.slashPending
-            root.slashPending = null
-            if (pending !== null && pending.text !== pending.saved) {
-                root.rebuilding = true
-                journal.edit(pending.row, pending.text)
-            }
-            close()
-        }
-
-        onOpened: popupContent.forceActiveFocus()
-
-        Column {
-            id: popupContent
-            objectName: "datePopupContent"
-            focus: true
-            spacing: 10
-            width: 252
-
-            Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                    datePopup.accept()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Escape) {
-                    datePopup.cancel()
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Left) {
-                    datePopup.shift(-1)
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Right) {
-                    datePopup.shift(1)
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Up) {
-                    datePopup.shift(-7)
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Down) {
-                    datePopup.shift(7)
-                    event.accepted = true
-                }
-            }
-
-            Row {
-                width: parent.width
-                spacing: 6
-
-                QuietButton {
-                    text: "\u2039"
-                    width: 28
-                    height: 28
-                    leftPadding: 0
-                    rightPadding: 0
-                    Accessible.name: qsTr("Previous month")
-                    onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
-                                                              datePopup.monthAnchor.getMonth() - 1, 1)
-                }
-
-                Label {
-                    text: Qt.formatDate(datePopup.monthAnchor, "MMMM yyyy")
-                    width: parent.width - 68
-                    horizontalAlignment: Text.AlignHCenter
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: theme.text
-                    font.pixelSize: 13
-                    font.bold: true
-                }
-
-                QuietButton {
-                    text: "\u203a"
-                    width: 28
-                    height: 28
-                    leftPadding: 0
-                    rightPadding: 0
-                    Accessible.name: qsTr("Next month")
-                    onClicked: datePopup.monthAnchor = new Date(datePopup.monthAnchor.getFullYear(),
-                                                              datePopup.monthAnchor.getMonth() + 1, 1)
-                }
-            }
-
-            Row {
-                width: parent.width
-                Repeater {
-                    model: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-                    delegate: Label {
-                        width: 36
-                        height: 22
-                        text: modelData
-                        color: theme.textFaint
-                        font.pixelSize: 11
-                        font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                }
-            }
-
-            Grid {
-                columns: 7
-                width: parent.width
-
-                Repeater {
-                    model: 42
-                    delegate: Rectangle {
-                        id: dayCell
-                        objectName: "dateCell"
-                        width: 36
-                        height: 32
-                        radius: 6
-                        property date day: datePopup.cellDate(index)
-                        property bool inMonth: day.getMonth() === datePopup.monthAnchor.getMonth()
-                        property bool isPicked: datePopup.sameDay(day, datePopup.picked)
-                        property bool isToday: datePopup.sameDay(day, new Date())
-                        property bool hovered: false
-
-                        Accessible.role: Accessible.Cell
-                        Accessible.name: Qt.formatDate(dayCell.day, "ddd, MMM d, yyyy")
-                        Accessible.selected: dayCell.isPicked
-                        Accessible.description: dayCell.isToday ? qsTr("Today") : ""
-
-                        color: isPicked ? theme.accent : (hovered ? theme.hover : "transparent")
-                        border.color: isToday && !isPicked ? theme.accent : "transparent"
-                        border.width: isToday && !isPicked ? 1 : 0
-
-                        Label {
-                            anchors.centerIn: parent
-                            text: dayCell.day.getDate()
-                            color: dayCell.isPicked
-                                   ? theme.page
-                                   : (dayCell.inMonth ? theme.text : theme.textGhost)
-                            font.pixelSize: 13
-                            font.bold: dayCell.isPicked || dayCell.isToday
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onEntered: dayCell.hovered = true
-                            onExited: dayCell.hovered = false
-                            onClicked: {
-                                datePopup.picked = dayCell.day
-                                datePopup.monthAnchor = new Date(dayCell.day.getFullYear(),
-                                                                 dayCell.day.getMonth(), 1)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: theme.rule
-            }
-
-            Label {
-                text: qsTr("Picked: %1").arg(Qt.formatDate(datePopup.picked, "ddd, MMM d, yyyy"))
-                color: theme.textMuted
-                font.pixelSize: 12
-            }
-
-            Row {
-                spacing: 6
-                anchors.right: parent.right
-
-                QuietButton {
-                    text: qsTr("Clear")
-                    visible: datePopup.purpose === "schedule"
-                    onClicked: {
-                        const pending = root.slashPending
-                        const text = pending !== null ? datePopup.rewrite(pending, "") : ""
-                        root.slashPending = null
-                        root.rebuilding = true
-                        if (pending !== null) {
-                            journal.set_scheduled_with_content(pending.row, "", text)
-                        } else {
-                            journal.set_scheduled(datePopup.row, "")
-                        }
-                        datePopup.close()
-                    }
-                }
-
-                QuietButton {
-                    objectName: "dateCancel"
-                    text: qsTr("Cancel")
-                    onClicked: datePopup.cancel()
-                }
-
-                QuietButton {
-                    text: qsTr("Today")
-                    onClicked: {
-                        datePopup.picked = new Date()
-                        datePopup.monthAnchor = new Date(datePopup.picked.getFullYear(),
-                                                         datePopup.picked.getMonth(), 1)
-                    }
-                }
-
-                QuietButton {
-                    text: qsTr("OK")
-                    variant: "primary"
-                    onClicked: datePopup.accept()
-                }
-            }
-        }
-
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    ThemedDialog {
+    DumpDialog {
         id: dumpDialog
-        objectName: "dumpDialog"
-        title: qsTr("Dump and sort")
-        width: 560
-        focus: true
-        closePolicy: Popup.NoAutoClose
-
-        function selectionCount() {
-            let count = 0
-            for (let i = 0; i < dumpModel.count; i++) {
-                if (root.dumpChecked[i]) {
-                    count += 1
-                }
-            }
-            return count
-        }
-
-        function toggle(index) {
-            const value = !root.dumpChecked[index]
-            let next = Object.assign({}, root.dumpChecked)
-            next[index] = value
-            if (!value) {
-                const depth = dumpModel.get(index).depth
-                for (let i = index + 1; i < dumpModel.count; i++) {
-                    if (dumpModel.get(i).depth <= depth) {
-                        break
-                    }
-                    next[i] = false
-                }
-            }
-            root.dumpChecked = next
-        }
-
-        function acceptedIndices() {
-            let out = []
-            for (let i = 0; i < dumpModel.count; i++) {
-                if (root.dumpChecked[i]) {
-                    out.push(i)
-                }
-            }
-            return out
-        }
-
-        function accept() {
-            const indices = acceptedIndices()
-            if (indices.length === 0) {
-                return
-            }
-            journal.accept_dump(root.dumpGeneration, JSON.stringify(indices))
-        }
-
-        function reject() {
-            journal.reject_dump(root.dumpGeneration)
-        }
-
-        onOpened: dumpFocus.restart()
-
-        Timer {
-            id: dumpFocus
-            interval: 50
-            repeat: false
-            onTriggered: {
-                if (root.dumpState.sheet) {
-                    dumpList.forceActiveFocus()
-                } else {
-                    dumpContent.forceActiveFocus()
-                }
-            }
-        }
-
-        contentItem: Column {
-            id: dumpContent
-            width: 532
-            spacing: 10
-            focus: true
-
-            Keys.onEscapePressed: dumpDialog.reject()
-            Keys.onUpPressed: {
-                if (root.dumpState.sheet) {
-                    dumpList.decrementCurrentIndex()
-                }
-            }
-            Keys.onDownPressed: {
-                if (root.dumpState.sheet) {
-                    dumpList.incrementCurrentIndex()
-                }
-            }
-            Keys.onReturnPressed: {
-                if (root.dumpState.sheet) {
-                    dumpDialog.accept()
-                }
-            }
-            Keys.onSpacePressed: {
-                if (root.dumpState.sheet && dumpList.currentIndex >= 0) {
-                    dumpDialog.toggle(dumpList.currentIndex)
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: 10
-                visible: root.dumpState.pending
-
-                Label {
-                    text: qsTr("Sorting…")
-                    color: theme.text
-                    font.pixelSize: 13
-                }
-
-                Item {
-                    width: parent.width
-                    height: 32
-
-                    QuietButton {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        objectName: "dumpCancelPending"
-                        text: qsTr("Cancel")
-                        onClicked: dumpDialog.reject()
-                    }
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: 8
-                visible: root.dumpState.sheet !== null
-
-                ListView {
-                    id: dumpList
-                    objectName: "dumpList"
-                    width: parent.width
-                    height: Math.min(contentHeight, 380)
-                    clip: true
-                    focus: true
-                    model: dumpModel
-
-                    Keys.onPressed: (event) => {
-                        if (event.key === Qt.Key_Space) {
-                            if (dumpList.currentIndex >= 0) {
-                                dumpDialog.toggle(dumpList.currentIndex)
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            dumpDialog.accept()
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Escape) {
-                            dumpDialog.reject()
-                            event.accepted = true
-                        }
-                    }
-
-                    delegate: Item {
-                        id: dumpRow
-                        width: dumpList.width
-                        height: 30
-
-                        Accessible.role: Accessible.ListItem
-                        Accessible.name: model.text
-                        Accessible.selectable: true
-                        Accessible.selected: root.dumpChecked[index] === true
-
-                        Rectangle {
-                            id: dumpCheck
-                            objectName: "dumpCheck"
-                            x: 4 + model.depth * 18
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 16
-                            height: 16
-                            radius: 3
-                            color: root.dumpChecked[index] ? theme.accent : "transparent"
-                            border.color: root.dumpChecked[index] ? theme.accent : theme.border
-
-                            Accessible.role: Accessible.CheckBox
-                            Accessible.name: qsTr("Select %1").arg(model.text)
-                            Accessible.checkable: true
-                            Accessible.checked: root.dumpChecked[index] === true
-
-                            Label {
-                                anchors.centerIn: parent
-                                visible: root.dumpChecked[index]
-                                text: "\u2713"
-                                color: theme.page
-                                font.pixelSize: 11
-                            }
-                        }
-
-                        // The 24x24 target around the 16x16 box. It ends 4 DIP before the row's text,
-                        // so growing it does not take the press that belongs to the label.
-                        Item {
-                            objectName: "dumpCheckHit"
-                            anchors.centerIn: dumpCheck
-                            width: 24
-                            height: 24
-
-                            TapHandler {
-                                onTapped: dumpDialog.toggle(index)
-                            }
-                        }
-
-                        Row {
-                            id: dumpLine
-                            x: dumpCheck.x + 24
-                            width: parent.width - x - 8
-                            spacing: 8
-                            anchors.verticalCenter: parent.verticalCenter
-
-                            Label {
-                                width: dumpLine.width
-                                       - (dumpMarker.visible ? dumpMarker.width + dumpLine.spacing : 0)
-                                       - (dumpSchedule.visible ? dumpSchedule.width + dumpLine.spacing : 0)
-                                text: model.text
-                                color: theme.text
-                                font.pixelSize: 13
-                                elide: Text.ElideRight
-                            }
-
-                            Label {
-                                id: dumpMarker
-                                visible: model.marker !== ""
-                                width: 40
-                                text: model.marker
-                                color: theme.accent
-                                font.pixelSize: 11
-                                font.bold: true
-                            }
-
-                            Label {
-                                id: dumpSchedule
-                                visible: model.scheduled !== ""
-                                width: 82
-                                text: model.scheduled
-                                color: theme.textMuted
-                                font.pixelSize: 11
-                            }
-                        }
-                    }
-                }
-
-                Item {
-                    width: parent.width
-                    height: 32
-
-                    Label {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        objectName: "dumpCount"
-                        text: qsTr("%1 of %2 selected")
-                              .arg(dumpDialog.selectionCount())
-                              .arg(dumpModel.count)
-                        color: theme.textMuted
-                        font.pixelSize: 12
-                    }
-
-                    Row {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 8
-
-                        QuietButton {
-                            objectName: "dumpCancel"
-                            text: qsTr("Cancel")
-                            onClicked: dumpDialog.reject()
-                        }
-
-                        QuietButton {
-                            objectName: "dumpAccept"
-                            text: qsTr("Accept")
-                            variant: "primary"
-                            enabled: dumpDialog.selectionCount() > 0
-                            onClicked: dumpDialog.accept()
-                        }
-                    }
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: 10
-                visible: root.dumpState.error !== "" || !root.dumpReady
-
-                Label {
-                    width: parent.width
-                    text: root.dumpState.error !== ""
-                          ? root.dumpState.error
-                          : root.dumpHint
-                    color: theme.text
-                    font.pixelSize: 13
-                    wrapMode: Text.WordWrap
-                }
-
-                TextEdit {
-                    id: dumpRaw
-                    visible: root.dumpState.raw !== ""
-                    width: parent.width
-                    height: Math.min(contentHeight, 160)
-                    readOnly: true
-                    selectByMouse: true
-                    text: root.dumpState.raw
-                    color: theme.textMuted
-                    font.pixelSize: 12
-                    wrapMode: TextEdit.Wrap
-                }
-
-                Item {
-                    width: parent.width
-                    height: 32
-
-                    QuietButton {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: root.dumpState.raw !== ""
-                        objectName: "dumpCopy"
-                        text: qsTr("Copy")
-                        onClicked: {
-                            dumpRaw.selectAll()
-                            dumpRaw.copy()
-                        }
-                    }
-
-                    QuietButton {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        objectName: "dumpClose"
-                        text: qsTr("Close")
-                        onClicked: dumpDialog.reject()
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
     // ---- the shell: a bar across the top, the sidebar under it -------------------------------
@@ -2686,10 +1999,7 @@ ApplicationWindow {
                 height: 28
                 activeFocusOnTab: true
                 text: qsTr("New board")
-                onClicked: {
-                    boardNameField.text = ""
-                    newBoardDialog.open()
-                }
+                onClicked: root.openNewBoard()
             }
 
             QuietButton {
@@ -2698,7 +2008,7 @@ ApplicationWindow {
                 height: 28
                 activeFocusOnTab: true
                 text: qsTr("Go to date")
-                onClicked: datePopup.openFor(-1, "open")
+                onClicked: root.openDatePopup(-1, "open")
             }
 
             QuietButton {
@@ -4105,601 +3415,35 @@ ApplicationWindow {
         }
     }
 
-    Rectangle {
-        id: errorPane
-        anchors.fill: parent
-        color: theme.page
-        visible: !journal.ready && journal.error !== ""
-
-        Column {
-            anchors.centerIn: parent
-            spacing: 14
-            width: Math.min(parent.width - 80, 620)
-
-            Label {
-                text: qsTr("LogNotes could not open its database.")
-                color: theme.text
-                font.pixelSize: 18
-                font.bold: true
-            }
-
-            Label {
-                width: parent.width
-                text: journal.error
-                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                color: theme.dangerText
-            }
-
-            Label {
-                width: parent.width
-                text: qsTr("Your notes are still on disk; LogNotes just cannot open them right now.")
-                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                color: theme.textMuted
-            }
-
-            Row {
-                spacing: 10
-
-                QuietButton {
-                    objectName: "restoreBackupFromError"
-                    visible: journal.can_restore
-                    text: qsTr("Restore a backup…")
-                    onClicked: root.restoreBackupFile.open()
-                }
-
-                QuietButton {
-                    text: qsTr("Retry")
-                    onClicked: journal.start()
-                }
-
-                QuietButton {
-                    text: qsTr("Quit")
-                    onClicked: Qt.quit()
-                }
-            }
-        }
+    StatusOverlay {
+        id: statusOverlay
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    Label {
-        visible: journal.ready && journal.error !== ""
-        anchors.bottom: parent.bottom
-        anchors.right: parent.right
-        anchors.margins: 12
-        text: journal.error
-        color: theme.dangerText
-    }
-
-    Label {
-        objectName: "journalNote"
-        visible: journal.ready && journal.error === "" && journal.note !== "" && !root.settingsOpen
-        anchors.bottom: parent.bottom
-        anchors.right: parent.right
-        anchors.margins: 14
-        leftPadding: 12
-        rightPadding: 12
-        topPadding: 8
-        bottomPadding: 8
-        text: journal.note
-        color: theme.textMuted
-        font.pixelSize: 12
-        wrapMode: Text.WordWrap
-        background: Rectangle {
-            color: theme.panel
-            border.color: theme.border
-            radius: 6
-        }
-    }
-
-    ThemedDialog {
+    NewBoardDialog {
         id: newBoardDialog
-        objectName: "newBoardDialog"
-        title: qsTr("New board")
-        modal: true
-        width: 400
-
-        contentItem: Column {
-            width: 360
-            spacing: 10
-
-            Label {
-                width: parent.width
-                text: qsTr("A board is a named page with a canvas. Its own notes stay editable in the outline.")
-                color: theme.textMuted
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-
-            QuietField {
-                id: boardNameField
-                objectName: "boardNameField"
-                width: parent.width
-                placeholderText: qsTr("Board name")
-                onAccepted: {
-                    if (text.trim() !== "") {
-                        journal.create_board(text.trim())
-                        newBoardDialog.close()
-                    }
-                }
-            }
-
-            Row {
-                spacing: 8
-                anchors.right: parent.right
-
-                QuietButton {
-                    objectName: "cancelNewBoard"
-                    text: qsTr("Cancel")
-                    onClicked: newBoardDialog.close()
-                }
-
-                QuietButton {
-                    text: qsTr("Create")
-                    variant: "primary"
-                    onClicked: {
-                        if (boardNameField.text.trim() !== "") {
-                            journal.create_board(boardNameField.text.trim())
-                            newBoardDialog.close()
-                        }
-                    }
-                }
-            }
-        }
-
-        onOpened: boardNameField.forceActiveFocus()
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    // The block picker: search the graph, then add a card or relink a missing one.
-    Dialog {
+    BlockPicker {
         id: blockPicker
-        objectName: "blockPicker"
-        title: root.pickerMode === "relink" ? qsTr("Relink block") : qsTr("Add a block")
-        modal: true
-        anchors.centerIn: parent
-        width: 420
-        padding: 18
-
-        onClosed: journal.board_clear_pick()
-
-        contentItem: Column {
-            spacing: 12
-
-            TextField {
-                id: pickerField
-                objectName: "pickerField"
-                width: parent.width
-                placeholderText: qsTr("Search blocks")
-                onTextChanged: pickerSearch.restart()
-                onAccepted: {
-                    if (pickerModel.count > 0) {
-                        root.choosePickerBlock(pickerModel.get(0).blockId)
-                    }
-                }
-            }
-
-            ListView {
-                width: parent.width
-                height: 260
-                clip: true
-                model: pickerModel
-                delegate: ItemDelegate {
-                    objectName: "pickerHit"
-                    width: ListView.view.width
-                    text: model.title
-                    onClicked: root.choosePickerBlock(model.blockId)
-                }
-            }
-        }
-
-        Timer {
-            id: pickerSearch
-            interval: 120
-            onTriggered: {
-                const query = pickerField.text.trim()
-                if (query !== "") {
-                    journal.search(query)
-                } else {
-                    pickerModel.clear()
-                }
-            }
-        }
+        window: root
+        journal: appJournal
     }
 
-    // ---- the settings page ----------------------------------------------------------------
-    Rectangle {
+    SettingsPage {
         id: settingsPage
-        objectName: "settingsPage"
+        window: root
+        theme: appTheme
+        journal: appJournal
         anchors.top: topBar.bottom
         anchors.bottom: parent.bottom
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
         anchors.right: parent.right
-        color: theme.page
-        visible: root.settingsOpen
-        focus: root.settingsOpen
-
-        Keys.onPressed: (event) => {
-            if (event.key === Qt.Key_Escape) {
-                root.closeSettings()
-                event.accepted = true
-            }
-        }
-
-        Flickable {
-            id: settingsScroll
-            anchors.fill: parent
-            anchors.margins: 28
-            contentHeight: settingsColumn.height
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-
-            Column {
-                id: settingsColumn
-                width: parent.width
-                spacing: 18
-
-                Label {
-                    text: qsTr("Settings")
-                    color: theme.text
-                    font.pixelSize: 22
-                    font.bold: true
-                }
-
-                // ---- the note font
-                Column {
-                    width: parent.width
-                    spacing: 8
-
-                    Label {
-                        text: qsTr("APPEARANCE")
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.2
-                        font.bold: true
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 12
-
-                        Label {
-                            objectName: "noteFontLabel"
-                            width: parent.width - fontChangeButton.width - 12
-                            text: journal.font_family === ""
-                                  ? qsTr("Note font: Default")
-                                  : (root.fontInstalled(journal.font_family)
-                                     ? qsTr("Note font: %1").arg(journal.font_family)
-                                     : qsTr("Note font: %1 (not installed)").arg(journal.font_family))
-                            color: theme.text
-                            font.pixelSize: 13
-                            elide: Text.ElideRight
-                        }
-
-                        QuietButton {
-                            id: fontChangeButton
-                            objectName: "chooseFont"
-                            text: qsTr("Change…")
-                            leftPadding: 14
-                            rightPadding: 14
-                            topPadding: 7
-                            bottomPadding: 7
-                            Accessible.name: qsTr("Change the note font")
-                            onClicked: fontDialog.open()
-                        }
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 8
-
-                        Label {
-                            width: parent.width - 108
-                            text: qsTr("Note text size")
-                            color: theme.text
-                            font.pixelSize: 13
-                            elide: Text.ElideRight
-                        }
-
-                        QuietButton {
-                            id: noteSizeDown
-                            objectName: "noteSizeDown"
-                            width: 28
-                            height: 28
-                            leftPadding: 0
-                            rightPadding: 0
-                            text: "\u2212"
-                            enabled: journal.note_size > 12
-                            Accessible.name: qsTr("Smaller note text")
-                            onClicked: journal.apply_note_size(journal.note_size - 1)
-                        }
-
-                        Label {
-                            id: noteSizeValue
-                            objectName: "noteSizeValue"
-                            width: 28
-                            text: journal.note_size
-                            color: theme.text
-                            font.pixelSize: 13
-                            horizontalAlignment: Text.AlignHCenter
-                            anchors.verticalCenter: noteSizeDown.verticalCenter
-                            Accessible.name: qsTr("Note text size: %1").arg(journal.note_size)
-                        }
-
-                        QuietButton {
-                            id: noteSizeUp
-                            objectName: "noteSizeUp"
-                            width: 28
-                            height: 28
-                            leftPadding: 0
-                            rightPadding: 0
-                            text: "+"
-                            enabled: journal.note_size < 24
-                            Accessible.name: qsTr("Larger note text")
-                            onClicked: journal.apply_note_size(journal.note_size + 1)
-                        }
-                    }
-
-                    Label {
-                        width: parent.width
-                        text: qsTr("Applies to the note editor and rendered notes.")
-                        color: theme.textFaint
-                        font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                    }
-                }
-
-                Rectangle { width: parent.width; height: 1; color: theme.rule }
-
-                // ---- where everything is
-                Column {
-                    width: parent.width
-                    spacing: 8
-
-                    Label {
-                        text: qsTr("DATA")
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.2
-                        font.bold: true
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 12
-
-                        Label {
-                            width: parent.width - 140
-                            text: journal.data_path
-                            color: theme.text
-                            font.pixelSize: 13
-                            elide: Text.ElideMiddle
-                        }
-
-                        QuietButton {
-                            objectName: "openDataFolder"
-                            text: qsTr("Open folder")
-                            onClicked: Qt.openUrlExternally(journal.data_folder)
-                        }
-                    }
-                }
-
-                Rectangle { width: parent.width; height: 1; color: theme.rule }
-
-                // ---- remote work
-                Column {
-                    width: parent.width
-                    spacing: 8
-
-                    Label {
-                        text: qsTr("REMOTE WORK")
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.2
-                        font.bold: true
-                    }
-
-                    Label {
-                        visible: remoteHistory.count === 0
-                        text: qsTr("No written days yet — mark a journal day Remote to start the log.")
-                        color: theme.textFaint
-                        font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Repeater {
-                        id: remoteHistory
-                        model: root.remoteValue(journal.remote_history) || []
-
-                        Label {
-                            objectName: "remoteHistoryRow"
-                            width: parent.width
-                            text: modelData.label + " · "
-                                  + (modelData.percent
-                                     ? modelData.percent + "%"
-                                     : qsTr("no written days"))
-                                  + " · "
-                                  + qsTr("%1 of %2 written days")
-                                    .arg(modelData.remote)
-                                    .arg(modelData.written)
-                            color: theme.textMuted
-                            font.pixelSize: 12
-                        }
-                    }
-                }
-
-                Rectangle { width: parent.width; height: 1; color: theme.rule }
-
-                // ---- the backups
-                Column {
-                    width: parent.width
-                    spacing: 8
-
-                    Label {
-                        text: qsTr("BACKUPS")
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.2
-                        font.bold: true
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 12
-
-                        Label {
-                            width: parent.width - 240
-                            text: journal.backup_path
-                            color: theme.text
-                            font.pixelSize: 13
-                            elide: Text.ElideMiddle
-                        }
-
-                        QuietButton {
-                            objectName: "openBackupFolder"
-                            text: qsTr("Open folder")
-                            onClicked: Qt.openUrlExternally(journal.backup_folder)
-                        }
-
-                        QuietButton {
-                            objectName: "backupNow"
-                            text: qsTr("Back up now")
-                            onClicked: journal.back_up_now()
-                        }
-                    }
-
-                    Label {
-                        visible: backupList.count === 0
-                        text: qsTr("No backups yet — one is written each time the notes are opened.")
-                        color: theme.textFaint
-                        font.pixelSize: 12
-                    }
-
-                    Repeater {
-                        id: backupList
-                        model: JSON.parse(journal.backups === "" ? "[]" : journal.backups)
-
-                        Row {
-                            width: settingsColumn.width
-                            spacing: 12
-
-                            Label {
-                                text: root.backupLabel(modelData.name)
-                                color: theme.textMuted
-                                font.pixelSize: 12
-                            }
-
-                            Label {
-                                text: root.backupKindLabel(modelData.kind)
-                                color: theme.textGhost
-                                font.pixelSize: 11
-                            }
-
-                            Label {
-                                text: root.sizeText(modelData.bytes)
-                                color: theme.textGhost
-                                font.pixelSize: 12
-                            }
-
-                            QuietButton {
-                                objectName: "restoreBackup"
-                                text: qsTr("Restore")
-                                onClicked: {
-                                    root.pendingRestore = modelData.path
-                                    root.pendingRestoreName = modelData.name
-                                    confirmRestore.open()
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Rectangle { width: parent.width; height: 1; color: theme.rule }
-
-                // ---- moving the notes in and out
-                Column {
-                    width: parent.width
-                    spacing: 10
-
-                    Label {
-                        text: qsTr("MOVE NOTES")
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.2
-                        font.bold: true
-                    }
-
-                    Label {
-                        width: parent.width
-                        text: qsTr("Export writes every page and day as Markdown, in the folders Logseq reads, and each board as boards/<name>.excalidraw. Block cards are local references: imported into a different graph they show Missing block, while shapes, arrows, and text travel in the document. Import reads such a folder back in.")
-                        color: theme.textFaint
-                        font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Row {
-                        spacing: 12
-
-                        QuietButton {
-                            objectName: "exportButton"
-                            text: qsTr("Export to a folder…")
-                            onClicked: exportFolder.open()
-                        }
-
-                        QuietButton {
-                            objectName: "importButton"
-                            text: qsTr("Import from a folder…")
-                            onClicked: importFolder.open()
-                        }
-                    }
-
-                    Label {
-                        objectName: "settingsNote"
-                        width: parent.width
-                        visible: text !== ""
-                        text: journal.note
-                        color: journal.note.startsWith("could not") ? theme.dangerText : theme.textMuted
-                        font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                    }
-                }
-
-                Rectangle { width: parent.width; height: 1; color: theme.rule }
-
-                // ---- about
-                Column {
-                    width: parent.width
-                    spacing: 6
-
-                    Label {
-                        text: qsTr("ABOUT")
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.2
-                        font.bold: true
-                    }
-
-                    Label {
-                        objectName: "aboutVersion"
-                        text: qsTr("LogNotes %1").arg(journal.version)
-                        color: theme.text
-                        font.pixelSize: 15
-                        font.bold: true
-                    }
-
-                    Label {
-                        width: parent.width
-                        text: qsTr("A journal-first outliner on a local database. MIT licensed.")
-                        color: theme.textMuted
-                        font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Label {
-                        text: qsTr("Platform: %1").arg(Qt.platform.os)
-                        color: theme.textFaint
-                        font.pixelSize: 12
-                    }
-                }
-            }
-        }
     }
 
     FolderDialog {
@@ -4726,67 +3470,11 @@ ApplicationWindow {
         }
     }
 
-    ThemedDialog {
+    ImportModeChooser {
         id: importModeChooser
-        objectName: "importModeChooser"
-        width: 440
-        title: qsTr("How should this folder be imported?")
-
-        contentItem: Column {
-            width: 412
-            spacing: 12
-
-            Label {
-                width: parent.width
-                text: qsTr("Merge replaces the pages and days this folder names and leaves the rest alone. Replace all clears every block first, so pages the folder does not name become empty.")
-                color: theme.text
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: theme.rule
-            }
-
-            Item {
-                width: parent.width
-                height: 32
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    QuietButton {
-                        objectName: "importCancel"
-                        text: qsTr("Cancel")
-                        onClicked: importModeChooser.close()
-                    }
-
-                    QuietButton {
-                        objectName: "importReplaceAll"
-                        text: qsTr("Replace all")
-                        variant: "danger"
-                        onClicked: {
-                            importModeChooser.close()
-                            journal.import_replace_all(root.pendingImport)
-                        }
-                    }
-
-                    QuietButton {
-                        objectName: "importMerge"
-                        text: qsTr("Merge")
-                        variant: "primary"
-                        onClicked: {
-                            importModeChooser.close()
-                            journal.import_from(root.pendingImport)
-                        }
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
     FileDialog {
@@ -4802,478 +3490,39 @@ ApplicationWindow {
         }
     }
 
-    ListModel {
-        id: fontModel
-    }
-
-    ThemedDialog {
+    FontDialog {
         id: fontDialog
-        objectName: "fontDialog"
-        width: 560
-        title: qsTr("Note font")
-        property string selectedFamily: ""
-        property string previewFamily: ""
-
-        onOpened: {
-            fontFilter.text = ""
-            root.fillFonts()
-            const current = root.fontIndex(journal.font_family)
-            fontList.currentIndex = current >= 0 ? current : 0
-            fontDialog.selectedFamily = fontList.currentIndex >= 0
-                                        ? fontModel.get(fontList.currentIndex).name : ""
-            fontDialog.previewFamily = fontDialog.selectedFamily
-            fontFilter.forceActiveFocus()
-        }
-
-        contentItem: Column {
-            width: 536
-            spacing: 12
-
-            Label {
-                width: parent.width
-                text: qsTr("Used for the notes only. The rest of the window keeps the app font.")
-                color: theme.textMuted
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-
-            QuietField {
-                id: fontFilter
-                objectName: "fontFilter"
-                width: parent.width
-                placeholderText: qsTr("Search installed fonts…")
-                onTextChanged: root.fillFonts()
-                onAccepted: {
-                    if (fontList.currentIndex >= 0) {
-                        root.applyFont()
-                    }
-                }
-                Keys.onDownPressed: {
-                    if (fontList.count > 0) {
-                        fontList.currentIndex = Math.min(fontList.currentIndex + 1,
-                                                         fontList.count - 1)
-                    }
-                }
-                Keys.onUpPressed: {
-                    if (fontList.count > 0) {
-                        fontList.currentIndex = Math.max(fontList.currentIndex - 1, 0)
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 104
-                color: theme.panel
-                border.color: theme.rule
-                radius: 8
-
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 6
-
-                    Label {
-                        text: qsTr("PREVIEW")
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.letterSpacing: 1.2
-                        font.bold: true
-                    }
-
-                    Label {
-                        objectName: "fontPreview"
-                        width: parent.width
-                        text: qsTr("The quick brown fox jumps over the lazy dog.")
-                        color: theme.text
-                        font.family: fontDialog.previewFamily
-                        font.pixelSize: journal.note_size
-                        elide: Text.ElideRight
-                    }
-
-                    Label {
-                        width: parent.width
-                        text: fontDialog.selectedFamily === ""
-                              ? qsTr("Default (%1)").arg(Qt.application.font.family)
-                              : fontDialog.selectedFamily
-                        color: theme.textFaint
-                        font.pixelSize: 11
-                        elide: Text.ElideRight
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: Math.min(300, Math.max(120, root.height - 340))
-                color: theme.page
-                border.color: theme.rule
-                radius: 8
-                clip: true
-
-                ListView {
-                    id: fontList
-                    objectName: "fontList"
-                    anchors.fill: parent
-                    anchors.margins: 4
-                    clip: true
-                    model: fontModel
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                    onCurrentIndexChanged: {
-                        if (currentIndex >= 0 && fontModel.count > 0) {
-                            fontDialog.selectedFamily = fontModel.get(currentIndex).name
-                            fontDialog.previewFamily = fontDialog.selectedFamily
-                        }
-                    }
-
-                    delegate: Item {
-                        width: fontList.width
-                        height: model.detail === "" ? 34 : 42
-                        property bool hovered: false
-
-                        Accessible.role: Accessible.ListItem
-                        Accessible.name: model.label
-                        Accessible.selected: fontDialog.selectedFamily === model.name
-
-                        HoverHandler {
-                            onHoveredChanged: parent.hovered = hovered
-                        }
-
-                        Rectangle {
-                            anchors.fill: parent
-                            color: fontDialog.selectedFamily === model.name || parent.hovered
-                                   ? theme.hover : "transparent"
-                            radius: 6
-                        }
-
-                        Rectangle {
-                            width: 2
-                            height: parent.height - 12
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            radius: 1
-                            color: fontDialog.selectedFamily === model.name
-                                   ? theme.accent : "transparent"
-                        }
-
-                        Column {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 14
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 1
-
-                            Label {
-                                objectName: "fontFamilyItem"
-                                width: parent.width
-                                text: model.label
-                                color: theme.text
-                                font.pixelSize: 13
-                                elide: Text.ElideRight
-                            }
-
-                            Label {
-                                width: parent.width
-                                visible: model.detail !== ""
-                                text: model.detail
-                                color: theme.textFaint
-                                font.pixelSize: 10
-                                elide: Text.ElideRight
-                            }
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: fontList.currentIndex = index
-                        }
-                    }
-                }
-
-                Label {
-                    anchors.centerIn: parent
-                    visible: fontModel.count === 0
-                    text: qsTr("No fonts match.")
-                    color: theme.textFaint
-                    font.pixelSize: 12
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: theme.rule
-            }
-
-            Item {
-                width: parent.width
-                height: 32
-
-                Label {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Enter applies. Esc cancels.")
-                    color: theme.textGhost
-                    font.pixelSize: 11
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    QuietButton {
-                        objectName: "cancelFont"
-                        text: qsTr("Cancel")
-                        onClicked: fontDialog.close()
-                    }
-
-                    QuietButton {
-                        objectName: "applyFont"
-                        text: qsTr("Apply")
-                        variant: "primary"
-                        enabled: fontList.currentIndex >= 0
-                        onClicked: root.applyFont()
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    ThemedDialog {
+    RenamePageDialog {
         id: renamePageDialog
-        objectName: "renamePageDialog"
-        width: 408
-        title: qsTr("Rename page")
-
-        function submit() {
-            close()
-            journal.rename_page(renamePageField.text.trim())
-        }
-
-        onOpened: {
-            renamePageField.text = root.pageActionName
-            renamePageField.forceActiveFocus()
-            renamePageField.selectAll()
-        }
-
-        contentItem: Column {
-            width: 380
-            spacing: 12
-
-            QuietField {
-                id: renamePageField
-                objectName: "renamePageField"
-                width: parent.width
-                selectByMouse: true
-                onAccepted: renamePageDialog.submit()
-                Keys.onEscapePressed: renamePageDialog.close()
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: theme.rule
-            }
-
-            Item {
-                width: parent.width
-                height: 32
-
-                Label {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Enter renames. Esc cancels.")
-                    color: theme.textGhost
-                    font.pixelSize: 11
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    QuietButton {
-                        objectName: "cancelRenamePage"
-                        text: qsTr("Cancel")
-                        onClicked: renamePageDialog.close()
-                    }
-
-                    QuietButton {
-                        objectName: "confirmRenamePage"
-                        text: qsTr("Rename")
-                        variant: "primary"
-                        onClicked: renamePageDialog.submit()
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    ThemedDialog {
+    DeletePageDialog {
         id: deletePageDialog
-        objectName: "deletePageDialog"
-        width: 428
-        title: qsTr("Delete page?")
-
-        contentItem: Column {
-            width: 400
-            spacing: 12
-
-            Label {
-                width: parent.width
-                text: journal.page_linked > 0
-                      ? qsTr("This page still has %1 linked references. Remove them before deleting it.")
-                        .arg(journal.page_linked)
-                      : qsTr("Delete %1 and its blocks? This can be undone.")
-                        .arg(root.pageActionName)
-                color: theme.text
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: theme.rule
-            }
-
-            Item {
-                width: parent.width
-                height: 32
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    QuietButton {
-                        objectName: "cancelDeletePage"
-                        text: qsTr("Cancel")
-                        onClicked: deletePageDialog.close()
-                    }
-
-                    QuietButton {
-                        objectName: "confirmDeletePage"
-                        text: qsTr("Delete")
-                        variant: "danger"
-                        enabled: journal.page_linked === 0
-                        onClicked: {
-                            deletePageDialog.close()
-                            journal.delete_page()
-                        }
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    ThemedDialog {
+    ConfirmRestore {
         id: confirmRestore
-        objectName: "confirmRestore"
-        width: 408
-        title: qsTr("Restore this backup?")
-
-        contentItem: Column {
-            width: 380
-            spacing: 12
-
-            Label {
-                width: parent.width
-                text: qsTr("The notes now open will be replaced by %1. The current database is kept in the backups folder first.")
-                      .arg(root.pendingRestoreName)
-                color: theme.text
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: theme.rule
-            }
-
-            Item {
-                width: parent.width
-                height: 32
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    QuietButton {
-                        objectName: "cancelRestore"
-                        text: qsTr("Cancel")
-                        onClicked: confirmRestore.close()
-                    }
-
-                    QuietButton {
-                        objectName: "confirmRestore"
-                        text: qsTr("Restore")
-                        variant: "danger"
-                        onClicked: {
-                            confirmRestore.close()
-                            journal.restore_backup(root.pendingRestore)
-                        }
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
-    ThemedDialog {
+    ConfirmReplace {
         id: confirmReplace
-        objectName: "confirmReplace"
-        width: 408
-        title: qsTr("Replace notes in that folder?")
-
-        contentItem: Column {
-            width: 380
-            spacing: 12
-
-            Label {
-                width: parent.width
-                text: qsTr("That folder already holds notes with the same kind of names. Exporting will replace them. Board cards are local references and may show Missing block when imported into a different graph; the drawing itself travels in boards/.")
-                color: theme.text
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: theme.rule
-            }
-
-            Item {
-                width: parent.width
-                height: 32
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    QuietButton {
-                        objectName: "cancelExport"
-                        text: qsTr("Cancel")
-                        onClicked: confirmReplace.close()
-                    }
-
-                    QuietButton {
-                        objectName: "confirmExport"
-                        text: qsTr("Export anyway")
-                        variant: "primary"
-                        onClicked: {
-                            confirmReplace.close()
-                            journal.export_to(root.pendingExport)
-                        }
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
+        journal: appJournal
     }
 
     // `?` opens the help only where it cannot be typed: while a text entry holds focus this
@@ -5282,138 +3531,16 @@ ApplicationWindow {
     Shortcut {
         sequences: ["?", "Shift+?", "Shift+/"]
         context: Shortcut.WindowShortcut
-        enabled: !searchField.activeFocus && !fontFilter.activeFocus
-                 && !renamePageField.activeFocus && !boardNameField.activeFocus
-                 && !pickerField.activeFocus && !dumpRaw.activeFocus
+        enabled: !searchField.activeFocus && !fontDialog.fieldFocused
+                 && !renamePageDialog.fieldFocused && !newBoardDialog.fieldFocused
+                 && !blockPicker.fieldFocused && !dumpDialog.fieldFocused
                  && root.editingRow < 0
         onActivated: root.openShortcutsHelp()
     }
 
-    ThemedDialog {
+    ShortcutsHelpDialog {
         id: shortcutsHelpDialog
-        objectName: "shortcutsDialog"
-        width: 560
-        title: qsTr("Keyboard shortcuts")
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-        onOpened: shortcutsHelpContent.forceActiveFocus()
-        onClosed: root.restoreShortcutsFocus()
-
-        contentItem: Column {
-            id: shortcutsHelpContent
-            objectName: "shortcutsContent"
-            width: 532
-            spacing: 10
-            focus: true
-
-            Keys.onEscapePressed: shortcutsHelpDialog.close()
-
-            Label {
-                width: parent.width
-                text: qsTr("Esc closes this help and returns focus to where it was.")
-                color: theme.textMuted
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-
-            Repeater {
-                model: [
-                    { title: qsTr("Global"), entries: [
-                        ["Ctrl+K", qsTr("Focus search")],
-                        ["Ctrl+B", qsTr("Show or hide the sidebar (bold is typed ** in a block)")],
-                        ["Ctrl+Z", qsTr("Undo")],
-                        ["Ctrl+Shift+Z", qsTr("Redo")],
-                        ["Alt+Left", qsTr("Back to the previous view")],
-                        ["Alt+Right", qsTr("Forward to the next view")],
-                        ["Ctrl+/", qsTr("Show this help (also ? outside a text field)")],
-                        ["Tab / Shift+Tab", qsTr("Move between the sidebar, header and collections when focus is outside a block")],
-                        ["Enter / Space", qsTr("Activate the focused control")]
-                    ] },
-                    { title: qsTr("Editor"), entries: [
-                        ["Enter", qsTr("Split the block")],
-                        ["Shift+Enter", qsTr("New line inside the block")],
-                        ["Ctrl+Enter", qsTr("Cycle the block marker")],
-                        ["Ctrl+Shift+S", qsTr("Schedule the current block (the block being edited, or the current block row)")],
-                        ["Ctrl+Shift+R", qsTr("Toggle remote for the day in view")],
-                        ["Tab / Shift+Tab", qsTr("Indent / outdent the block")],
-                        ["Backspace in an empty block", qsTr("Delete the empty block")],
-                        ["Up / Down at a block edge", qsTr("Move to the previous / next block")],
-                        ["Ctrl+.", qsTr("Fold or unfold the current block")]
-                    ] },
-                    { title: qsTr("Search"), entries: [
-                        ["Ctrl+Enter in the search field", qsTr("Open all results")]
-                    ] },
-                    { title: qsTr("Menus"), entries: [
-                        ["/", qsTr("Block commands — Up/Down move, Enter runs, Esc dismisses")],
-                        ["[[", qsTr("Page completion — Up/Down move, Enter inserts, Esc dismisses")],
-                        ["#", qsTr("Tag completion — Up/Down move, Enter inserts, Esc dismisses")],
-                        ["/fold", qsTr("Fold or unfold this block")],
-                        ["/delete", qsTr("Delete this block and its children")],
-                        ["/indent /outdent", qsTr("Indent or outdent this block")]
-                    ] }
-                ]
-
-                delegate: Column {
-                    width: shortcutsHelpContent.width
-                    spacing: 5
-
-                    Label {
-                        objectName: "shortcutsGroup"
-                        text: modelData.title
-                        color: theme.textGhost
-                        font.pixelSize: 10
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.6
-                        font.bold: true
-                        topPadding: 6
-                    }
-
-                    Repeater {
-                        model: modelData.entries
-
-                        delegate: Row {
-                            width: shortcutsHelpContent.width
-                            spacing: 10
-
-                            Label {
-                                objectName: "shortcutsKey"
-                                width: 196
-                                text: modelData[0]
-                                color: theme.text
-                                font.pixelSize: 13
-                                font.bold: true
-                                elide: Text.ElideRight
-                            }
-
-                            Label {
-                                objectName: "shortcutsText"
-                                width: shortcutsHelpContent.width - 206
-                                text: modelData[1]
-                                color: theme.textMuted
-                                font.pixelSize: 12
-                                wrapMode: Text.WordWrap
-                            }
-                        }
-                    }
-                }
-            }
-
-            Item {
-                width: parent.width
-                height: 32
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    QuietButton {
-                        objectName: "closeShortcutsHelp"
-                        text: qsTr("Close")
-                        onClicked: shortcutsHelpDialog.close()
-                    }
-                }
-            }
-        }
+        window: root
+        theme: appTheme
     }
 }

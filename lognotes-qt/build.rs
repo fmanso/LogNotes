@@ -12,6 +12,19 @@ fn main() {
         "qml/LinkMenu.qml",
         "qml/PageMenu.qml",
         "qml/SearchPanel.qml",
+        "qml/DatePopup.qml",
+        "qml/DumpDialog.qml",
+        "qml/SettingsPage.qml",
+        "qml/FontDialog.qml",
+        "qml/NewBoardDialog.qml",
+        "qml/BlockPicker.qml",
+        "qml/ImportModeChooser.qml",
+        "qml/RenamePageDialog.qml",
+        "qml/DeletePageDialog.qml",
+        "qml/ConfirmRestore.qml",
+        "qml/ConfirmReplace.qml",
+        "qml/ShortcutsHelpDialog.qml",
+        "qml/StatusOverlay.qml",
     ]))
     .qt_module("Quick")
     .qt_module("WebEngineQuick")

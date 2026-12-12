@@ -1,0 +1,140 @@
+import QtQuick
+import QtQuick.Controls
+
+ThemedDialogBase {
+    id: shortcutsHelpDialog
+
+    function focusContent() {
+        shortcutsHelpContent.forceActiveFocus()
+    }
+    property var window
+
+    component QuietButton: QuietButtonBase {
+        window: shortcutsHelpDialog.window
+        theme: shortcutsHelpDialog.theme
+    }
+    objectName: "shortcutsDialog"
+    width: 560
+    title: qsTr("Keyboard shortcuts")
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    onOpened: shortcutsHelpContent.forceActiveFocus()
+    onClosed: window.restoreShortcutsFocus()
+
+    contentItem: Column {
+        id: shortcutsHelpContent
+        objectName: "shortcutsContent"
+        width: 532
+        spacing: 10
+        focus: true
+
+        Keys.onEscapePressed: shortcutsHelpDialog.close()
+
+        Label {
+            width: parent.width
+            text: qsTr("Esc closes this help and returns focus to where it was.")
+            color: theme.textMuted
+            font.pixelSize: 12
+            wrapMode: Text.WordWrap
+        }
+
+        Repeater {
+            model: [
+                { title: qsTr("Global"), entries: [
+                    ["Ctrl+K", qsTr("Focus search")],
+                    ["Ctrl+B", qsTr("Show or hide the sidebar (bold is typed ** in a block)")],
+                    ["Ctrl+Z", qsTr("Undo")],
+                    ["Ctrl+Shift+Z", qsTr("Redo")],
+                    ["Alt+Left", qsTr("Back to the previous view")],
+                    ["Alt+Right", qsTr("Forward to the next view")],
+                    ["Ctrl+/", qsTr("Show this help (also ? outside a text field)")],
+                    ["Tab / Shift+Tab", qsTr("Move between the sidebar, header and collections when focus is outside a block")],
+                    ["Enter / Space", qsTr("Activate the focused control")]
+                ] },
+                { title: qsTr("Editor"), entries: [
+                    ["Enter", qsTr("Split the block")],
+                    ["Shift+Enter", qsTr("New line inside the block")],
+                    ["Ctrl+Enter", qsTr("Cycle the block marker")],
+                    ["Ctrl+Shift+S", qsTr("Schedule the current block (the block being edited, or the current block row)")],
+                    ["Ctrl+Shift+R", qsTr("Toggle remote for the day in view")],
+                    ["Tab / Shift+Tab", qsTr("Indent / outdent the block")],
+                    ["Backspace in an empty block", qsTr("Delete the empty block")],
+                    ["Up / Down at a block edge", qsTr("Move to the previous / next block")],
+                    ["Ctrl+.", qsTr("Fold or unfold the current block")]
+                ] },
+                { title: qsTr("Search"), entries: [
+                    ["Ctrl+Enter in the search field", qsTr("Open all results")]
+                ] },
+                { title: qsTr("Menus"), entries: [
+                    ["/", qsTr("Block commands — Up/Down move, Enter runs, Esc dismisses")],
+                    ["[[", qsTr("Page completion — Up/Down move, Enter inserts, Esc dismisses")],
+                    ["#", qsTr("Tag completion — Up/Down move, Enter inserts, Esc dismisses")],
+                    ["/fold", qsTr("Fold or unfold this block")],
+                    ["/delete", qsTr("Delete this block and its children")],
+                    ["/indent /outdent", qsTr("Indent or outdent this block")]
+                ] }
+            ]
+
+            delegate: Column {
+                width: shortcutsHelpContent.width
+                spacing: 5
+
+                Label {
+                    objectName: "shortcutsGroup"
+                    text: modelData.title
+                    color: theme.textGhost
+                    font.pixelSize: 10
+                    font.capitalization: Font.AllUppercase
+                    font.letterSpacing: 0.6
+                    font.bold: true
+                    topPadding: 6
+                }
+
+                Repeater {
+                    model: modelData.entries
+
+                    delegate: Row {
+                        width: shortcutsHelpContent.width
+                        spacing: 10
+
+                        Label {
+                            objectName: "shortcutsKey"
+                            width: 196
+                            text: modelData[0]
+                            color: theme.text
+                            font.pixelSize: 13
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            objectName: "shortcutsText"
+                            width: shortcutsHelpContent.width - 206
+                            text: modelData[1]
+                            color: theme.textMuted
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+            }
+        }
+
+        Item {
+            width: parent.width
+            height: 32
+
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                QuietButton {
+                    objectName: "closeShortcutsHelp"
+                    text: qsTr("Close")
+                    onClicked: shortcutsHelpDialog.close()
+                }
+            }
+        }
+    }
+}
