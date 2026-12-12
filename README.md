@@ -71,7 +71,7 @@ host: it exists only while the app runs, and it writes through the app.
 
 ## Downloading a build
 
-[v0.3.0](https://github.com/fmanso/LogNotes/releases) — a Linux tarball (both binaries, `.desktop`
+[v0.4.0](https://github.com/fmanso/LogNotes/releases) — a Linux tarball (both binaries, `.desktop`
 entry, icon) and a Windows zip that carries its Qt libraries and both executables, with
 `SHA256SUMS.txt` beside them. Pushing a `v*` tag is what publishes a release: CI builds both
 platforms and attaches them. Every push to main also builds both packages and keeps them as that
@@ -83,12 +83,12 @@ On Linux, unpack the tarball and install the files it carries (the version in th
 release):
 
 ```bash
-tar -xzf lognotes-0.3.0-linux-x86_64.tar.gz
-install -Dm755 lognotes-0.3.0/lognotes-qt ~/.local/bin/lognotes-qt
-install -Dm755 lognotes-0.3.0/lognotes-mcp ~/.local/bin/lognotes-mcp
-install -Dm644 lognotes-0.3.0/lognotes.desktop ~/.local/share/applications/lognotes.desktop
-install -Dm644 lognotes-0.3.0/lognotes.svg ~/.local/share/icons/hicolor/scalable/apps/lognotes.svg
-install -Dm644 lognotes-0.3.0/README.md ~/.local/share/doc/lognotes/README.md
+tar -xzf lognotes-0.4.0-linux-x86_64.tar.gz
+install -Dm755 lognotes-0.4.0/lognotes-qt ~/.local/bin/lognotes-qt
+install -Dm755 lognotes-0.4.0/lognotes-mcp ~/.local/bin/lognotes-mcp
+install -Dm644 lognotes-0.4.0/lognotes.desktop ~/.local/share/applications/lognotes.desktop
+install -Dm644 lognotes-0.4.0/lognotes.svg ~/.local/share/icons/hicolor/scalable/apps/lognotes.svg
+install -Dm644 lognotes-0.4.0/README.md ~/.local/share/doc/lognotes/README.md
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```
 
