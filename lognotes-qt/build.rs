@@ -1,14 +1,43 @@
 use cxx_qt_build::{CxxQtBuilder, QmlModule};
 
 fn main() {
-    let mut builder =
-        CxxQtBuilder::new_qml_module(QmlModule::new("com.lognotes.app").qml_file("qml/main.qml"))
-            .qt_module("Quick")
-            .qt_module("WebEngineQuick")
-            .qt_module("WebChannelQuick")
-            .cpp_file("webengine_shim.cpp")
-            .cpp_file("window_shim.cpp")
-            .files(["src/journal.rs", "src/window.rs"]);
+    let mut builder = CxxQtBuilder::new_qml_module(QmlModule::new("com.lognotes.app").qml_files([
+        "qml/main.qml",
+        "qml/Theme.qml",
+        "qml/QuietButtonBase.qml",
+        "qml/WindowControlBase.qml",
+        "qml/ThemedDialogBase.qml",
+        "qml/QuietFieldBase.qml",
+        "qml/SlashMenu.qml",
+        "qml/LinkMenu.qml",
+        "qml/PageMenu.qml",
+        "qml/SearchPanel.qml",
+        "qml/DatePopup.qml",
+        "qml/DumpDialog.qml",
+        "qml/SettingsPage.qml",
+        "qml/FontDialog.qml",
+        "qml/NewBoardDialog.qml",
+        "qml/BlockPicker.qml",
+        "qml/ImportModeChooser.qml",
+        "qml/RenamePageDialog.qml",
+        "qml/DeletePageDialog.qml",
+        "qml/ConfirmRestore.qml",
+        "qml/ConfirmReplace.qml",
+        "qml/ShortcutsHelpDialog.qml",
+        "qml/StatusOverlay.qml",
+        "qml/TopBar.qml",
+        "qml/Sidebar.qml",
+        "qml/PageHeader.qml",
+        "qml/RemoteStrip.qml",
+        "qml/BoardView.qml",
+        "qml/BlockRow.qml",
+    ]))
+    .qt_module("Quick")
+    .qt_module("WebEngineQuick")
+    .qt_module("WebChannelQuick")
+    .cpp_file("webengine_shim.cpp")
+    .cpp_file("window_shim.cpp")
+    .files(["src/journal.rs", "src/window.rs"]);
 
     // The live-test driver is development-only: without this feature the app links no QtTest and
     // carries no test hooks.
