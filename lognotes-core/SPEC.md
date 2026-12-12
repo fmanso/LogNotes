@@ -187,10 +187,10 @@ whose `link` is `lognotes://block/<id>` and whose `customData.blockId` is the sa
 block text: the app projects the canonical block on every request, so a card cannot drift from its block.
 
 A board page holds no blocks: the private `Action::Insert` refuses one with `BlockOnBoard`, so every command
-that would add a block fails visibly. A block that pre-U2 data left behind is still readable and deletable,
-and undo restores it through `Action::InsertSubtree`; no delete is turned into a silent no-op. Search still
-lists a board as a page but never its blocks: the block query and the total both exclude a page with a board
-row, and Ctrl+K and the Block + picker share that query.
+that would add a block fails visibly. A block that an older graph left behind is still readable and
+deletable, and undo restores it through `Action::InsertSubtree`; no delete is turned into a silent no-op.
+Search still lists a board as a page but never its blocks: the block query and the total both exclude a
+page with a board row, and Ctrl+K and the Block + picker share that query.
 
 The document is written by a debounced `save_board_document`, outside app undo. Excalidraw owns the
 canvas's own undo. Deleting a board page captures the document (`BoardCapture`), so one app undo restores
@@ -376,13 +376,13 @@ and an unreadable page or document failing before anything is written.
 
 ## Errors
 
-One typed error enum — `NotFound`, `InvalidPosition` (no key fits between the neighbours), `BadOffset`
-(not on a character boundary), `BadDate`, `BadPageName`, `BadRenameName`, `PageExists`, `PageNotFound`,
-`PageHasLinks`, `BlockOnBoard` (a board cannot hold blocks; names the page or the import file),
-`InvalidConsolidation` (a project write was refused before changing anything), `SchemaTooNew`, `Storage`
-(wrapped sqlite error), `Backup` (a copy or an export could not be
-written). No panic on any input the bridge can pass. Every variant carries enough context to name the
-offending page or block in a UI message.
+One typed error enum — `NotFound`, `InvalidPosition` (no key fits between the neighbours),
+`BadOffset` (not on a character boundary), `BadDate`, `BadPageName`, `BadRenameName`, `PageExists`,
+`PageNotFound`, `PageHasLinks`, `BlockOnBoard` (a board cannot hold blocks; names the page or the
+import file), `InvalidConsolidation` (a project write was refused before changing anything),
+`SchemaTooNew`, `Storage` (wrapped sqlite error), `Backup` (a copy or an export could not be
+written). No panic on any input the bridge can pass. Every variant carries enough context to name
+the offending page or block in a UI message.
 
 Dates are validated by round-trip, not by `parse` alone: chrono accepts `2026-4-3`, and a store that
 silently treats it as a second spelling of `2026-04-03` would hand out two keys for one day.

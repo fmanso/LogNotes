@@ -56,6 +56,24 @@ Forward with no forward entry SHALL be no-ops that keep focus and text where the
 - **WHEN** the back stack is empty, the caret is in a block, and the user presses Back
 - **THEN** the view, focus, and the block's text are unchanged
 
+### Requirement: Back skips a destination that no longer exists
+
+Back and Forward SHALL scan their stack for the first usable entry. A page entry is usable only while the
+page still exists; a dead page entry SHALL be skipped in the same direction and SHALL NOT be reopened, so it
+is never recreated. When nothing usable remains, the destination SHALL be the journal with the current
+loaded days. The current view SHALL still be pushed to the opposite stack once, so Forward can return.
+
+#### Scenario: Back skips a deleted page
+
+- **WHEN** a page entry on the stack names a page that no longer exists and the user presses Back
+- **THEN** Back skips it and continues to the first earlier destination that still exists; the missing page
+  is not reopened or recreated
+
+#### Scenario: Nothing restorable remains
+
+- **WHEN** every page entry on the stack has been deleted
+- **THEN** Back lands on the journal with the current loaded days, and Forward returns the view it left
+
 ### Requirement: Layers over the view are not history steps
 
 Editing, folding, indenting, a theme change, the sidebar toggle, opening or closing Settings, and the

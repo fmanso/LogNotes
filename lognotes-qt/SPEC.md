@@ -114,8 +114,9 @@ written), `remote_history` (the same objects for every quarter with written days
 `page_remote` (whether the day page in view is remote).
 
 Two more belong to the quick switcher: `hits` is the last search answer as
-`{"error": "…", "hits": […]}` (its own change signal is what rebuilds the list, so no counter is needed),
-and `focus_row` is the row a search hit asked the caret to go to, -1 when none.
+`{"error": "…", "query": "…", "total": 0, "hits": […]}` (its own change signal is what rebuilds the list,
+so no counter is needed), and `focus_row` is the row a search hit asked the caret to go to, -1 when none.
+`query` is the exact dispatched query the answer belongs to.
 
 `board` is the board's Excalidraw document as text, empty outside a board. `board_blocks` is the map the
 canvas needs to draw its cards, keyed by block id: each entry has `blockId`, `html`, `marker`, `scheduled`,
@@ -141,8 +142,9 @@ agenda. `Mode` keeps `Journal`, `Page(name)` and `Search(query)` only. The canva
 the outline otherwise. `journal.view` still reports `"board"` for a canvas page, so QML keeps working.
 `open_page` is the one open path, used by Favourites, Recent, Ctrl+K results and `[[links]]`; opening never
 creates a board and never converts either type. `create_board` is the only creator and persists
-`Mode::Page(name)`. There is no view switch: a board never shows blocks, and a page never shows the canvas. So a day has two views — where it sits in the column, and its
-own page — and only the column carries the agenda.
+`Mode::Page(name)`. There is no view switch: a board never shows blocks, and a page never shows the canvas.
+So a day has two views — where it sits in the column, and its own page — and only the column carries the
+agenda.
 
 The page names ride along with each snapshot as a JSON array (`page_names`) for the dump context, and
 `board_names` rides beside it as the board pages' names for the New board dialog and the type mark. Link
@@ -395,8 +397,10 @@ the caret on the empty body line, because a fence is the only way the block can 
   sidebar, the search field, the date picker, a board card, the full-results step, and Esc out of the full
   results. Editing, folding, the theme, the sidebar toggle, Settings, and the help do not push. A page and
   its canvas are one destination named by the page, so opening the same name does not push a second entry.
-  Leaving flushes the pending editor text, and leaving a board drains the canvas through the same
-  `lognotesFlush`/250 ms path closing uses.
+  Back and Forward scan the stack for the first entry whose page still exists; a page deleted since its
+  visit is skipped and never reopened or recreated, and when none remains the journal returns with its
+  loaded days. Leaving flushes the pending editor text, and leaving a board drains the canvas through the
+  same `lognotesFlush`/250 ms path closing uses.
   On return the block id resolves in the new snapshot and takes the caret at its offset; a block that is
   gone or folded away falls back to the first editable block in the same view. Full search results reopen
   their query without inventing a caret. The board card's `openBlock` is published as a view request
@@ -411,10 +415,12 @@ the caret on the empty body line, because a fence is the only way the block can 
   page hits and then block hits, each with where it lives — `today`, a date, or a page name. QML prepends
   at most one leading page-kind hit: a strict date with no written-day hit reads `Go to “YYYY-MM-DD”`,
   and a fresh valid name with no hits reads `Create page “X”`; neither is offered for brackets or a line
-  break, and a matching hit suppresses the create row. Both rows are kind `"page"`, so the group label,
-  the trailing `page`, the board-mark check and `searchActivate` need no special case. `Up`/`Down` and
-  `Enter` drive it, `Esc` closes it. Opening a block hit asks for its page or day and for the caret to go
-  to `focus_row`; the caret is then put on the match by looking for the query in that row's text, since
+  break, and a matching hit suppresses the create row. The answer echoes the dispatched query (`query`),
+  and QML adds a leading row only while that answer's query matches the trimmed field; typing another
+  character removes the stale row until the new answer arrives. Both rows are kind `"page"`, so the group
+  label, the trailing `page`, the board-mark check and `searchActivate` need no special case. `Up`/`Down`
+  and `Enter` drive it, `Esc` closes it. Opening a block hit asks for its page or day and for the caret to
+  go to `focus_row`; the caret is then put on the match by looking for the query in that row's text, since
   core returns where the block is, not where in the block the words are.
 - **One button style, one popup palette.** `QuietButton` is the window's only button: an outlined control in
   the page's own colours. `main` forces the Quick Controls style to `Basic` before the application object

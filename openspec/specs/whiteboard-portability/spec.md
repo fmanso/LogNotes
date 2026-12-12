@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Moves a board through export, import, and backup without pretending a canvas is Markdown. The board's own
-notes survive as blocks and its Excalidraw document travels beside them as a file the Markdown reader
-ignores.
+Moves a board through export, import, and backup without pretending a canvas is Markdown. Its cards point
+at blocks that live on pages and days, and its Excalidraw document travels beside the page as a file the
+Markdown reader ignores.
 
 ## Requirements
 

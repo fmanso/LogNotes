@@ -98,7 +98,7 @@ load offline from a local bundle. Blocks appear on the canvas only as block card
 
 #### Scenario: Legacy block delete
 
-- **WHEN** pre-U2 data has a block on a board page and the user deletes it
+- **WHEN** an older graph has a block on a board page and the user deletes it
 - **THEN** the delete succeeds, and one undo restores the block
 
 #### Scenario: Add a block from the header

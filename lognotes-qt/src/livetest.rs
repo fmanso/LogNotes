@@ -4861,10 +4861,16 @@ pub fn run() -> ! {
         driver::named_text(&QString::from("searchTitle"), 0).to_string()
             == "Create page “U5 Fresh Page”",
         format!(
-            "first={:?} count={} field={:?} hits={}",
+            "first={:?} count={} field={:?} focus={} selected={} open={} hits={}",
             driver::named_text(&QString::from("searchTitle"), 0),
             driver::search_count(),
             driver::named_string(&QString::from("searchField"), &QString::from("text")),
+            driver::focus_name(),
+            driver::named_string(
+                &QString::from("mainWindow"),
+                &QString::from("searchSelected")
+            ),
+            driver::named_bool(&QString::from("mainWindow"), &QString::from("searchOpen")),
             driver::journal_property(&QString::from("hits"))
         ),
     );
@@ -5392,6 +5398,19 @@ pub fn run_navigation() -> ! {
             .insert_block(page, None, "fold child")
             .expect("the child");
         store.indent(child).expect("indent the child");
+
+        let page = store
+            .ensure_page("History Dead")
+            .expect("the page the history test deletes");
+        store
+            .insert_block(page, None, "history dead block")
+            .expect("a block");
+        for name in ["Stack Skip", "Stack Dead"] {
+            let page = store.ensure_page(name).expect("a stack page");
+            store
+                .insert_block(page, None, "stack block")
+                .expect("a block");
+        }
 
         let source = store.ensure_page("Card Source").expect("the card's page");
         let canvas_block = store
@@ -6004,6 +6023,146 @@ pub fn run_navigation() -> ! {
         ),
     );
     shot("04-navigation-search");
+
+    // A page deleted through its own menu is gone from the world; Back must not reopen or recreate it.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_view("journal");
+    driver::settle();
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("History Dead"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("History Dead");
+    driver::settle();
+    driver::click_named(&QString::from("pageMenuButton"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("deletePageMenuItem"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("confirmDeletePage"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("note"))
+            .to_string()
+            .starts_with("Deleted")
+    });
+    driver::settle();
+    back();
+    driver::wait_ms(400);
+    driver::settle();
+    let after_history_delete = Store::open(database.clone()).expect("open the navigation store");
+    let sidebar_after_delete = driver::journal_property(&QString::from("sidebar")).to_string();
+    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
+    check(
+        "Back after deleting a page does not reopen or recreate it",
+        page() != "History Dead"
+            && after_history_delete
+                .page_by_name("History Dead")
+                .expect("a lookup")
+                .is_none()
+            && !sidebar_after_delete.contains("History Dead"),
+        format!(
+            "view={} page={} exists={} sidebar={sidebar_after_delete}",
+            view(),
+            page(),
+            after_history_delete
+                .page_by_name("History Dead")
+                .expect("a lookup")
+                .is_some()
+        ),
+    );
+
+    // Clear the session history so the next stack holds only the pages this step creates.
+    while driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoBack")) {
+        back();
+        driver::wait_ms(300);
+    }
+    driver::settle();
+
+    // A dead page entry with a live one beneath it is skipped in the same direction.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Stack Skip"));
+    wait_page("Stack Skip");
+    driver::settle();
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Stack Dead"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Stack Dead");
+    driver::settle();
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Nav D"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Nav D");
+    driver::settle();
+    {
+        let mut store = Store::open(database.clone()).expect("open the navigation store");
+        let page = store
+            .page_by_name("Stack Dead")
+            .expect("a lookup")
+            .expect("the skipped page");
+        store.delete_page(page.id).expect("delete the skipped page");
+    }
+    // Refresh page_names without moving: the worker's snapshot is what the history scan reads.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Nav D"));
+    driver::settle();
+    back();
+    wait_page("Stack Skip");
+    driver::settle();
+    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
+    check(
+        "Back skips a deleted page and lands on the next live one",
+        view() == "page"
+            && page() == "Stack Skip"
+            && Store::open(database.clone())
+                .expect("open the navigation store")
+                .page_by_name("Stack Dead")
+                .expect("a lookup")
+                .is_none(),
+        format!("view={} page={}", view(), page()),
+    );
+
+    // With no page entry left to restore, Back lands on the journal and Forward returns the view.
+    driver::press_key(key::K, modifier::CTRL);
+    wait_until(|| driver::focus_name().to_string() == "searchField");
+    driver::type_text(&QString::from("Nav D"));
+    wait_until(|| driver::visible(&QString::from("searchList")));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_page("Nav D");
+    driver::settle();
+    {
+        let mut store = Store::open(database.clone()).expect("open the navigation store");
+        let page = store
+            .page_by_name("Stack Skip")
+            .expect("a lookup")
+            .expect("the page to delete");
+        store.delete_page(page.id).expect("delete the last page");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("Nav D"));
+    driver::settle();
+    back();
+    wait_view("journal");
+    driver::settle();
+    // Scenario: navigation-history / Back skips a destination that no longer exists / Nothing restorable remains
+    check(
+        "Back with nothing restorable lands on the journal and Forward returns",
+        view() == "journal"
+            && Store::open(database.clone())
+                .expect("open the navigation store")
+                .page_by_name("Stack Skip")
+                .expect("a lookup")
+                .is_none(),
+        format!("view={} page={}", view(), page()),
+    );
+    forward();
+    wait_page("Nav D");
+    driver::settle();
+    check(
+        "Forward returns the view Back left when the stack fell back to the journal",
+        view() == "page" && page() == "Nav D",
+        format!("view={} page={}", view(), page()),
+    );
 
     println!(
         "{}",

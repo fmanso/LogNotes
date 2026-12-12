@@ -5,6 +5,9 @@ use std::path::PathBuf;
 use lognotes_core::markdown::Ink;
 use lognotes_core::{EMPTY_DOCUMENT, Error, Marker, Store};
 
+#[path = "fixtures/mod.rs"]
+mod fixtures;
+
 fn ink() -> Ink<'static> {
     Ink {
         link: "",
@@ -29,28 +32,6 @@ fn temp_database(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory");
     dir.join("lognotes.db")
-}
-
-/// Pre-U2 data could have a block on a board page. The store refuses to create that state now, so the
-/// fixture writes the block first and then the board row with raw SQL: that is what an old graph holds.
-fn legacy_board_with_block(name: &str) -> (PathBuf, i64, i64) {
-    let path = temp_database(name);
-    let (page, block) = {
-        let mut store = Store::open(&path).expect("a store");
-        let page = store.ensure_page(name).expect("a page");
-        let block = store
-            .insert_block(page, None, "legacy block")
-            .expect("a block");
-        (page, block)
-    };
-    let conn = rusqlite::Connection::open(&path).expect("a raw connection");
-    conn.execute(
-        "INSERT INTO board (page_id, background, created_at, updated_at)
-         VALUES (?1, 'grid', ?2, ?2)",
-        rusqlite::params![page, "2026-12-12T00:00:00Z"],
-    )
-    .expect("a legacy board row");
-    (path, page, block)
 }
 
 #[test]
@@ -252,7 +233,7 @@ fn inserting_a_block_on_a_board_is_refused_and_writes_nothing() {
 // Scenario: note-storage / A board page cannot hold blocks / Legacy block delete and undo
 #[test]
 fn deleting_a_legacy_block_on_a_board_still_works_and_undo_restores_it() {
-    let (path, page, block) = legacy_board_with_block("legacy-delete");
+    let (path, page, block) = fixtures::legacy_board_with_block("legacy-delete", "legacy block");
     let mut store = Store::open(&path).expect("the legacy graph");
     assert_eq!(store.page_blocks(page).expect("blocks").len(), 1);
 

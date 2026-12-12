@@ -35,7 +35,7 @@ When the local Windows database does not exist but a graph exists under `%APPDAT
 ### Requirement: A board page cannot hold blocks
 
 A page that has a row in `board` SHALL NOT accept a new block. The insert SHALL be refused with
-`BlockOnBoard` naming the page and SHALL leave no block row. Deleting a block that pre-U2 data left behind
+`BlockOnBoard` naming the page and SHALL leave no block row. Deleting a block that an older graph left behind
 SHALL still work, and undo SHALL restore it. Block search SHALL omit blocks whose page is a board, and the
 result total SHALL not count them, so Ctrl+K and the board's block picker agree with the list. A board SHALL
 remain findable as a page.
@@ -47,7 +47,7 @@ remain findable as a page.
 
 #### Scenario: Legacy block delete and undo
 
-- **WHEN** pre-U2 data has a block on a board page and the user deletes it
+- **WHEN** an older graph has a block on a board page and the user deletes it
 - **THEN** the delete succeeds and one undo restores the block
 
 #### Scenario: Search over a board
