@@ -227,6 +227,68 @@ holidays. Past quarters carry fact only.
 - **THEN** its effective mode is office, but it does not add to `known`, to `plannedOffice`, or to the
   planned segment of the journal strip until it is explicitly marked
 
+### Requirement: The quarter calendar data is one core query
+
+The app SHALL compute one core query for the calendar quarter `quarter_offset` quarters from the
+quarter containing a validated `today`: the result SHALL echo that today, the shown year and quarter,
+and the effective offset clamped to ±200 quarters, and SHALL carry one entry per natural day of the
+shown quarter, each with its saved mode, its effective mode derived in core (remote only where a
+remote mode is saved, office everywhere else), and whether the day was written. Its counts SHALL
+describe the shown quarter by each date against the echoed today: written days up to today by
+effective mode, future days with a saved mode as planned remote or office, and future days with no
+saved mode as unmarked — each date counted once, however much was written into it ahead of time, so
+a past quarter has no planned or unmarked days and a future quarter has no written days. An offset
+past the bound SHALL still give the whole clamped quarter. The bridge SHALL own the offset between
+snapshots, so changing a day's mode never returns the calendar to today's quarter by accident.
+
+#### Scenario: Echoes today and the shown quarter
+
+- **WHEN** the calendar is asked as of a December `today` with offset 1, and as of a January `today`
+  with offset −1
+- **THEN** it echoes the asked today and gives the next year's Q1 and the previous year's Q4, one
+  entry per natural day from the quarter's first to its last day, leap days included
+
+#### Scenario: Every day carries its saved, effective and written state
+
+- **WHEN** the shown quarter holds a written remote day, a written day with no saved mode, a future
+  written-ahead day with no saved mode, and a future day marked office with no blocks
+- **THEN** each day's entry carries its saved mode or none, the effective mode derived from it, and
+  whether it was written — the future day with no saved mode reading effective office, no saved
+  mode, and written
+
+#### Scenario: Counts in the current quarter follow the date
+
+- **WHEN** the current quarter has written days up to today and future days marked remote, marked
+  office, written ahead unmarked, and untouched
+- **THEN** the counts give the written remote and office up to today, the planned remote and office
+  beyond it, and every remaining future day as unmarked, each date once
+
+#### Scenario: Counts in a past quarter have no planned days
+
+- **WHEN** the shown quarter ended before today and has written days and a day carrying a saved mode
+  that was never written
+- **THEN** the written counts cover its written days by effective mode, and the planned and
+  unmarked counts are zero
+
+#### Scenario: Counts in a future quarter have no written days
+
+- **WHEN** the shown quarter starts after today and has a written-ahead day marked remote and a day
+  marked office
+- **THEN** the written counts are zero, the planned counts cover both marked days, and every other
+  day of the quarter is unmarked
+
+#### Scenario: An offset beyond the bound still gives a whole quarter
+
+- **WHEN** the calendar is asked with an offset beyond ±200 quarters
+- **THEN** the effective offset is the bound, and the result is the whole quarter that bound names,
+  each of its days present, never an empty answer because of the offset
+
+#### Scenario: The calendar offset survives a day-mode change
+
+- **WHEN** the calendar has been shifted one quarter and a day's mode is then changed
+- **THEN** the next snapshot's calendar still shows the shifted quarter, with the changed day's
+  mode in it, and only an explicit return to today's quarter moves it back
+
 ### Requirement: The next fourteen days can be planned
 
 The app SHALL provide the 14 days from tomorrow, in date order, each with its current mode, as one named

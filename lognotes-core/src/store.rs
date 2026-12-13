@@ -17,8 +17,9 @@ use crate::markdown;
 use crate::markdown::{CompletionKind, LinkKind};
 use crate::model::{
     AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, DayMode, JournalDay, Marker,
-    NewBlock, Page, PageKind, ReferenceKind, ReferenceRow, RemoteForecast, RemoteQuarter, Renamed,
-    SearchResults, UpcomingDay,
+    NewBlock, Page, PageKind, REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind, ReferenceRow,
+    RemoteCalendar, RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast, RemoteQuarter,
+    Renamed, SearchResults, UpcomingDay,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -670,10 +671,9 @@ impl Store {
                 written: 0,
             });
             entry.written += 1;
-            match modes.get(&date) {
-                Some(DayMode::Remote) => entry.remote += 1,
-                Some(DayMode::Office) => entry.office += 1,
-                None => entry.office += 1,
+            match DayMode::effective(modes.get(&date).copied()) {
+                DayMode::Remote => entry.remote += 1,
+                DayMode::Office => entry.office += 1,
             }
         }
 
@@ -715,12 +715,11 @@ impl Store {
 
         let (mut remote, mut office) = (0, 0);
         for mode in known.values() {
-            match mode {
-                Some(DayMode::Remote) => remote += 1,
-                Some(DayMode::Office) => office += 1,
-                // Only written days up to today can be in `known` with no saved mode (future days
-                // enter only through an explicit mode), and their effective mode is office.
-                None => office += 1,
+            // Only written days up to today can be in `known` with no saved mode (future days
+            // enter only through an explicit mode); their effective mode is office.
+            match DayMode::effective(*mode) {
+                DayMode::Remote => remote += 1,
+                DayMode::Office => office += 1,
             }
         }
         let calendar_days_left = (end - today_date).num_days().max(0) as usize;
@@ -734,6 +733,75 @@ impl Store {
             planned_remote,
             planned_office,
             unmarked_remaining: calendar_days_left - planned.min(calendar_days_left),
+        })
+    }
+
+    /// The calendar of the quarter `quarter_offset` quarters from today's, clamped to
+    /// ±`REMOTE_CALENDAR_OFFSET_LIMIT`: a structured quarter for any offset, never an empty answer
+    /// because the offset wandered off. Every natural day of the shown quarter appears once — the
+    /// enumeration itself is the dedupe the forecast keeps with its map — with its saved and effective
+    /// modes and whether it was written. The counts split each date against `today`: written days up
+    /// to today by effective mode (a written day with no saved mode is office), future days with a
+    /// saved mode as planned, and future days with none as unmarked; a written-ahead future day is
+    /// planned or unmarked, never written, until its date arrives. An invalid `today` is refused
+    /// exactly as elsewhere.
+    pub fn remote_calendar(&self, today: &str, quarter_offset: i32) -> Result<RemoteCalendar> {
+        let today_date = ensure_date(today)?;
+        let (year, quarter) = quarter_of(today)?;
+        let offset =
+            quarter_offset.clamp(-REMOTE_CALENDAR_OFFSET_LIMIT, REMOTE_CALENDAR_OFFSET_LIMIT);
+        let total = year * 4 + (i32::from(quarter) - 1) + offset;
+        let shown_year = total.div_euclid(4);
+        let shown_quarter = (total.rem_euclid(4) + 1) as u8;
+        let start = quarter_start(shown_year, shown_quarter, today)?;
+        let end = quarter_end(shown_year, shown_quarter, today)?;
+        let modes = self.journal_day_modes()?;
+        let written = self.written_journal_dates()?;
+
+        let mut counts = RemoteCalendarCounts::default();
+        let mut days = Vec::new();
+        let mut day = start;
+        loop {
+            let date = day.format("%Y-%m-%d").to_string();
+            let saved_mode = modes.get(&date).copied();
+            let effective_mode = DayMode::effective(saved_mode);
+            let is_written = written.contains(&date);
+            if date.as_str() <= today {
+                if is_written {
+                    match effective_mode {
+                        DayMode::Remote => counts.written_remote += 1,
+                        DayMode::Office => counts.written_office += 1,
+                    }
+                }
+            } else {
+                match saved_mode {
+                    Some(DayMode::Remote) => counts.planned_remote += 1,
+                    Some(DayMode::Office) => counts.planned_office += 1,
+                    None => counts.unmarked_future += 1,
+                }
+            }
+            days.push(RemoteCalendarDay {
+                date,
+                saved_mode,
+                effective_mode,
+                written: is_written,
+            });
+            if day == end {
+                break;
+            }
+            let Some(next) = day.checked_add_days(Days::new(1)) else {
+                break;
+            };
+            day = next;
+        }
+
+        Ok(RemoteCalendar {
+            today: today_date.format("%Y-%m-%d").to_string(),
+            year: shown_year,
+            quarter: shown_quarter,
+            offset,
+            counts,
+            days,
         })
     }
 
@@ -3732,6 +3800,12 @@ pub fn quarter_of(date: &str) -> Result<(i32, u8)> {
     let parsed = ensure_date(date)?;
     let quarter = ((parsed.month() - 1) / 3 + 1) as u8;
     Ok((parsed.year(), quarter))
+}
+
+/// The first calendar day of a quarter. `within` is only named in the error, as at the quarter's end.
+fn quarter_start(year: i32, quarter: u8, within: &str) -> Result<NaiveDate> {
+    let month = (u32::from(quarter.saturating_sub(1)) * 3) + 1;
+    NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(|| Error::BadDate(within.to_string()))
 }
 
 /// The last calendar day of a quarter. `within` is only named in the error: a quarter of 1–4 always

@@ -19,7 +19,8 @@ use fs2::FileExt;
 use lognotes_core::markdown::{self, LinkKind};
 use lognotes_core::{
     AgendaRow, BlockRow, Board, DayMode, ImportMode, JournalDay, Marker, ReferenceKind,
-    ReferenceRow, RemoteForecast, RemoteQuarter, ReplaceBlock, SearchResults, Store, UpcomingDay,
+    ReferenceRow, RemoteCalendar, RemoteForecast, RemoteQuarter, ReplaceBlock, SearchResults,
+    Store, UpcomingDay,
 };
 
 use serde_json::json;
@@ -180,6 +181,9 @@ pub mod qobject {
         #[qproperty(QString, remote_next_days)]
         /// The cumulative fact over every quarter, as a JSON object.
         #[qproperty(QString, remote_totals)]
+        /// The remote-work quarter calendar for the quarter the bridge has shifted to, as one JSON
+        /// object echoing its offset, today, year, and quarter, with its counts and days.
+        #[qproperty(QString, remote_calendar)]
         /// The mode of the day page in view: "", "remote", or "office".
         #[qproperty(QString, page_day_mode)]
         #[qproperty(i32, loaded_days)]
@@ -506,6 +510,14 @@ pub mod qobject {
         #[qinvokable]
         fn set_day_mode(self: Pin<&mut Self>, date: &QString, mode: &QString);
 
+        /// Show the remote-work calendar `steps` quarters away from the one now shown.
+        #[qinvokable]
+        fn shift_remote_calendar(self: Pin<&mut Self>, steps: i32);
+
+        /// Show today's quarter in the remote-work calendar again.
+        #[qinvokable]
+        fn reset_remote_calendar(self: Pin<&mut Self>);
+
         /// Put a line in the note line without going to the worker: the same surface a refused
         /// rename answers on, for a refusal QML can state itself.
         #[qinvokable]
@@ -657,6 +669,8 @@ pub struct JournalRust {
     remote_next_days: QString,
     /// The cumulative fact over every quarter as JSON.
     remote_totals: QString,
+    /// The shown quarter's calendar as one JSON object, echo and all.
+    remote_calendar: QString,
     /// The mode of the day page in view.
     page_day_mode: QString,
     /// The sidebar as `{"favourites": […], "recent": […]}`, refreshed with every snapshot.
@@ -797,6 +811,12 @@ enum Command {
         date: String,
         mode: Option<DayMode>,
     },
+    /// Move the shown remote-work calendar quarter; the offset itself is worker view state, so
+    /// only the worker loop applies it, before the snapshot it answers with.
+    ShiftRemoteCalendar {
+        steps: i32,
+    },
+    ResetRemoteCalendar,
     BoardCreate {
         name: String,
     },
@@ -1871,6 +1891,15 @@ impl qobject::Journal {
             .dispatch(Some(Command::SetDayMode { date, mode }));
     }
 
+    fn shift_remote_calendar(mut self: Pin<&mut Self>, steps: i32) {
+        self.as_mut()
+            .dispatch(Some(Command::ShiftRemoteCalendar { steps }));
+    }
+
+    fn reset_remote_calendar(mut self: Pin<&mut Self>) {
+        self.as_mut().dispatch(Some(Command::ResetRemoteCalendar));
+    }
+
     fn show_note(mut self: Pin<&mut Self>, text: &QString) {
         let text = text.to_string();
         if !text.is_empty() {
@@ -2021,6 +2050,9 @@ impl qobject::Journal {
         ));
         self.as_mut().set_remote_totals(QString::from(
             remote_totals_json(&outcome.remote.totals).as_str(),
+        ));
+        self.as_mut().set_remote_calendar(QString::from(
+            remote_calendar_json(&outcome.remote.calendar).as_str(),
         ));
         self.as_mut().set_page_day_mode(QString::from(
             outcome
@@ -2259,6 +2291,20 @@ fn apply_page_action(
     }
 }
 
+/// The calendar offset a command leaves behind: only the two calendar commands move it, clamped to
+/// core's bound so the worker's own state can never wander past what the query will echo. Every
+/// other command — a day-mode change included — leaves it exactly where it was.
+fn remote_calendar_offset_after(current: i32, command: &Command) -> i32 {
+    let limit = lognotes_core::REMOTE_CALENDAR_OFFSET_LIMIT;
+    match command {
+        Command::ShiftRemoteCalendar { steps } => {
+            current.saturating_add(*steps).clamp(-limit, limit)
+        }
+        Command::ResetRemoteCalendar => 0,
+        _ => current.clamp(-limit, limit),
+    }
+}
+
 fn worker_loop(rx: mpsc::Receiver<Job>) {
     let mut store: Option<Store> = None;
     // Diagrams are drawn here, off the GUI thread, and remembered by content hash.
@@ -2266,6 +2312,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
     // The latest view the app asked for. An agent write refreshes that view after it lands.
     let mut current_dates: Vec<String> = Vec::new();
     let mut current_mode = Mode::Journal;
+    // Which quarter the remote-work calendar shows, in quarters from today's. View state of the
+    // worker loop, beside the view state above: it survives between snapshots, so a day-mode
+    // change (or any other command) never snaps the calendar back to today's quarter.
+    let mut current_remote_calendar_offset: i32 = 0;
 
     while let Ok(job) = rx.recv() {
         match job {
@@ -2304,7 +2354,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 }
                             }
                         }
-                        let outcome = snapshot(&mut opened, &dates, &mode, &mut diagrams);
+                        let outcome = snapshot(
+                            &mut opened,
+                            &dates,
+                            &mode,
+                            &mut diagrams,
+                            current_remote_calendar_offset,
+                        );
                         store = Some(opened);
                         deliver(queue, outcome);
                     }
@@ -2361,7 +2417,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     journal.apply_settings(queued, backups)
                 });
                 if let Some(next) = next {
-                    let outcome = snapshot(store, &dates, &next, &mut diagrams);
+                    let outcome = snapshot(
+                        store,
+                        &dates,
+                        &next,
+                        &mut diagrams,
+                        current_remote_calendar_offset,
+                    );
                     deliver(queue, outcome);
                 }
             }
@@ -2467,6 +2529,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                         &dates,
                                         &mode,
                                         &mut diagrams,
+                                        current_remote_calendar_offset,
                                     );
                                     deliver(queue, outcome);
                                 }
@@ -2559,7 +2622,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     .clone()
                     .queue(move |journal: Pin<&mut Journal>| journal.apply_settings(note, backups));
                 if reload {
-                    let outcome = snapshot(store, &dates, &mode, &mut diagrams);
+                    let outcome = snapshot(
+                        store,
+                        &dates,
+                        &mode,
+                        &mut diagrams,
+                        current_remote_calendar_offset,
+                    );
                     deliver(queue, outcome);
                 }
             }
@@ -2580,7 +2649,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             crate::diagnostics::info(&line);
                         }
                     }
-                    let outcome = snapshot(store, &current_dates, &current_mode, &mut diagrams);
+                    let outcome = snapshot(
+                        store,
+                        &current_dates,
+                        &current_mode,
+                        &mut diagrams,
+                        current_remote_calendar_offset,
+                    );
                     deliver(queue, outcome);
                 }
                 let _ = reply.send(answer.result);
@@ -2599,8 +2674,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 };
                 let outcome = match store.replace_block_with_tree(&request) {
                     Ok(replaced) => {
-                        let mut outcome =
-                            snapshot(store, &current_dates, &current_mode, &mut diagrams);
+                        let mut outcome = snapshot(
+                            store,
+                            &current_dates,
+                            &current_mode,
+                            &mut diagrams,
+                            current_remote_calendar_offset,
+                        );
                         outcome.note = Some(format!(
                             "Replaced the dump with {} blocks",
                             replaced.inserted
@@ -2610,8 +2690,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         outcome
                     }
                     Err(error) => {
-                        let mut outcome =
-                            snapshot(store, &current_dates, &current_mode, &mut diagrams);
+                        let mut outcome = snapshot(
+                            store,
+                            &current_dates,
+                            &current_mode,
+                            &mut diagrams,
+                            current_remote_calendar_offset,
+                        );
                         let message = error.to_string();
                         outcome.note = Some(message.clone());
                         outcome.dump_state = Some(ai::state_error(&message, ""));
@@ -2621,6 +2706,8 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 deliver(queue, outcome);
             }
             Job::Flush { command, done } => {
+                current_remote_calendar_offset =
+                    remote_calendar_offset_after(current_remote_calendar_offset, &command);
                 if let Some(store) = store.as_mut() {
                     let _ = run_command(store, command);
                 }
@@ -2650,7 +2737,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 let Some(store) = store.as_mut() else {
                     continue;
                 };
-                let outcome = snapshot(store, &dates, &mode, &mut diagrams);
+                let outcome = snapshot(
+                    store,
+                    &dates,
+                    &mode,
+                    &mut diagrams,
+                    current_remote_calendar_offset,
+                );
                 let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_more(outcome));
             }
             Job::Run {
@@ -2672,6 +2765,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             | Command::DeleteCustomTheme { .. }
                     )
                 );
+                if let Some(command) = &command {
+                    current_remote_calendar_offset =
+                        remote_calendar_offset_after(current_remote_calendar_offset, command);
+                }
                 let run = match command {
                     Some(command) => run_command(store, command),
                     None => Ok(()),
@@ -2687,10 +2784,22 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     }
                 }
                 let outcome = match run {
-                    Ok(()) => snapshot(store, &dates, &mode, &mut diagrams),
+                    Ok(()) => snapshot(
+                        store,
+                        &dates,
+                        &mode,
+                        &mut diagrams,
+                        current_remote_calendar_offset,
+                    ),
                     Err(error) if soft_command => {
                         // A refused gesture must not replace the canvas with the fatal error pane.
-                        let mut outcome = snapshot(store, &dates, &mode, &mut diagrams);
+                        let mut outcome = snapshot(
+                            store,
+                            &dates,
+                            &mode,
+                            &mut diagrams,
+                            current_remote_calendar_offset,
+                        );
                         outcome.note = Some(error);
                         outcome
                     }
@@ -2927,6 +3036,9 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
             .set_collapsed(block_id as i64, collapsed)
             .map_err(fail),
         Command::SetDayMode { date, mode } => store.set_day_mode(&date, mode).map_err(fail),
+        // The calendar offset is the worker loop's view state, applied there before this runs;
+        // the store has nothing to write for it.
+        Command::ShiftRemoteCalendar { .. } | Command::ResetRemoteCalendar => Ok(()),
         Command::Undo => store.undo().map(|_| ()).map_err(fail),
         Command::Redo => store.redo().map(|_| ()).map_err(fail),
     }
@@ -2934,7 +3046,7 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
 
 /// The full results of a query, as rows: a heading, then the pages whose name matched and the blocks
 /// whose text did. Block rows carry the block and where it lives, so their "from …" label can go there.
-fn search_outcome(store: &Store, query: &str) -> Outcome {
+fn search_outcome(store: &Store, query: &str, calendar_offset: i32) -> Outcome {
     let bundle = theme::resolve_bundle(store);
     let colours = bundle.active.ink();
     let found = store
@@ -2984,7 +3096,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         }
     }
 
-    let remote = remote_summary(store);
+    let remote = remote_summary(store, calendar_offset);
     Outcome {
         error: None,
         days: Vec::new(),
@@ -3030,11 +3142,17 @@ fn page_for(store: &mut Store, destination: &Destination) -> Result<i64, String>
     }
 }
 
-fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Diagrams) -> Outcome {
+fn snapshot(
+    store: &mut Store,
+    dates: &[String],
+    mode: &Mode,
+    diagrams: &mut Diagrams,
+    calendar_offset: i32,
+) -> Outcome {
     let bundle = theme::resolve_bundle(store);
     let theme = &bundle.active;
     if let Mode::Search(query) = mode {
-        return search_outcome(store, query);
+        return search_outcome(store, query, calendar_offset);
     }
     if let Mode::Page(name) = mode {
         let page = store.page_by_name(name).ok().flatten();
@@ -3042,7 +3160,7 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
             .as_ref()
             .is_some_and(|page| store.board_of_page(page.id).ok().flatten().is_some())
         {
-            return board_outcome(store, name);
+            return board_outcome(store, name, calendar_offset);
         }
         let (blocks, references) = match &page {
             Some(page) => (
@@ -3080,7 +3198,7 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
             linked_count,
             mode: day_mode,
         };
-        let remote = remote_summary(store);
+        let remote = remote_summary(store, calendar_offset);
         return Outcome {
             error: None,
             days: Vec::new(),
@@ -3137,7 +3255,7 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
         .iter()
         .flat_map(|day| drawn_for(&day.blocks, diagrams, theme))
         .collect();
-    let remote = remote_summary(store);
+    let remote = remote_summary(store, calendar_offset);
 
     Outcome {
         error: None,
@@ -3255,13 +3373,13 @@ fn board_web_url() -> String {
     QUrl::from_local_file(&QString::from(path.to_string_lossy().as_ref())).to_string()
 }
 
-fn board_outcome(store: &mut Store, name: &str) -> Outcome {
+fn board_outcome(store: &mut Store, name: &str, calendar_offset: i32) -> Outcome {
     let bundle = theme::resolve_bundle(store);
     let Some(board) = store.board_by_name(name).ok().flatten() else {
         return failed_outcome(format!("no board named {name}"));
     };
     let page_favourite = store.is_favourite(board.page_id).unwrap_or(false);
-    let remote = remote_summary(store);
+    let remote = remote_summary(store, calendar_offset);
 
     Outcome {
         error: None,
@@ -3632,8 +3750,8 @@ impl RemoteTotals {
 }
 
 /// Everything the remote-work surfaces read from one snapshot: the fact (current quarter and history),
-/// the current quarter's forecast, and the next fourteen days. Computed in core queries on the worker,
-/// so QML never filters days into shape.
+/// the current quarter's forecast, the next fourteen days, and the calendar of the quarter the
+/// bridge currently shows. Computed in core queries on the worker, so QML never filters days into shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct RemoteSummary {
     current: RemoteQuarter,
@@ -3641,11 +3759,12 @@ struct RemoteSummary {
     forecast: RemoteForecast,
     next_days: Vec<UpcomingDay>,
     totals: RemoteTotals,
+    calendar: RemoteCalendar,
 }
 
 /// The current quarter and every quarter with written days, newest first. The current quarter is always
 /// present, with zero counts when it has no written days, so the strip has something to show.
-fn remote_summary(store: &Store) -> RemoteSummary {
+fn remote_summary(store: &Store, calendar_offset: i32) -> RemoteSummary {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let history = store.remote_quarters(&today).unwrap_or_default();
     let (year, quarter) = lognotes_core::quarter_of(&today).unwrap_or((0, 1));
@@ -3676,6 +3795,21 @@ fn remote_summary(store: &Store) -> RemoteSummary {
         }),
         next_days: store.next_days(&today, 14).unwrap_or_default(),
         totals,
+        // The calendar is asked as of the same today the rest of the summary reads, with the
+        // worker's offset; the query clamps it, and the fallback keeps the echo's shape if the
+        // read itself fails (today here is the clock's, so it validates).
+        calendar: store
+            .remote_calendar(&today, calendar_offset)
+            .unwrap_or(RemoteCalendar {
+                today: today.clone(),
+                year,
+                quarter,
+                offset: calendar_offset.clamp(
+                    -lognotes_core::REMOTE_CALENDAR_OFFSET_LIMIT,
+                    lognotes_core::REMOTE_CALENDAR_OFFSET_LIMIT,
+                ),
+                ..RemoteCalendar::default()
+            }),
     }
 }
 
@@ -3729,6 +3863,44 @@ fn remote_next_days_json(days: &[UpcomingDay]) -> String {
         })
         .collect();
     format!("[{}]", items.join(","))
+}
+
+/// The shown quarter's calendar as one atomic payload: the offset, today, year, and quarter the
+/// query echoed, the counts in their wire names, and each day's saved mode (`null` for none), its
+/// effective mode, and whether it was written. The view paints from this echo alone.
+fn remote_calendar_json(calendar: &RemoteCalendar) -> String {
+    let days: Vec<String> = calendar
+        .days
+        .iter()
+        .map(|day| {
+            let mode = match day.saved_mode {
+                Some(mode) => json_string(mode.label()),
+                None => "null".to_string(),
+            };
+            format!(
+                "{{\"date\":{},\"mode\":{},\"effective\":{},\"written\":{}}}",
+                json_string(&day.date),
+                mode,
+                json_string(day.effective_mode.label()),
+                day.written
+            )
+        })
+        .collect();
+    format!(
+        "{{\"offset\":{},\"today\":{},\"year\":{},\"quarter\":{},\
+         \"counts\":{{\"writtenRemote\":{},\"writtenOffice\":{},\"plannedRemote\":{},\
+         \"plannedOffice\":{},\"unmarkedFuture\":{}}},\"days\":[{}]}}",
+        calendar.offset,
+        json_string(&calendar.today),
+        calendar.year,
+        calendar.quarter,
+        calendar.counts.written_remote,
+        calendar.counts.written_office,
+        calendar.counts.planned_remote,
+        calendar.counts.planned_office,
+        calendar.counts.unmarked_future,
+        days.join(",")
+    )
 }
 
 fn remote_totals_json(totals: &RemoteTotals) -> String {
@@ -3864,7 +4036,7 @@ fn chunk_from(start: &str, count: u32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lognotes_core::Store;
+    use lognotes_core::{RemoteCalendarCounts, RemoteCalendarDay, Store};
 
     fn run_test(store: &mut Store, command: Command) -> Result<(), String> {
         run_command(store, command)
@@ -4006,13 +4178,13 @@ mod tests {
         // Scenario: accessibility / Note text scales / The size is remembered
         let mut store = session();
         let mut diagrams = Diagrams::default();
-        let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams);
+        let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, 0);
         assert_eq!(outcome.note_size, lognotes_core::NOTE_SIZE_DEFAULT);
 
         store
             .set_setting("note_size", "22")
             .expect("write the size");
-        let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams);
+        let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, 0);
         assert_eq!(
             outcome.note_size, 22,
             "the snapshot carries the stored size"
@@ -4056,6 +4228,7 @@ mod tests {
             &[],
             &Mode::Page("2027-01-01".to_string()),
             &mut diagrams,
+            0,
         );
         let page = outcome.page.expect("a day page");
         assert_eq!(page.journal_date.as_deref(), Some("2027-01-01"));
@@ -4255,6 +4428,7 @@ mod tests {
             &[],
             &Mode::Page("2026-04-13".into()),
             &mut diagrams,
+            0,
         );
         let page = outcome.page.expect("a page view");
         assert_eq!(page.journal_date.as_deref(), Some("2026-04-13"));
@@ -4284,6 +4458,7 @@ mod tests {
             &[],
             &Mode::Page("My Project".into()),
             &mut diagrams,
+            0,
         );
         let page = outcome.page.expect("a page view");
         assert_eq!(page.journal_date, None);
@@ -4318,7 +4493,13 @@ mod tests {
             "opening a page created no board row"
         );
         let mut diagrams = Diagrams::default();
-        let outcome = snapshot(&mut store, &[], &Mode::Page("Plain".into()), &mut diagrams);
+        let outcome = snapshot(
+            &mut store,
+            &[],
+            &Mode::Page("Plain".into()),
+            &mut diagrams,
+            0,
+        );
         assert_eq!(outcome.view, "page", "a page opens in its outline");
         assert!(outcome.board.is_none());
 
@@ -4335,7 +4516,13 @@ mod tests {
             pages_before,
             "opening a board created no page row"
         );
-        let outcome = snapshot(&mut store, &[], &Mode::Page("Canvas".into()), &mut diagrams);
+        let outcome = snapshot(
+            &mut store,
+            &[],
+            &Mode::Page("Canvas".into()),
+            &mut diagrams,
+            0,
+        );
         assert_eq!(outcome.view, "board", "a board opens on its canvas");
         assert!(outcome.board.is_some());
         assert!(
@@ -4626,6 +4813,7 @@ mod tests {
             &[],
             &Mode::Page("2026-04-13".into()),
             &mut diagrams,
+            0,
         );
         assert_eq!(
             outcome.page.expect("a page view").mode,
@@ -4706,7 +4894,7 @@ mod tests {
     #[test]
     fn an_empty_graph_still_has_a_current_quarter() {
         let store = session();
-        let summary = remote_summary(&store);
+        let summary = remote_summary(&store, 0);
         assert!(summary.history.is_empty(), "no written day, no history");
         assert_eq!((summary.current.remote, summary.current.written), (0, 0));
         assert_eq!(summary.current.percent(), None);
@@ -4714,5 +4902,167 @@ mod tests {
         assert_eq!(summary.forecast.percent(), None);
         assert_eq!(summary.next_days.len(), 14);
         assert_eq!(summary.totals.written, 0);
+        assert_eq!(summary.calendar.offset, 0);
+        assert!(
+            !summary.calendar.days.is_empty(),
+            "the calendar is the whole current quarter even with nothing written"
+        );
+    }
+
+    // Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
+    // Scenario: remote-work / The quarter calendar data is one core query / Every day carries its saved, effective and written state
+    #[test]
+    fn the_calendar_json_carries_the_echo_counts_and_each_day() {
+        let calendar = RemoteCalendar {
+            today: "2026-12-15".to_string(),
+            year: 2027,
+            quarter: 1,
+            offset: 1,
+            counts: RemoteCalendarCounts {
+                written_remote: 0,
+                written_office: 0,
+                planned_remote: 1,
+                planned_office: 1,
+                unmarked_future: 88,
+            },
+            days: vec![
+                RemoteCalendarDay {
+                    date: "2027-01-01".to_string(),
+                    saved_mode: Some(DayMode::Remote),
+                    effective_mode: DayMode::Remote,
+                    written: true,
+                },
+                RemoteCalendarDay {
+                    date: "2027-01-02".to_string(),
+                    saved_mode: None,
+                    effective_mode: DayMode::Office,
+                    written: false,
+                },
+            ],
+        };
+        assert_eq!(
+            remote_calendar_json(&calendar),
+            r#"{"offset":1,"today":"2026-12-15","year":2027,"quarter":1,"counts":{"writtenRemote":0,"writtenOffice":0,"plannedRemote":1,"plannedOffice":1,"unmarkedFuture":88},"days":[{"date":"2027-01-01","mode":"remote","effective":"remote","written":true},{"date":"2027-01-02","mode":null,"effective":"office","written":false}]}"#
+        );
+    }
+
+    // Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
+    // Scenario: remote-work / The quarter calendar data is one core query / An offset beyond the bound still gives a whole quarter
+    #[test]
+    fn shifting_the_calendar_crosses_the_year_clamps_and_resets() {
+        let store = session();
+
+        let forward = remote_calendar_offset_after(0, &Command::ShiftRemoteCalendar { steps: 1 });
+        assert_eq!(forward, 1);
+        let next = store
+            .remote_calendar("2026-12-15", forward)
+            .expect("the next quarter's calendar");
+        let json = remote_calendar_json(&next);
+        assert!(
+            json.starts_with(r#"{"offset":1,"today":"2026-12-15","year":2027,"quarter":1,"#),
+            "one step forward from December 2026 is Q1 2027, echoed: {json}"
+        );
+
+        let backward = remote_calendar_offset_after(0, &Command::ShiftRemoteCalendar { steps: -1 });
+        assert_eq!(backward, -1);
+        let previous = store
+            .remote_calendar("2026-01-15", backward)
+            .expect("the previous quarter's calendar");
+        assert_eq!(
+            (previous.year, previous.quarter),
+            (2025, 4),
+            "one step back from January 2026 is Q4 2025"
+        );
+
+        assert_eq!(
+            remote_calendar_offset_after(200, &Command::ShiftRemoteCalendar { steps: 1 }),
+            200,
+            "shifting past the bound stays at it"
+        );
+        assert_eq!(
+            remote_calendar_offset_after(-200, &Command::ShiftRemoteCalendar { steps: -1 }),
+            -200
+        );
+        assert_eq!(
+            remote_calendar_offset_after(0, &Command::ShiftRemoteCalendar { steps: 999 }),
+            200,
+            "a wild step clamps to the bound, as the query itself does"
+        );
+        assert_eq!(
+            remote_calendar_offset_after(200, &Command::ShiftRemoteCalendar { steps: i32::MAX }),
+            200,
+            "and saturates rather than overflowing"
+        );
+        assert_eq!(
+            remote_calendar_offset_after(7, &Command::ResetRemoteCalendar),
+            0,
+            "reset returns to today's quarter"
+        );
+    }
+
+    // Scenario: remote-work / The quarter calendar data is one core query / The calendar offset survives a day-mode change
+    #[test]
+    fn a_day_mode_change_never_returns_the_calendar_to_todays_quarter() {
+        let mut store = session();
+        let page = store.ensure_journal_page("2026-04-13").expect("a day");
+        store.insert_block(page, None, "written").expect("a block");
+
+        // The worker loop's composition, step by step: shift the calendar one quarter, then run
+        // a day-mode command through the same offset arithmetic the loop runs, then snapshot
+        // with whatever offset survives.
+        let mut offset =
+            remote_calendar_offset_after(0, &Command::ShiftRemoteCalendar { steps: 1 });
+        assert_eq!(offset, 1, "the shift moved the calendar to next quarter");
+        let command = Command::SetDayMode {
+            date: "2026-04-13".to_string(),
+            mode: Some(DayMode::Remote),
+        };
+        let after_toggle = remote_calendar_offset_after(offset, &command);
+        run_test(&mut store, command).expect("the day-mode change");
+        offset = after_toggle;
+        assert_eq!(
+            offset, 1,
+            "regression B1: a day-mode change leaves the shifted offset at 1, never back at 0"
+        );
+
+        let mut diagrams = Diagrams::default();
+        let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, offset);
+        assert_eq!(
+            outcome.remote.calendar.offset, 1,
+            "the snapshot after the toggle still shows the shifted quarter"
+        );
+        let json = remote_calendar_json(&outcome.remote.calendar);
+        assert!(
+            json.starts_with(r#"{"offset":1,"#),
+            "and its payload echoes the shifted offset: {json}"
+        );
+
+        // The changed day itself reads in the shifted quarter's calendar.
+        let mut store = session();
+        let page = store.ensure_journal_page("2026-07-01").expect("a day");
+        store
+            .insert_block(page, None, "written ahead")
+            .expect("a block");
+        run_test(
+            &mut store,
+            Command::SetDayMode {
+                date: "2026-07-01".to_string(),
+                mode: Some(DayMode::Remote),
+            },
+        )
+        .expect("the day-mode change");
+        let shown = store
+            .remote_calendar("2026-04-10", offset)
+            .expect("the shifted quarter");
+        let day = shown
+            .days
+            .iter()
+            .find(|day| day.date == "2026-07-01")
+            .expect("the changed day in the shown quarter");
+        assert_eq!(
+            (day.saved_mode, day.effective_mode, day.written),
+            (Some(DayMode::Remote), DayMode::Remote, true),
+            "the mode change is in the shifted quarter's calendar the snapshot carries"
+        );
     }
 }
