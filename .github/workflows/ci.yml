@@ -14,6 +14,9 @@ env:
   QT_VERSION: '6.10.3'
 
 jobs:
+  # Gate split: pull_request runs the fast gate (fmt, spec coverage, clippy without the driver pass
+  # unless lognotes-qt changed, debug tests/build, no packaging or artifacts). Push to main,
+  # workflow_dispatch and workflow_call (release.yml) run the full CI, including packaging.
   # The platform this is developed on: every unit test, then the packaged release.
   linux:
     name: Linux
@@ -28,13 +31,33 @@ jobs:
           rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
 
       # Qt comes from the Qt project rather than the distribution: both jobs then build against the same
-      # version, and neither depends on what a distro happens to ship.
-      - name: Qt
+      # version, and neither depends on what a distro happens to ship. The aqtinstall tree is cached by
+      # QT_VERSION, platform/arch and modules (no sha or date): an exact hit skips the install below,
+      # and the save runs only on a miss.
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtwebengine-qtwebchannel-qtpositioning-v1
+
+      - name: Qt (install)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
         run: |
           python3 -m pip install --user aqtinstall
           # The board's canvas needs Qt WebEngine and Qt WebChannel; the base package carries the rest.
           python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 \
             -m qtwebengine qtwebchannel qtpositioning -O "$HOME/Qt"
+
+      - name: Save Qt cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtwebengine-qtwebchannel-qtpositioning-v1
+
+      - name: Qt environment
+        run: |
           echo "QTDIR=$HOME/Qt/$QT_VERSION/gcc_64" >> "$GITHUB_ENV"
           echo "$HOME/Qt/$QT_VERSION/gcc_64/bin" >> "$GITHUB_PATH"
           # The test binaries link against Qt at runtime, not only at build time.
@@ -56,19 +79,45 @@ jobs:
       - name: Spec coverage
         run: python3 scripts/spec-coverage.py
 
-      - name: Lints
+      # PR gate only: work out whether the diff touches lognotes-qt, to decide on the driver clippy
+      # pass below. On any failure to diff, keep the pass (touches_qt=true) rather than dropping it.
+      - name: Detect lognotes-qt changes
+        if: github.event_name == 'pull_request'
+        id: qt-diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          cargo clippy --workspace --all-targets --jobs 2
-          cargo clippy --workspace --all-targets --features lognotes-qt/driver --jobs 2
+          if git fetch --no-tags origin "$BASE_SHA" && \
+             git diff --name-only "$BASE_SHA" HEAD -- lognotes-qt/ > "$RUNNER_TEMP/changed-files.txt"; then
+            if [ -s "$RUNNER_TEMP/changed-files.txt" ]; then
+              echo "touches_qt=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "touches_qt=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "touches_qt=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # PR gate: base clippy pass only, with no fixed job cap. The driver pass runs in full CI, and in
+      # a PR that touches lognotes-qt.
+      - name: Lints
+        run: cargo clippy --workspace --all-targets
+
+      - name: Lints (driver feature)
+        if: github.event_name != 'pull_request' || steps.qt-diff.outputs.touches_qt == 'true'
+        run: cargo clippy --workspace --all-targets --features lognotes-qt/driver
 
       - name: Unit tests
-        run: cargo test --workspace --jobs 2
+        run: cargo test --workspace
 
+      # Packaging and artifacts are full-CI only (push to main, workflow_dispatch, workflow_call).
       - name: Package
+        if: github.event_name != 'pull_request'
         run: make dist
 
       # Every push to main leaves the packages as that run's artifacts; publishing stays a tag push.
-      - uses: actions/upload-artifact@v4
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
         with:
           name: lognotes-linux-${{ github.sha }}
           path: dist/*.tar.gz
@@ -86,29 +135,64 @@ jobs:
           toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
           rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
 
-      - name: Qt
+      # Same Qt cache as the Linux job, keyed by QT_VERSION, platform/arch and modules: an exact hit
+      # skips the install below, and the save runs only on a miss.
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/Qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtwebengine-qtwebchannel-qtpositioning-v1
+
+      - name: Qt (install)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           python -m pip install aqtinstall
           python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 `
             -m qtwebengine qtwebchannel qtpositioning -O "$env:RUNNER_TEMP\Qt"
+
+      - name: Save Qt cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/Qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtwebengine-qtwebchannel-qtpositioning-v1
+
+      - name: Qt environment
+        shell: pwsh
+        run: |
           $qtdir = "$env:RUNNER_TEMP\Qt\$env:QT_VERSION\msvc2022_64"
           echo "QTDIR=$qtdir" >> $env:GITHUB_ENV
           echo "$qtdir\bin" >> $env:GITHUB_PATH
 
       - uses: Swatinem/rust-cache@v2
 
+      # PR gate: debug tests and build only. Full CI (push to main, workflow_dispatch, workflow_call)
+      # keeps the release tests, release build and packaging.
+      - name: Unit tests (debug, PR gate)
+        if: github.event_name == 'pull_request'
+        run: cargo test --workspace
+
       - name: Unit tests
-        run: cargo test --workspace --release --jobs 2
+        if: github.event_name != 'pull_request'
+        run: cargo test --workspace --release
+
+      - name: Build (debug, PR gate)
+        if: github.event_name == 'pull_request'
+        run: cargo build -p lognotes-qt -p lognotes-mcp
 
       - name: Build
-        run: cargo build --release -p lognotes-qt -p lognotes-mcp --jobs 2
+        if: github.event_name != 'pull_request'
+        run: cargo build --release -p lognotes-qt -p lognotes-mcp
 
       - name: Package
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./packaging/windows.ps1
 
-      - uses: actions/upload-artifact@v4
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
         with:
           name: lognotes-windows-${{ github.sha }}
           path: dist/*.zip
