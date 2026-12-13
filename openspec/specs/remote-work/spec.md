@@ -289,28 +289,128 @@ snapshots, so changing a day's mode never returns the calendar to today's quarte
 - **THEN** the next snapshot's calendar still shows the shifted quarter, with the changed day's
   mode in it, and only an explicit return to today's quarter moves it back
 
-### Requirement: The next fourteen days can be planned
+### Requirement: The quarter calendar is planned and toggled from the statistics page
 
-The app SHALL provide the 14 days from tomorrow, in date order, each with its current mode, as one named
-query — the view SHALL NOT filter or assemble them. Each day on the statistics page SHALL carry the same
-segmented Remote | Office control as a day heading, so a future day can be planned without opening it.
+The statistics page SHALL show the calendar quarter the bridge is showing — three months side by side,
+wrapping to one per row when they do not fit — headed from the payload echo, never a local count or
+clock: the quarter label from the echoed year and quarter, previous and next quarter buttons that ask
+the bridge to shift, and a `Current quarter` button only when the echoed offset is not zero. Opening
+the page SHALL ask for today's quarter again. Under the header the page SHALL summarize the shown
+quarter from the payload's counts alone — written remote and office up to the echoed today, planned
+remote and office beyond it, and future unmarked days, each segment only when it counts something.
+The months SHALL use a Sun–Sat week header like the date picker, with neighbouring months' days blank
+and not clickable. A legend SHALL say the day encoding in words. One click or Space/Enter on a day
+SHALL write the contrary of its effective mode to the same saved mode column — explicit office from
+an effective remote day, remote from any other — outside app undo and without creating the day's page.
+A date up to the echoed today SHALL be the done toggle and a later date the planned toggle, with no
+job when the day arrives: the queries reinterpret the same saved mode once its date comes. The toggle
+SHALL announce `<date> remote (planned)` or `<date> office` against the echoed today, with
+` — will count once the day has notes` when the day has no text blocks. Navigation SHALL be emitted
+only once the journal is ready; every surface that opens the page appears only when ready, so no flow
+in the app loses a navigation. The calendar SHALL be one Tab station, the `‹`, `›`,
+`Current quarter` and `Back` controls staying in visual order. Left and right arrows SHALL move one
+day and up and down one week, crossing months and quarters. Home and End SHALL go to the focused
+month's first and last day. PageUp and PageDown SHALL move three months keeping the position in the
+quarter, clamping the day to the target month's end. Focus SHALL follow the date across snapshots and
+quarter changes, never a cell index. Each day cell SHALL be a checkable button whose checked state is
+its effective remote mode and whose name carries the long date, the effective mode in words, planned
+when past the echoed today, today when it is today, and whether the day was written. A cell SHALL NOT
+be a selectable calendar cell: it is a toggle. Its encoding SHALL NOT rest on colour alone: effective
+remote is filled and bold, explicit office is bordered, default office is plain, a dot marks a written
+day including a written-ahead future day, and a ring marks today.
 
-#### Scenario: Next days carry their mode
+#### Scenario: Opening shows today's quarter
 
-- **WHEN** tomorrow is marked office and the day after has no mode
-- **THEN** the next-days list gives tomorrow as office and the day after with no saved mode (office by
-  default, unmarked for planning), in that order
+- **WHEN** the user opens the statistics page from the journal strip
+- **THEN** the calendar header shows today's quarter from the payload echo, with no `Current quarter`
+  button, and the quarter's three months are shown
 
-#### Scenario: Planning from the statistics list
+#### Scenario: Arrows shift the shown quarter
 
-- **WHEN** the user marks a day in the next-days list remote, then another office
-- **THEN** both modes are stored, the forecast's planned counts change, and no day page had to be opened
+- **WHEN** the user presses `›` and then `‹`
+- **THEN** the header and the months follow the payload echo each time, and the day counts under the
+  header are the shown quarter's
+
+#### Scenario: Current quarter returns from a shifted quarter
+
+- **WHEN** the shown offset is not zero and the user presses `Current quarter`
+- **THEN** today's quarter is shown again and the button disappears
+
+#### Scenario: Clicking a future day plans it
+
+- **WHEN** the user clicks a future day with no saved mode
+- **THEN** remote is written to its saved mode, the cell fills, the note line announces the remote
+  planned result with the will-count suffix, the payload's planned remote count grows by one, and no
+  day page row is created
+
+#### Scenario: Clicking today changes the done mode
+
+- **WHEN** the user clicks today, already remote
+- **THEN** explicit office is written, the note line announces today's office with no planned suffix,
+  and clicking again writes remote back
+
+#### Scenario: A planned day counts as done on its date
+
+- **WHEN** a future day is marked remote and that day arrives
+- **THEN** before the day arrives the calendar counts it as planned remote, and on its date the same
+  saved mode counts as a written remote day, with no job to run
+
+#### Scenario: An unwritten remote day is not in the written counts
+
+- **WHEN** the shown quarter holds a day up to today marked remote that has no text blocks
+- **THEN** the written counts exclude it until the day has notes
+
+#### Scenario: The summary reads the payload counts
+
+- **WHEN** the shown quarter's counts have written, planned and unmarked days
+- **THEN** the line under the header names each non-empty segment from the counts, and no day of the
+  payload is counted in the view
+
+#### Scenario: Cells say their mode without colour alone
+
+- **WHEN** focus lands on a future day with no saved mode and no notes
+- **THEN** its accessible name says the long date, office by default, planned and not written, its
+  checked state is false, and the legend above the calendar says the encoding in words
+
+#### Scenario: Arrows move one day and one week
+
+- **WHEN** a cell is focused and the user presses Right, Down, Left and Up
+- **THEN** focus is on the next day, the day a week later, and back, crossing a month or quarter
+  boundary when the move crosses one
+
+#### Scenario: Space and Enter toggle the focused cell
+
+- **WHEN** a cell is focused and the user presses Space, then Enter
+- **THEN** the day toggles to the contrary of its effective mode on the first press and back on the
+  second, announced as a click announces it
+
+#### Scenario: Home and End go to the month edges
+
+- **WHEN** a cell is focused and the user presses Home, then End
+- **THEN** focus is on the first day of the focused month, then on its last day
+
+#### Scenario: PageDown moves three months with the day clamped
+
+- **WHEN** the focused cell is a month's last day and the user presses PageDown
+- **THEN** the shown quarter advances by one, focus keeps its position in the quarter, and the day is
+  clamped to the target month's end when that month is shorter
+
+#### Scenario: Ctrl+Shift+R toggles the focused calendar cell
+
+- **WHEN** a calendar cell is focused on the statistics page and the user presses `Ctrl+Shift+R`
+- **THEN** that day toggles by the same route as a click, with the same announcement
+
+#### Scenario: Navigation waits until ready
+
+- **WHEN** the calendar or the open path would shift or reset the quarter before the journal's first
+  snapshot
+- **THEN** no navigation is emitted, and no surface that can be reached before ready offers one
 
 ### Requirement: The statistics page shows the quarter picture
 
 A non-modal statistics page SHALL open over the column, in Settings style, with the header `Remote work`.
 It SHALL show the current quarter's hero — the large fact percentage, the remote and office written counts,
-and a bar — then the forecast block, then the next fourteen days, then a quarters table with
+and a bar — then the forecast block, then the quarter calendar, then a quarters table with
 each quarter's fact percentage, counts, and inline bar, the current quarter's row highlighted, newest
 first, and a cumulative total over every fact quarter. A footnote SHALL say that only written days count
 toward the fact. `Esc` SHALL close the page and return focus to where it came from.
@@ -347,10 +447,11 @@ toward the fact. `Esc` SHALL close the page and return focus to where it came fr
 `Ctrl+Shift+R` SHALL toggle the day in view between remote and office over its saved mode — a saved remote
 becomes explicitly office, and no saved mode or a saved office becomes remote — where the day in view is the
 day of the block that holds the caret, the day of the current block row in the journal when no editor is
-focused, or the open day on a day page. A successful toggle SHALL announce the result in the note line as
+focused, the open day on a day page, or the focused cell of the quarter calendar on the statistics page,
+whose toggle follows the calendar's own rule and announcement. A successful toggle SHALL announce the result in the note line as
 `<date> remote` or `<date> office`, with ` (planned)` added when the date is in the future; marking a day
 with no text blocks SHALL add ` — will count once the day has notes`. Where no day is in view (a board, a
-named page, Settings, the statistics page, or the search results) it SHALL change no saved mode and SHALL
+named page, Settings, the statistics page without a focused calendar cell, or the search results) it SHALL change no saved mode and SHALL
 say so in the note line, without showing the error pane. This does not apply where the embedded board canvas
 holds keyboard focus and its web content takes the key, nor while a modal dialog is open: in those cases the
 documented board-canvas limitation governs, no mode changes, and the note line need not answer.
@@ -388,7 +489,7 @@ documented board-canvas limitation governs, no mode changes, and the note line n
 
 #### Scenario: Refusal on the statistics page
 
-- **WHEN** the statistics page is open and the user presses `Ctrl+Shift+R`
+- **WHEN** the statistics page is open, no calendar cell is focused, and the user presses `Ctrl+Shift+R`
 - **THEN** the note line says no journal day is in view, and no day mode changes
 
 #### Scenario: From a board

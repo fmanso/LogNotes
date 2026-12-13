@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 // The remote-work statistics page: a place over the column in Settings style, not a dialog. The
 // hero is the fact — written days up to today only — the forecast block is the known days (written
-// plus planned), and the next fourteen days can be planned right here without opening each day.
+// plus planned), and the quarter calendar below can be marked right here without opening each day.
 Rectangle {
     id: statsPage
     property var host
@@ -28,12 +28,15 @@ Rectangle {
 
     readonly property var current: host.remoteValue(journal.remote_current)
     readonly property var forecast: host.remoteValue(journal.remote_forecast)
-    readonly property var nextDays: host.remoteValue(journal.remote_next_days) || []
     readonly property var history: host.remoteValue(journal.remote_history) || []
     readonly property var totals: host.remoteValue(journal.remote_totals)
 
     function fractionOf(percent) {
         return percent ? Math.min(1, Math.max(0, parseFloat(percent) / 100)) : 0
+    }
+
+    function toggleFocusedCalendarDay() {
+        return remoteCalendar.toggleFocused()
     }
 
     Flickable {
@@ -203,50 +206,13 @@ Rectangle {
 
             Rectangle { width: parent.width; height: 1; color: theme.rule }
 
-            // ---- the next fourteen days -----------------------------------------------------
-            Column {
+            // ---- the quarter calendar -------------------------------------------------------
+            RemoteCalendar {
+                id: remoteCalendar
+                host: statsPage.host
+                journal: statsPage.journal
+                theme: statsPage.theme
                 width: parent.width
-                spacing: theme.dvalue(6)
-
-                Label {
-                    text: qsTr("NEXT 14 DAYS")
-                    color: theme.textGhost
-                    font.pixelSize: theme.scaled(10)
-                    font.letterSpacing: 1.2
-                    font.bold: true
-                }
-
-                Repeater {
-                    model: statsPage.nextDays
-
-                    Row {
-                        width: parent.width
-                        height: theme.dvalue(30)
-                        spacing: theme.dvalue(12)
-
-                        Label {
-                            objectName: "remoteNextRow-" + modelData.date
-                            width: theme.dvalue(230)
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Qt.formatDate(new Date(modelData.date + "T12:00:00"),
-                                                "dddd, MMMM d, yyyy")
-                            color: theme.text
-                            font.pixelSize: theme.scaled(13)
-                            elide: Text.ElideRight
-                        }
-
-                        DayModeControl {
-                            host: statsPage.host
-                            journal: statsPage.journal
-                            theme: statsPage.theme
-                            anchors.verticalCenter: parent.verticalCenter
-                            dayDate: modelData.date
-                            mode: modelData.mode || ""
-                            remoteName: "dayModeRemote-" + modelData.date
-                            officeName: "dayModeOffice-" + modelData.date
-                        }
-                    }
-                }
             }
 
             Rectangle { width: parent.width; height: 1; color: theme.rule }

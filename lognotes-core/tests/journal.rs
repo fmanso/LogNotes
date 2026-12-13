@@ -755,6 +755,7 @@ fn a_quarter_splits_its_written_days_by_mode() {
 
 // Scenario: remote-work / Only written days count / A future written day is not in the fact yet
 // Scenario: remote-work / A journal day carries a day mode / The date interprets the mode
+// Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / A planned day counts as done on its date
 #[test]
 fn a_future_written_day_enters_the_fact_on_its_date() {
     let mut store = store();
@@ -909,31 +910,6 @@ fn remaining_unmarked_days_are_the_calendar_left_in_the_quarter() {
         at_quarter_end.planned_remote, 0,
         "on the last day nothing in the quarter is future any more"
     );
-}
-
-// Scenario: remote-work / The next fourteen days can be planned / Next days carry their mode
-#[test]
-fn the_next_days_carry_their_modes_across_a_quarter_boundary() {
-    let mut store = store();
-    store
-        .set_day_mode("2026-12-31", Some(DayMode::Office))
-        .expect("tomorrow's plan");
-    store
-        .set_day_mode("2027-01-14", Some(DayMode::Remote))
-        .expect("the last day's plan");
-
-    let days = store.next_days("2026-12-30", 14).expect("the next days");
-    assert_eq!(days.len(), 14);
-    assert_eq!(days[0].date, "2026-12-31");
-    assert_eq!(days[0].mode, Some(DayMode::Office));
-    assert_eq!(days[1].date, "2027-01-01");
-    assert_eq!(days[1].mode, None, "no mode planned is no saved mode");
-    assert_eq!(days[13].date, "2027-01-13");
-    assert_eq!(days[13].mode, None);
-    let last = store.next_days("2026-12-31", 14).expect("from the 31st");
-    assert_eq!(last[13].date, "2027-01-14");
-    assert_eq!(last[13].mode, Some(DayMode::Remote));
-    assert!(store.next_days("30/12/2026", 14).is_err());
 }
 
 fn calendar_day(calendar: &RemoteCalendar, date: &str) -> RemoteCalendarDay {
@@ -1126,6 +1102,7 @@ fn the_current_quarter_counts_follow_each_date_against_today() {
 }
 
 // Scenario: remote-work / The quarter calendar data is one core query / Counts in a past quarter have no planned days
+// Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / An unwritten remote day is not in the written counts
 #[test]
 fn a_past_quarter_has_no_planned_or_unmarked_days() {
     let mut store = store();

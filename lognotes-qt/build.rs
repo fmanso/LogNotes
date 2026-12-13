@@ -31,6 +31,7 @@ fn main() {
         "qml/RemoteStrip.qml",
         "qml/DayModeControl.qml",
         "qml/RemoteStatsPage.qml",
+        "qml/RemoteCalendar.qml",
         "qml/BoardView.qml",
         "qml/ThemePicker.qml",
         "qml/BlockRow.qml",

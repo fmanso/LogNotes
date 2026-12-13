@@ -117,6 +117,8 @@ pub mod key {
     pub const A: i32 = 0x41;
     // Qt::Key_Home/Key_End sit at 0x01000010/0x01000011 — 0x01000007 is Delete.
     pub const END: i32 = 0x0100_0011;
+    pub const HOME: i32 = 0x0100_0010;
+    pub const PAGEDOWN: i32 = 0x0100_0017;
     pub const S: i32 = 0x53;
     pub const K: i32 = 0x4B;
     pub const B: i32 = 0x42;

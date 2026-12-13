@@ -24,8 +24,8 @@ diagrams — and the block you are typing in stays plain text.
   `Ctrl+Shift+R` with that day in view to toggle remote/office. A strip above the journal shows the
   current quarter's remote share of written days, with two decimals, a mini-bar, and any planned days
   still to come; click it (or Settings → Remote work
-  statistics) for the full page: the fact by quarter, a forecast over known days, and the next fourteen
-  days ready to plan. The mode rides in the Markdown export as `remote-work:: true`, `office`, or a
+  statistics) for the full page: the fact by quarter, a forecast over known days, and a clickable
+  quarter calendar for planning ahead. The mode rides in the Markdown export as `remote-work:: true`, `office`, or a
   `planned` value for a future day.
 - **Markdown, rendered.** Bold, italic, code, headings, quotes, links, fenced code coloured by language and
   ```mermaid diagrams — in a block at rest; click it and you get the raw markdown, plain, to edit. Typing
