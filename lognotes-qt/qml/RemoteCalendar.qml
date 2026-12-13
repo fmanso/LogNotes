@@ -36,6 +36,26 @@ Item {
     property var months: []
     property var cells: ({})
     property string pendingFocusDate: ""
+    property int pendingRetries: 0
+
+    // A snapshot rebuild recreates every cell, and a recreated cell does not reliably take focus
+    // from its binding alone, so a pending date is retried until its cell actually holds focus.
+    Timer {
+        id: focusRetry
+        interval: 50
+        repeat: true
+        onTriggered: {
+            if (cal.pendingFocusDate === "") {
+                stop()
+            } else if (!cal.applyFocusTo(cal.pendingFocusDate)) {
+                cal.pendingRetries -= 1
+                if (cal.pendingRetries <= 0) {
+                    cal.pendingFocusDate = ""
+                    stop()
+                }
+            }
+        }
+    }
 
     function rebuildMap() {
         const map = ({})
@@ -69,7 +89,8 @@ Item {
         rebuildMap()
         rebuildMonths()
         if (pendingFocusDate !== "") {
-            Qt.callLater(cal.applyPendingFocus)
+            pendingRetries = 20
+            focusRetry.restart()
         }
     }
     Component.onCompleted: {
@@ -125,25 +146,21 @@ Item {
         const cell = iso ? cells[iso] : null
         if (cell) {
             cell.forceActiveFocus()
-            if (pendingFocusDate === iso) {
+            if (cell.activeFocus && pendingFocusDate === iso) {
                 pendingFocusDate = ""
+                focusRetry.stop()
             }
-            return true
+            return cell.activeFocus
         }
         return false
-    }
-
-    function applyPendingFocus() {
-        if (pendingFocusDate !== "") {
-            applyFocusTo(pendingFocusDate)
-        }
     }
 
     function requestFocus(iso) {
         setFocusDate(iso)
         pendingFocusDate = iso
+        pendingRetries = 20
         if (!applyFocusTo(iso)) {
-            Qt.callLater(cal.applyPendingFocus)
+            focusRetry.restart()
         }
     }
 
@@ -462,7 +479,15 @@ Item {
                                     height: theme.dvalue(32)
                                     activeFocusOnTab: false
                                     focus: !blank && cal.focusDate === cellIso
-                                    onActiveFocusChanged: if (activeFocus) host.shellFocusTaken()
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            host.shellFocusTaken()
+                                            if (cal.pendingFocusDate === cellIso) {
+                                                cal.pendingFocusDate = ""
+                                                focusRetry.stop()
+                                            }
+                                        }
+                                    }
 
                                     Accessible.role: Accessible.Button
                                     Accessible.checkable: true

@@ -5025,9 +5025,8 @@ pub fn run() -> ! {
             "office"
         }
     };
-    let parse_date = |text: &str| {
-        chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("an ISO date")
-    };
+    let parse_date =
+        |text: &str| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("an ISO date");
     let focus_matches = |date: &str| driver::focus_name().to_string() == cell_name(date);
 
     driver::scroll_named(&QString::from("remoteStatsFlickable"), 0.0);
@@ -5071,7 +5070,8 @@ pub fn run() -> ! {
     let tomorrow_role =
         driver::accessible(&QString::from(&tomorrow_cell), 0, &QString::from("role")).to_string();
     let tomorrow_checked =
-        driver::accessible(&QString::from(&tomorrow_cell), 0, &QString::from("checked")).to_string();
+        driver::accessible(&QString::from(&tomorrow_cell), 0, &QString::from("checked"))
+            .to_string();
     // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Cells say their mode without colour alone
     check(
         "a future unmarked cell says its mode in words and starts unchecked",
@@ -5080,9 +5080,7 @@ pub fn run() -> ! {
             && tomorrow_acc_name.contains("not written")
             && tomorrow_role == "43"
             && tomorrow_checked == "false",
-        format!(
-            "name={tomorrow_acc_name:?} role={tomorrow_role} checked={tomorrow_checked}"
-        ),
+        format!("name={tomorrow_acc_name:?} role={tomorrow_role} checked={tomorrow_checked}"),
     );
     let planned_before = cal_counts(cal_offset).planned_remote;
     let tomorrow_page_before = Store::open(root.join("lognotes.db"))
@@ -5096,7 +5094,8 @@ pub fn run() -> ! {
     driver::settle();
     let future_note = note();
     let future_checked =
-        driver::accessible(&QString::from(&tomorrow_cell), 0, &QString::from("checked")).to_string();
+        driver::accessible(&QString::from(&tomorrow_cell), 0, &QString::from("checked"))
+            .to_string();
     let tomorrow_page_after = Store::open(root.join("lognotes.db"))
         .ok()
         .and_then(|store| store.journal_page(&tomorrow).ok())
@@ -5166,21 +5165,19 @@ pub fn run() -> ! {
     // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Current quarter returns from a shifted quarter
     driver::click_named(&QString::from("remoteCalNext"), 0);
     wait_until(|| {
-        driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string()
-            == next_quarter_label
+        driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string() == next_quarter_label
     });
     let current_shown_away = driver::visible(&QString::from("remoteCalCurrent"));
-    let first_next = (quarter_end + chrono::TimeDelta::days(1))
+    // A day well inside the next quarter, never the first of January the export steps toggle later.
+    let first_next = (quarter_end + chrono::TimeDelta::days(31))
         .format("%Y-%m-%d")
         .to_string();
     driver::scroll_named(&QString::from("remoteStatsFlickable"), 250.0);
     driver::settle();
-    let clicked_shifted =
-        driver::click_named(&QString::from(cell_name(&first_next)), 0);
+    let clicked_shifted = driver::click_named(&QString::from(cell_name(&first_next)), 0);
     wait_until(|| mode_on(&first_next) == Some(DayMode::Remote));
     driver::settle();
-    let header_after_toggle =
-        driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string();
+    let header_after_toggle = driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string();
     let payload_after_toggle =
         driver::journal_property(&QString::from("remote_calendar")).to_string();
     driver::click_named(&QString::from("remoteCalCurrent"), 0);
@@ -5196,7 +5193,8 @@ pub fn run() -> ! {
             && payload_after_toggle.contains("\"offset\":1")
             && !driver::visible(&QString::from("remoteCalCurrent")),
         format!(
-            "current_away={current_shown_away} header_after_toggle={header_after_toggle:?} payload_offset1={} current_back={}",
+            "current_away={current_shown_away} clicked={clicked_shifted} mode={:?} header_after_toggle={header_after_toggle:?} payload_offset1={} current_back={}",
+            mode_on(&first_next),
             payload_after_toggle.contains("\"offset\":1"),
             driver::visible(&QString::from("remoteCalCurrent"))
         ),
@@ -5332,18 +5330,24 @@ pub fn run() -> ! {
     check(
         "ctrl+shift+r toggles the focused calendar cell with the same announcement",
         r_result == flipped(before_r)
-            && note()
-                == announce(
-                    &expected_pd,
-                    mode_word(r_result),
-                    written_on(&expected_pd),
-                ),
+            && note() == announce(&expected_pd, mode_word(r_result), written_on(&expected_pd)),
         format!(
             "before={before_r:?} after={r_result:?} note={:?} focus={}",
             note(),
             driver::focus_name()
         ),
     );
+    // The keyboard segment toggled today to office to land focus: put today back to remote, which
+    // the export steps below expect, returning to today's quarter first.
+    driver::click_named(&QString::from("remoteCalCurrent"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string() == quarter_label
+    });
+    driver::scroll_named(&QString::from("remoteStatsFlickable"), 250.0);
+    driver::settle();
+    driver::click_named(&QString::from(&today_cell), 0);
+    wait_until(|| mode_on(&today) == Some(DayMode::Remote));
+    driver::settle();
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("35h-remote-calendar-dark");
