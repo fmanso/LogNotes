@@ -69,8 +69,12 @@ Item {
 
     function rebuildMonths() {
         const list = []
-        if (shownYear && shownQuarter >= 1) {
-            const firstMonth = shownYear * 12 + (shownQuarter - 1) * 3
+        // Read the echo itself, not the shownYear bindings: a change handler can run before those
+        // bindings re-evaluate, and the months would rebuild for the previous quarter.
+        const year = calendar ? calendar.year : 0
+        const quarter = calendar ? calendar.quarter : 0
+        if (year && quarter >= 1) {
+            const firstMonth = year * 12 + (quarter - 1) * 3
             for (let i = 0; i < 3; i++) {
                 const total = firstMonth + i
                 const year = Math.floor(total / 12)
@@ -88,7 +92,10 @@ Item {
     onCalendarChanged: {
         rebuildMap()
         rebuildMonths()
-        if (pendingFocusDate !== "") {
+        // Every payload rebuilds the cells, so re-arm the held date on each one: a click-time
+        // focus success on the old cell must not cancel the restore the new cells need.
+        if (focusDate !== "") {
+            pendingFocusDate = focusDate
             pendingRetries = 20
             focusRetry.restart()
         }
