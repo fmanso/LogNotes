@@ -8,11 +8,19 @@ Rectangle {
     property Theme theme
     objectName: "remoteStrip"
     visible: journal.ready && journal.error === "" && journal.view === "journal"
-             && !host.settingsOpen
+             && !host.settingsOpen && !host.remoteStatsOpen
     height: 22
     color: "transparent"
 
     readonly property var current: host.remoteValue(journal.remote_current)
+    readonly property var forecast: host.remoteValue(journal.remote_forecast)
+    readonly property real factFraction: current && current.percent
+        ? Math.min(1, Math.max(0, parseFloat(current.percent) / 100)) : 0
+    readonly property int plannedRemote: forecast ? forecast.plannedRemote : 0
+    readonly property int plannedOffice: forecast ? forecast.plannedOffice : 0
+
+    Accessible.role: Accessible.Button
+    Accessible.name: qsTr("Remote work statistics")
 
     Row {
         anchors.left: parent.left
@@ -48,5 +56,45 @@ Rectangle {
             color: theme.textGhost
             font.pixelSize: theme.scaled(12)
         }
+
+        Rectangle {
+            objectName: "remoteStripBar"
+            width: theme.dvalue(110)
+            height: theme.dvalue(6)
+            radius: theme.dvalue(3)
+            color: theme.hover
+            anchors.verticalCenter: parent.verticalCenter
+
+            Rectangle {
+                width: parent.width * remoteStrip.factFraction
+                height: parent.height
+                radius: theme.dvalue(3)
+                color: theme.accent
+            }
+        }
+
+        Label {
+            objectName: "remoteStripPlanned"
+            visible: remoteStrip.plannedRemote > 0 || remoteStrip.plannedOffice > 0
+            text: {
+                if (remoteStrip.plannedRemote > 0 && remoteStrip.plannedOffice > 0) {
+                    return qsTr("+%1 remote planned \u00b7 +%2 office planned")
+                        .arg(remoteStrip.plannedRemote).arg(remoteStrip.plannedOffice)
+                }
+                if (remoteStrip.plannedRemote > 0) {
+                    return qsTr("+%1 remote planned").arg(remoteStrip.plannedRemote)
+                }
+                return qsTr("+%1 office planned").arg(remoteStrip.plannedOffice)
+            }
+            color: theme.textGhost
+            font.pixelSize: theme.scaled(12)
+        }
+    }
+
+    // The whole strip is the way into the statistics page: a quiet line, not a button.
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: host.openRemoteStats()
     }
 }

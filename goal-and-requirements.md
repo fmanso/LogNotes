@@ -46,10 +46,12 @@ application small enough to fully own and trim.
   0.x task markers — unconfirmed; `DONE` is confirmed.)*
 - **Scheduled blocks.** A block can carry a `SCHEDULED` date — the maker's way of remembering future
   work.
-- **Remote work, counted.** A journal day is marked remote or not with a binary flag keyed by its date; an
-  unmarked written day is not remote. The journal shows the current calendar quarter's share of written days
-  with two decimals, and Settings lists every quarter that has any. The flag travels in the Markdown as
-  `remote-work:: true`.
+- **Remote work, counted — and planned.** A journal day carries one mode keyed by its date: remote, office,
+  or unclassified (unclassified is not office). The date interprets it: future is planned, past or today is
+  done. The journal shows the current calendar quarter's remote share of written days with two decimals,
+  and the statistics page shows every quarter's fact, a forecast over known days, and the next fourteen
+  days to plan. The mode travels in the Markdown as `remote-work:: true`, `office`, or a `planned` value
+  for a future day.
 - **Today's page shows the agenda.** Today's journal page lists the blocks scheduled within the next 7
   days right below the day's own blocks, with the linked references at the bottom — the 0.x journal
   layout. An item stays listed until it is marked `DONE`, and disappears immediately once it is. *(The

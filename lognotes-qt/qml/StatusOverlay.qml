@@ -82,6 +82,7 @@ Label {
 Label {
     objectName: "journalNote"
     visible: journal.ready && journal.error === "" && journal.note !== "" && !host.settingsOpen
+             && !host.remoteStatsOpen
     anchors.bottom: parent.bottom
     anchors.right: parent.right
     anchors.margins: 14

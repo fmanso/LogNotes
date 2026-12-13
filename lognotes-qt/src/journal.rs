@@ -18,8 +18,8 @@ use cxx_qt_lib::{QByteArray, QModelIndex, QString, QUrl, QVariant};
 use fs2::FileExt;
 use lognotes_core::markdown::{self, LinkKind};
 use lognotes_core::{
-    AgendaRow, BlockRow, Board, ImportMode, JournalDay, Marker, ReferenceKind, ReferenceRow,
-    RemoteQuarter, ReplaceBlock, SearchResults, Store,
+    AgendaRow, BlockRow, Board, DayMode, ImportMode, JournalDay, Marker, ReferenceKind,
+    ReferenceRow, RemoteForecast, RemoteQuarter, ReplaceBlock, SearchResults, Store, UpcomingDay,
 };
 
 use serde_json::json;
@@ -127,8 +127,10 @@ pub mod qobject {
         Foldable,
         /// How many direct children a block has.
         Children,
-        /// Whether the row's journal day is marked remote.
-        Remote,
+        /// The mode the row's journal day carries: "", "remote", or "office".
+        DayMode,
+        /// Whether the row's journal day has a block with text — written, in the fact's sense.
+        Written,
     }
 
     unsafe extern "RustQt" {
@@ -172,8 +174,14 @@ pub mod qobject {
         #[qproperty(QString, remote_current)]
         /// The quarters that have written days, newest first, as a JSON array.
         #[qproperty(QString, remote_history)]
-        /// Whether the day page in view is remote.
-        #[qproperty(bool, page_remote)]
+        /// The current quarter's forecast, as a JSON object.
+        #[qproperty(QString, remote_forecast)]
+        /// The next fourteen days, as a JSON array.
+        #[qproperty(QString, remote_next_days)]
+        /// The cumulative fact over every quarter, as a JSON object.
+        #[qproperty(QString, remote_totals)]
+        /// The mode of the day page in view: "", "remote", or "office".
+        #[qproperty(QString, page_day_mode)]
         #[qproperty(i32, loaded_days)]
         #[qproperty(QString, sidebar)]
         #[qproperty(bool, page_favourite)]
@@ -493,9 +501,10 @@ pub mod qobject {
         #[qinvokable]
         fn toggle_favourite(self: Pin<&mut Self>, name: &QString, favourite: bool);
 
-        /// Mark a journal day remote or not. Writes outside app undo and answers with a fresh snapshot.
+        /// Set a journal day's mode: "remote", "office", or "" for unclassified. Writes outside app
+        /// undo and answers with a fresh snapshot.
         #[qinvokable]
-        fn set_remote(self: Pin<&mut Self>, date: &QString, remote: bool);
+        fn set_day_mode(self: Pin<&mut Self>, date: &QString, mode: &QString);
 
         /// Put a line in the note line without going to the worker: the same surface a refused
         /// rename answers on, for a refusal QML can state itself.
@@ -570,7 +579,8 @@ struct Row {
     collapsed: bool,
     /// How many direct children the block has; zero for every non-block row.
     children: u32,
-    remote: bool,
+    day_mode: Option<DayMode>,
+    written: bool,
 }
 
 impl Row {
@@ -641,8 +651,14 @@ pub struct JournalRust {
     remote_current: QString,
     /// Every quarter with written days, newest first, as JSON.
     remote_history: QString,
-    /// Whether the day page in view is remote.
-    page_remote: bool,
+    /// The current quarter's forecast as JSON.
+    remote_forecast: QString,
+    /// The next fourteen days as JSON.
+    remote_next_days: QString,
+    /// The cumulative fact over every quarter as JSON.
+    remote_totals: QString,
+    /// The mode of the day page in view.
+    page_day_mode: QString,
     /// The sidebar as `{"favourites": […], "recent": […]}`, refreshed with every snapshot.
     sidebar: QString,
     /// Whether the page in view is starred, for the star in its header.
@@ -777,9 +793,9 @@ enum Command {
         block_id: i32,
         collapsed: bool,
     },
-    SetRemote {
+    SetDayMode {
         date: String,
-        remote: bool,
+        mode: Option<DayMode>,
     },
     BoardCreate {
         name: String,
@@ -897,8 +913,8 @@ struct PageView {
     references: Vec<ReferenceRow>,
     /// How many blocks explicitly link to this page; page deletion is refused while this is nonzero.
     linked_count: usize,
-    /// Whether this day page is marked remote; a named page is never remote.
-    remote: bool,
+    /// This day page's mode; a named page never carries one.
+    mode: Option<DayMode>,
 }
 
 /// What the worker sends back to the GUI thread.
@@ -937,10 +953,8 @@ struct Outcome {
     board_names: String,
     dump_state: Option<String>,
     focus_row: Option<i32>,
-    /// The current calendar quarter's remote share.
-    remote_current: RemoteQuarter,
-    /// Every quarter that has written days, newest first.
-    remote_history: Vec<RemoteQuarter>,
+    /// The remote-work picture for this snapshot: fact, forecast, and the next days.
+    remote: RemoteSummary,
     /// The view this snapshot describes. The worker can change it (a rename, a delete, or a page that
     /// disappeared after undo), so the model follows this rather than the mode it sent.
     mode: Mode,
@@ -1023,7 +1037,10 @@ impl qobject::Journal {
             Role::Collapsed => QVariant::from(&row.collapsed),
             Role::Foldable => QVariant::from(&(row.children > 0)),
             Role::Children => QVariant::from(&(row.children as i32)),
-            Role::Remote => QVariant::from(&row.remote),
+            Role::DayMode => QVariant::from(&QString::from(
+                row.day_mode.map(DayMode::label).unwrap_or(""),
+            )),
+            Role::Written => QVariant::from(&row.written),
             _ => QVariant::default(),
         }
     }
@@ -1046,7 +1063,8 @@ impl qobject::Journal {
         hash.insert(Role::Collapsed.repr, QByteArray::from("collapsed"));
         hash.insert(Role::Foldable.repr, QByteArray::from("foldable"));
         hash.insert(Role::Children.repr, QByteArray::from("children"));
-        hash.insert(Role::Remote.repr, QByteArray::from("remote"));
+        hash.insert(Role::DayMode.repr, QByteArray::from("dayMode"));
+        hash.insert(Role::Written.repr, QByteArray::from("written"));
         hash
     }
 
@@ -1838,13 +1856,19 @@ impl qobject::Journal {
             .dispatch(Some(Command::SetFavourite { name, favourite }));
     }
 
-    fn set_remote(mut self: Pin<&mut Self>, date: &QString, remote: bool) {
+    fn set_day_mode(mut self: Pin<&mut Self>, date: &QString, mode: &QString) {
         let date = date.to_string();
         if date.trim().is_empty() {
             return;
         }
+        let mode = match mode.to_string().trim() {
+            "remote" => Some(DayMode::Remote),
+            "office" => Some(DayMode::Office),
+            "" => None,
+            _ => return,
+        };
         self.as_mut()
-            .dispatch(Some(Command::SetRemote { date, remote }));
+            .dispatch(Some(Command::SetDayMode { date, mode }));
     }
 
     fn show_note(mut self: Pin<&mut Self>, text: &QString) {
@@ -1883,7 +1907,7 @@ impl qobject::Journal {
                 &day.blocks,
                 &outcome.diagrams,
                 &active_theme,
-                day.remote,
+                day.mode,
             ));
             if index == 0 && !agenda.is_empty() {
                 rows.extend(agenda.iter().cloned());
@@ -1984,13 +2008,28 @@ impl qobject::Journal {
         }
 
         self.as_mut().set_remote_current(QString::from(
-            remote_quarter_json(&outcome.remote_current).as_str(),
+            remote_quarter_json(&outcome.remote.current).as_str(),
         ));
         self.as_mut().set_remote_history(QString::from(
-            remote_history_json(&outcome.remote_history).as_str(),
+            remote_history_json(&outcome.remote.history).as_str(),
         ));
-        self.as_mut()
-            .set_page_remote(outcome.page.as_ref().is_some_and(|page| page.remote));
+        self.as_mut().set_remote_forecast(QString::from(
+            remote_forecast_json(&outcome.remote.forecast).as_str(),
+        ));
+        self.as_mut().set_remote_next_days(QString::from(
+            remote_next_days_json(&outcome.remote.next_days).as_str(),
+        ));
+        self.as_mut().set_remote_totals(QString::from(
+            remote_totals_json(&outcome.remote.totals).as_str(),
+        ));
+        self.as_mut().set_page_day_mode(QString::from(
+            outcome
+                .page
+                .as_ref()
+                .and_then(|page| page.mode)
+                .map(DayMode::label)
+                .unwrap_or(""),
+        ));
         self.as_mut().set_page_name(match &outcome.mode {
             Mode::Page(name) => QString::from(name.as_str()),
             Mode::Journal | Mode::Search(_) => QString::from(""),
@@ -2056,7 +2095,8 @@ impl qobject::Journal {
                 rows.push(page_header(
                     &page.name,
                     page.journal_date.as_deref(),
-                    page.remote,
+                    page.mode,
+                    day_written(&page.blocks),
                 ));
                 rows.extend(
                     day_rows(
@@ -2064,7 +2104,7 @@ impl qobject::Journal {
                         &page.blocks,
                         &outcome.diagrams,
                         &active_theme,
-                        page.remote,
+                        page.mode,
                     )
                     .into_iter()
                     .skip(1),
@@ -2120,7 +2160,7 @@ impl qobject::Journal {
                     &day.blocks,
                     &outcome.diagrams,
                     &active_theme,
-                    day.remote,
+                    day.mode,
                 ));
                 if index == 0 && !agenda.is_empty() {
                     // "Right under today's blocks": today is the newest day in the column.
@@ -2296,8 +2336,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 ready: false,
                                 can_undo: false,
                                 can_redo: false,
-                                remote_current: RemoteQuarter::default(),
-                                remote_history: Vec::new(),
+                                remote: RemoteSummary::default(),
                             },
                         )
                     }
@@ -2682,8 +2721,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         ready: true,
                         can_undo: store.can_undo(),
                         can_redo: store.can_redo(),
-                        remote_current: RemoteQuarter::default(),
-                        remote_history: Vec::new(),
+                        remote: RemoteSummary::default(),
                     },
                 };
                 deliver(queue, outcome);
@@ -2786,8 +2824,7 @@ fn failed_outcome(error: String) -> Outcome {
         ready: false,
         can_undo: false,
         can_redo: false,
-        remote_current: RemoteQuarter::default(),
-        remote_history: Vec::new(),
+        remote: RemoteSummary::default(),
     }
 }
 
@@ -2889,7 +2926,7 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
         } => store
             .set_collapsed(block_id as i64, collapsed)
             .map_err(fail),
-        Command::SetRemote { date, remote } => store.set_remote(&date, remote).map_err(fail),
+        Command::SetDayMode { date, mode } => store.set_day_mode(&date, mode).map_err(fail),
         Command::Undo => store.undo().map(|_| ()).map_err(fail),
         Command::Redo => store.redo().map(|_| ()).map_err(fail),
     }
@@ -2926,7 +2963,8 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
                 diagram_error: String::new(),
                 collapsed: false,
                 children: 0,
-                remote: false,
+                day_mode: None,
+                written: false,
             });
         }
     }
@@ -2946,7 +2984,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         }
     }
 
-    let (remote_current, remote_history) = remote_summary(store);
+    let remote = remote_summary(store);
     Outcome {
         error: None,
         days: Vec::new(),
@@ -2971,8 +3009,7 @@ fn search_outcome(store: &Store, query: &str) -> Outcome {
         ready: true,
         can_undo: store.can_undo(),
         can_redo: store.can_redo(),
-        remote_current,
-        remote_history,
+        remote,
     }
 }
 
@@ -3030,10 +3067,10 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
             .iter()
             .filter(|row| row.kind == ReferenceKind::Linked)
             .count();
-        let remote = journal_date
+        let day_mode = journal_date
             .as_deref()
-            .map(|date| store.remote_on(date).unwrap_or(false))
-            .unwrap_or(false);
+            .and_then(|date| store.day_mode(date).ok())
+            .flatten();
         let drawn = drawn_for(&blocks, diagrams, theme);
         let view = PageView {
             name: name.clone(),
@@ -3041,9 +3078,9 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
             blocks,
             references,
             linked_count,
-            remote,
+            mode: day_mode,
         };
-        let (remote_current, remote_history) = remote_summary(store);
+        let remote = remote_summary(store);
         return Outcome {
             error: None,
             days: Vec::new(),
@@ -3074,8 +3111,7 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
             ready: true,
             can_undo: store.can_undo(),
             can_redo: store.can_redo(),
-            remote_current,
-            remote_history,
+            remote,
         };
     }
 
@@ -3086,7 +3122,7 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
                 journal_date: date.clone(),
                 page_id: None,
                 blocks: Vec::new(),
-                remote: false,
+                mode: None,
             })
         })
         .collect();
@@ -3101,7 +3137,7 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
         .iter()
         .flat_map(|day| drawn_for(&day.blocks, diagrams, theme))
         .collect();
-    let (remote_current, remote_history) = remote_summary(store);
+    let remote = remote_summary(store);
 
     Outcome {
         error: None,
@@ -3127,8 +3163,7 @@ fn snapshot(store: &mut Store, dates: &[String], mode: &Mode, diagrams: &mut Dia
         ready: true,
         can_undo: store.can_undo(),
         can_redo: store.can_redo(),
-        remote_current,
-        remote_history,
+        remote,
     }
 }
 
@@ -3226,7 +3261,7 @@ fn board_outcome(store: &mut Store, name: &str) -> Outcome {
         return failed_outcome(format!("no board named {name}"));
     };
     let page_favourite = store.is_favourite(board.page_id).unwrap_or(false);
-    let (remote_current, remote_history) = remote_summary(store);
+    let remote = remote_summary(store);
 
     Outcome {
         error: None,
@@ -3252,8 +3287,7 @@ fn board_outcome(store: &mut Store, name: &str) -> Outcome {
         ready: true,
         can_undo: store.can_undo(),
         can_redo: store.can_redo(),
-        remote_current,
-        remote_history,
+        remote,
     }
 }
 
@@ -3273,7 +3307,7 @@ fn drawn_for(
     drawn
 }
 
-fn heading(date: &str, remote: bool) -> Row {
+fn heading(date: &str, mode: Option<DayMode>, written: bool) -> Row {
     Row {
         kind: Kind::Heading,
         date: date.to_string(),
@@ -3289,8 +3323,15 @@ fn heading(date: &str, remote: bool) -> Row {
         diagram_error: String::new(),
         collapsed: false,
         children: 0,
-        remote,
+        day_mode: mode,
+        written,
     }
+}
+
+/// Whether a day has a block with text — written, in the fact's sense. The keyboard announcement
+/// needs it per row, and the column only holds some of a day's delegates on screen at once.
+fn day_written(blocks: &[BlockRow]) -> bool {
+    blocks.iter().any(|block| !block.content.trim().is_empty())
 }
 
 /// Whether a day at this position in the column is worth a heading. The newest day always is — that is
@@ -3305,10 +3346,11 @@ fn day_rows(
     blocks: &[BlockRow],
     drawn: &HashMap<i64, Drawn>,
     theme: &ResolvedTheme,
-    remote: bool,
+    mode: Option<DayMode>,
 ) -> Vec<Row> {
     let colours = theme.ink();
-    let mut rows = vec![heading(date, remote)];
+    let written = day_written(blocks);
+    let mut rows = vec![heading(date, mode, written)];
 
     if blocks.is_empty() {
         // The empty block the cursor lands in. It is never persisted: the first keystroke
@@ -3319,7 +3361,7 @@ fn day_rows(
             scheduled: None,
             source: String::new(),
             overdue: false,
-            ..heading(date, remote)
+            ..heading(date, mode, written)
         });
         return rows;
     }
@@ -3343,13 +3385,19 @@ fn day_rows(
             diagram_error: diagram.error,
             collapsed: block.collapsed,
             children: block.child_count as u32,
-            remote,
+            day_mode: mode,
+            written,
         }
     }));
     rows
 }
 
-fn page_header(name: &str, journal_date: Option<&str>, remote: bool) -> Row {
+fn page_header(
+    name: &str,
+    journal_date: Option<&str>,
+    mode: Option<DayMode>,
+    written: bool,
+) -> Row {
     Row {
         kind: Kind::PageHeader,
         // A day page's header reads as a day; a named page's header carries no date at all.
@@ -3366,7 +3414,8 @@ fn page_header(name: &str, journal_date: Option<&str>, remote: bool) -> Row {
         diagram_error: String::new(),
         collapsed: false,
         children: 0,
-        remote,
+        day_mode: mode,
+        written,
     }
 }
 
@@ -3422,7 +3471,8 @@ fn section_row(kind: Kind, text: &str) -> Row {
         diagram_error: String::new(),
         collapsed: false,
         children: 0,
-        remote: false,
+        day_mode: None,
+        written: false,
     }
 }
 
@@ -3446,7 +3496,8 @@ fn reference_row(entry: &ReferenceRow, kind: Kind, theme: &ResolvedTheme) -> Row
         diagram_error: String::new(),
         collapsed: false,
         children: 0,
-        remote: false,
+        day_mode: None,
+        written: false,
     }
 }
 
@@ -3564,11 +3615,40 @@ fn note_size_value(store: &Store) -> u32 {
     lognotes_core::note_size_from_setting(store.setting("note_size").ok().flatten().as_deref())
 }
 
+/// The cumulative fact over every quarter with written days: the sums behind the statistics page's
+/// total line, whose percentage is remote over written across all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct RemoteTotals {
+    remote: usize,
+    office: usize,
+    unclassified: usize,
+    written: usize,
+}
+
+impl RemoteTotals {
+    fn percent(&self) -> Option<String> {
+        (self.written > 0)
+            .then(|| format!("{:.2}", self.remote as f64 / self.written as f64 * 100.0))
+    }
+}
+
+/// Everything the remote-work surfaces read from one snapshot: the fact (current quarter and history),
+/// the current quarter's forecast, and the next fourteen days. Computed in core queries on the worker,
+/// so QML never filters days into shape.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct RemoteSummary {
+    current: RemoteQuarter,
+    history: Vec<RemoteQuarter>,
+    forecast: RemoteForecast,
+    next_days: Vec<UpcomingDay>,
+    totals: RemoteTotals,
+}
+
 /// The current quarter and every quarter with written days, newest first. The current quarter is always
 /// present, with zero counts when it has no written days, so the strip has something to show.
-fn remote_summary(store: &Store) -> (RemoteQuarter, Vec<RemoteQuarter>) {
-    let history = store.remote_quarters().unwrap_or_default();
+fn remote_summary(store: &Store) -> RemoteSummary {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let history = store.remote_quarters(&today).unwrap_or_default();
     let (year, quarter) = lognotes_core::quarter_of(&today).unwrap_or((0, 1));
     let current = history
         .iter()
@@ -3578,22 +3658,91 @@ fn remote_summary(store: &Store) -> (RemoteQuarter, Vec<RemoteQuarter>) {
             year,
             quarter,
             remote: 0,
+            office: 0,
+            unclassified: 0,
             written: 0,
         });
-    (current, history)
+    let mut totals = RemoteTotals::default();
+    for entry in &history {
+        totals.remote += entry.remote;
+        totals.office += entry.office;
+        totals.unclassified += entry.unclassified;
+        totals.written += entry.written;
+    }
+    RemoteSummary {
+        current,
+        history,
+        forecast: store.remote_forecast(&today).unwrap_or(RemoteForecast {
+            year,
+            quarter,
+            ..RemoteForecast::default()
+        }),
+        next_days: store.next_days(&today, 14).unwrap_or_default(),
+        totals,
+    }
+}
+
+fn percent_json(percent: Option<String>) -> String {
+    match percent {
+        Some(value) => json_string(&value),
+        None => "null".to_string(),
+    }
 }
 
 fn remote_quarter_json(quarter: &RemoteQuarter) -> String {
-    let percent = match quarter.percent() {
-        Some(value) => json_string(&value),
-        None => "null".to_string(),
-    };
     format!(
-        "{{\"label\":{},\"remote\":{},\"written\":{},\"percent\":{}}}",
+        "{{\"label\":{},\"year\":{},\"quarter\":{},\"remote\":{},\"office\":{},\
+         \"unclassified\":{},\"written\":{},\"percent\":{}}}",
         json_string(&quarter.label()),
+        quarter.year,
+        quarter.quarter,
         quarter.remote,
+        quarter.office,
+        quarter.unclassified,
         quarter.written,
-        percent
+        percent_json(quarter.percent())
+    )
+}
+
+fn remote_forecast_json(forecast: &RemoteForecast) -> String {
+    format!(
+        "{{\"label\":{},\"year\":{},\"quarter\":{},\"remote\":{},\"office\":{},\"known\":{},\
+         \"plannedRemote\":{},\"plannedOffice\":{},\"unclassifiedRemaining\":{},\"percent\":{}}}",
+        json_string(&forecast.label()),
+        forecast.year,
+        forecast.quarter,
+        forecast.remote,
+        forecast.office,
+        forecast.known,
+        forecast.planned_remote,
+        forecast.planned_office,
+        forecast.unclassified_remaining,
+        percent_json(forecast.percent())
+    )
+}
+
+fn remote_next_days_json(days: &[UpcomingDay]) -> String {
+    let items: Vec<String> = days
+        .iter()
+        .map(|day| {
+            let mode = match day.mode {
+                Some(mode) => json_string(mode.label()),
+                None => "null".to_string(),
+            };
+            format!("{{\"date\":{},\"mode\":{}}}", json_string(&day.date), mode)
+        })
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+fn remote_totals_json(totals: &RemoteTotals) -> String {
+    format!(
+        "{{\"remote\":{},\"office\":{},\"unclassified\":{},\"written\":{},\"percent\":{}}}",
+        totals.remote,
+        totals.office,
+        totals.unclassified,
+        totals.written,
+        percent_json(totals.percent())
     )
 }
 
@@ -3636,7 +3785,8 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &ResolvedTheme) -> Vec<Row> {
         diagram_error: String::new(),
         collapsed: false,
         children: 0,
-        remote: false,
+        day_mode: None,
+        written: false,
     }];
 
     rows.extend(agenda.iter().map(|entry| {
@@ -3658,7 +3808,8 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &ResolvedTheme) -> Vec<Row> {
             diagram_error: String::new(),
             collapsed: false,
             children: 0,
-            remote: false,
+            day_mode: None,
+            written: false,
         }
     }));
     rows
@@ -3745,7 +3896,7 @@ mod tests {
             &[],
             &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
-            false,
+            None,
         );
 
         assert_eq!(rows.len(), 2);
@@ -3763,7 +3914,7 @@ mod tests {
             &[block(7, 0, "one"), block(8, 1, "two")],
             &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
-            false,
+            None,
         );
 
         assert_eq!(rows.len(), 3);
@@ -4117,7 +4268,12 @@ mod tests {
             !outcome.page_favourite,
             "a journal day takes no star, even one the store says is starred"
         );
-        let header = page_header(&page.name, page.journal_date.as_deref(), page.remote);
+        let header = page_header(
+            &page.name,
+            page.journal_date.as_deref(),
+            page.mode,
+            day_written(&page.blocks),
+        );
         assert_eq!(header.kind, Kind::PageHeader);
         assert_eq!(header.date, "2026-04-13");
     }
@@ -4137,7 +4293,13 @@ mod tests {
         let page = outcome.page.expect("a page view");
         assert_eq!(page.journal_date, None);
         assert_eq!(
-            page_header(&page.name, page.journal_date.as_deref(), page.remote).date,
+            page_header(
+                &page.name,
+                page.journal_date.as_deref(),
+                page.mode,
+                day_written(&page.blocks)
+            )
+            .date,
             ""
         );
     }
@@ -4375,7 +4537,18 @@ mod tests {
     #[test]
     fn qml_only_calls_invokables_the_bridge_declares() {
         let bridge = include_str!("journal.rs");
-        let qml = include_str!("../qml/main.qml");
+        // Every file that calls the model, not only the root: a delegate's typo is the same
+        // compile-clean, press-time failure as the root's.
+        let qml_owned = [
+            include_str!("../qml/main.qml"),
+            include_str!("../qml/BlockRow.qml"),
+            include_str!("../qml/DayModeControl.qml"),
+            include_str!("../qml/RemoteStatsPage.qml"),
+            include_str!("../qml/RemoteStrip.qml"),
+            include_str!("../qml/SettingsPage.qml"),
+        ]
+        .concat();
+        let qml = qml_owned.as_str();
 
         let mut invokables: Vec<String> = Vec::new();
         let mut lines = bridge.lines();
@@ -4421,11 +4594,13 @@ mod tests {
     }
 
     #[test]
-    fn a_day_row_and_its_page_header_report_the_stored_flag() {
+    fn a_day_row_and_its_page_header_report_the_stored_mode() {
         let mut store = session();
         let page = store.ensure_journal_page("2026-04-13").expect("a day");
         store.insert_block(page, None, "written").expect("a block");
-        store.set_remote("2026-04-13", true).expect("a mark");
+        store
+            .set_day_mode("2026-04-13", Some(DayMode::Office))
+            .expect("a mark");
 
         let day = store.day("2026-04-13").expect("the day");
         let rows = day_rows(
@@ -4433,10 +4608,22 @@ mod tests {
             &day.blocks,
             &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
-            day.remote,
+            day.mode,
         );
-        assert!(rows[0].remote, "the heading carries the flag");
-        assert!(rows[1].remote, "a block carries its day's flag");
+        assert_eq!(
+            rows[0].day_mode,
+            Some(DayMode::Office),
+            "the heading carries the mode"
+        );
+        assert_eq!(
+            rows[1].day_mode,
+            Some(DayMode::Office),
+            "a block carries its day's mode"
+        );
+        assert!(
+            rows[0].written && rows[1].written,
+            "a day with text is written"
+        );
 
         let mut diagrams = Diagrams::default();
         let outcome = snapshot(
@@ -4445,9 +4632,10 @@ mod tests {
             &Mode::Page("2026-04-13".into()),
             &mut diagrams,
         );
-        assert!(
-            outcome.page.expect("a page view").remote,
-            "the day page header reads the same flag"
+        assert_eq!(
+            outcome.page.expect("a page view").mode,
+            Some(DayMode::Office),
+            "the day page header reads the same mode"
         );
     }
 
@@ -4458,34 +4646,81 @@ mod tests {
             year: 2026,
             quarter: 4,
             remote: 3,
+            office: 1,
+            unclassified: 1,
             written: 5,
         };
         assert_eq!(
             remote_quarter_json(&quarter),
-            r#"{"label":"Q4 2026","remote":3,"written":5,"percent":"60.00"}"#
+            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}"#
         );
         assert_eq!(
             remote_history_json(std::slice::from_ref(&quarter)),
-            r#"[{"label":"Q4 2026","remote":3,"written":5,"percent":"60.00"}]"#
+            r#"[{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}]"#
         );
         let empty = RemoteQuarter {
             year: 2026,
             quarter: 4,
             remote: 0,
+            office: 0,
+            unclassified: 0,
             written: 0,
         };
         assert_eq!(
             remote_quarter_json(&empty),
-            r#"{"label":"Q4 2026","remote":0,"written":0,"percent":null}"#
+            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":0,"office":0,"unclassified":0,"written":0,"percent":null}"#
+        );
+
+        let forecast = RemoteForecast {
+            year: 2026,
+            quarter: 4,
+            remote: 4,
+            office: 1,
+            known: 6,
+            planned_remote: 1,
+            planned_office: 0,
+            unclassified_remaining: 12,
+        };
+        assert_eq!(
+            remote_forecast_json(&forecast),
+            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":4,"office":1,"known":6,"plannedRemote":1,"plannedOffice":0,"unclassifiedRemaining":12,"percent":"66.67"}"#
+        );
+        let next = vec![
+            UpcomingDay {
+                date: "2026-12-14".to_string(),
+                mode: Some(DayMode::Remote),
+            },
+            UpcomingDay {
+                date: "2026-12-15".to_string(),
+                mode: None,
+            },
+        ];
+        assert_eq!(
+            remote_next_days_json(&next),
+            r#"[{"date":"2026-12-14","mode":"remote"},{"date":"2026-12-15","mode":null}]"#
+        );
+        let totals = RemoteTotals {
+            remote: 3,
+            office: 1,
+            unclassified: 1,
+            written: 5,
+        };
+        assert_eq!(
+            remote_totals_json(&totals),
+            r#"{"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}"#
         );
     }
 
     #[test]
     fn an_empty_graph_still_has_a_current_quarter() {
         let store = session();
-        let (current, history) = remote_summary(&store);
-        assert!(history.is_empty(), "no written day, no history");
-        assert_eq!((current.remote, current.written), (0, 0));
-        assert_eq!(current.percent(), None);
+        let summary = remote_summary(&store);
+        assert!(summary.history.is_empty(), "no written day, no history");
+        assert_eq!((summary.current.remote, summary.current.written), (0, 0));
+        assert_eq!(summary.current.percent(), None);
+        assert_eq!(summary.forecast.known, 0);
+        assert_eq!(summary.forecast.percent(), None);
+        assert_eq!(summary.next_days.len(), 14);
+        assert_eq!(summary.totals.written, 0);
     }
 }

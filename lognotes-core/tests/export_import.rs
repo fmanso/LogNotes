@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use lognotes_core::{Error, ImportMode, Marker, Store, export_markdown, import_markdown};
+use lognotes_core::{DayMode, Error, ImportMode, Marker, Store, export_markdown, import_markdown};
 
 fn temp(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(name);
@@ -524,17 +524,20 @@ fn a_card_to_another_page_exports_the_source_once() {
 // Scenario: markdown-portability / Remote days travel in the Markdown / Export a remote day
 // Scenario: markdown-portability / Remote days travel in the Markdown / Import a remote day
 #[test]
-fn a_remote_day_exports_the_marker_and_comes_back_remote() {
+fn a_done_remote_day_exports_true_and_comes_back_remote() {
+    // A date far in the past stays done whatever day the test runs on: done remote is `true`.
     let dir = temp("lognotes-remote-round-trip");
     let mut store = Store::open_in_memory().expect("a store");
-    let day = store.ensure_journal_page("2026-11-02").expect("a day");
+    let day = store.ensure_journal_page("2000-01-04").expect("a day");
     store
         .insert_block(day, None, "remote day")
         .expect("a block");
-    store.set_remote("2026-11-02", true).expect("a mark");
+    store
+        .set_day_mode("2000-01-04", Some(DayMode::Remote))
+        .expect("a mark");
 
     export_markdown(&store, &dir).expect("an export");
-    let text = std::fs::read_to_string(dir.join("journals/2026_11_02.md")).expect("the file");
+    let text = std::fs::read_to_string(dir.join("journals/2000_01_04.md")).expect("the file");
     assert!(
         text.starts_with("remote-work:: true\n"),
         "the marker is the first line: {text:?}"
@@ -543,10 +546,93 @@ fn a_remote_day_exports_the_marker_and_comes_back_remote() {
 
     let mut fresh = Store::open_in_memory().expect("a fresh store");
     import_markdown(&mut fresh, &dir, ImportMode::Merge).expect("an import");
-    assert!(fresh.remote_on("2026-11-02").expect("the flag"));
     assert_eq!(
-        fresh.day("2026-11-02").expect("the day").blocks[0].content,
+        fresh.day_mode("2000-01-04").expect("the mode"),
+        Some(DayMode::Remote)
+    );
+    assert_eq!(
+        fresh.day("2000-01-04").expect("the day").blocks[0].content,
         "remote day"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: markdown-portability / Remote days travel in the Markdown / Export an office day
+// Scenario: markdown-portability / Remote days travel in the Markdown / Import an office day
+#[test]
+fn a_done_office_day_exports_office_and_comes_back_office() {
+    let dir = temp("lognotes-office-round-trip");
+    let mut store = Store::open_in_memory().expect("a store");
+    let day = store.ensure_journal_page("2000-01-05").expect("a day");
+    store
+        .insert_block(day, None, "office day")
+        .expect("a block");
+    store
+        .set_day_mode("2000-01-05", Some(DayMode::Office))
+        .expect("a mark");
+
+    export_markdown(&store, &dir).expect("an export");
+    let text = std::fs::read_to_string(dir.join("journals/2000_01_05.md")).expect("the file");
+    assert!(
+        text.starts_with("remote-work:: office\n"),
+        "office is its own value, not the absence of remote: {text:?}"
+    );
+
+    let mut fresh = Store::open_in_memory().expect("a fresh store");
+    import_markdown(&mut fresh, &dir, ImportMode::Merge).expect("an import");
+    assert_eq!(
+        fresh.day_mode("2000-01-05").expect("the mode"),
+        Some(DayMode::Office),
+        "office comes back as office, not as unclassified"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: markdown-portability / Remote days travel in the Markdown / Export a planned future day
+// Scenario: markdown-portability / Remote days travel in the Markdown / Import a planned day
+#[test]
+fn planned_future_days_export_their_plans_and_come_back() {
+    // A date far in the future stays planned whatever day the test runs on.
+    let dir = temp("lognotes-planned-round-trip");
+    let mut store = Store::open_in_memory().expect("a store");
+    let written = store.ensure_journal_page("2099-01-04").expect("a day");
+    store
+        .insert_block(written, None, "written ahead")
+        .expect("a block");
+    store
+        .set_day_mode("2099-01-04", Some(DayMode::Remote))
+        .expect("a plan");
+    // No blocks at all: the plan alone must still travel.
+    store
+        .set_day_mode("2099-01-05", Some(DayMode::Office))
+        .expect("a written-free plan");
+
+    export_markdown(&store, &dir).expect("an export");
+    let ahead = std::fs::read_to_string(dir.join("journals/2099_01_04.md")).expect("the file");
+    assert!(
+        ahead.starts_with("remote-work:: remote planned\n"),
+        "a future remote day exports as planned, not as the done value true: {ahead:?}"
+    );
+    assert!(ahead.contains("- written ahead"), "bullets stay: {ahead:?}");
+    let unwritten =
+        std::fs::read_to_string(dir.join("journals/2099_01_05.md")).expect("the planned file");
+    assert_eq!(
+        unwritten, "remote-work:: office planned\n\n",
+        "a planned day with no page exports as a property-only file"
+    );
+
+    let mut fresh = Store::open_in_memory().expect("a fresh store");
+    import_markdown(&mut fresh, &dir, ImportMode::Merge).expect("an import");
+    assert_eq!(
+        fresh.day_mode("2099-01-04").expect("the mode"),
+        Some(DayMode::Remote)
+    );
+    assert_eq!(
+        fresh.day_mode("2099-01-05").expect("the mode"),
+        Some(DayMode::Office),
+        "the unwritten plan survived the folder"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -555,54 +641,66 @@ fn a_remote_day_exports_the_marker_and_comes_back_remote() {
 // Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is unclassified
 // Scenario: markdown-portability / Remote days travel in the Markdown / Export an unclassified day
 #[test]
-fn a_journal_file_without_the_marker_imports_as_not_remote() {
+fn a_journal_file_without_the_marker_imports_as_unclassified() {
     let dir = temp("lognotes-remote-absent");
     std::fs::create_dir_all(dir.join("journals")).expect("journals");
-    std::fs::write(dir.join("journals/2026_11_02.md"), "- a plain day\n").expect("a day");
+    std::fs::write(dir.join("journals/2000_01_04.md"), "- a plain day\n").expect("a day");
 
     let mut store = Store::open_in_memory().expect("a store");
-    store.set_remote("2026-11-02", true).expect("a prior mark");
+    store
+        .set_day_mode("2000-01-04", Some(DayMode::Office))
+        .expect("a prior mark");
     import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
 
-    assert!(
-        !store.remote_on("2026-11-02").expect("the flag"),
-        "a file without the marker wins and clears the flag"
+    assert_eq!(
+        store.day_mode("2000-01-04").expect("the mode"),
+        None,
+        "a file without the marker wins and clears the mode to unclassified"
     );
     export_markdown(&store, &dir).expect("an export");
-    let text = std::fs::read_to_string(dir.join("journals/2026_11_02.md")).expect("the file");
+    let text = std::fs::read_to_string(dir.join("journals/2000_01_04.md")).expect("the file");
     assert!(
         !text.contains("remote-work"),
-        "a non-remote day's file carries no remote-work line: {text:?}"
+        "an unclassified day's file carries no remote-work line: {text:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 // Scenario: markdown-portability / Remote days travel in the Markdown / One undo
+// Scenario: markdown-portability / Remote days travel in the Markdown / Import the legacy true
 #[test]
-fn one_undo_restores_the_flags_and_blocks_together() {
+fn one_undo_restores_the_modes_and_blocks_together() {
+    // The file below is hand-written in the older build's shape: `true` on its own first line.
     let dir = temp("lognotes-remote-undo");
     std::fs::create_dir_all(dir.join("journals")).expect("journals");
     std::fs::write(
-        dir.join("journals/2026_11_02.md"),
+        dir.join("journals/2000_01_04.md"),
         "remote-work:: true\n\n- imported\n",
     )
     .expect("a day");
 
     let mut store = Store::open_in_memory().expect("a store");
-    let day = store.ensure_journal_page("2026-11-02").expect("a day");
+    let day = store.ensure_journal_page("2000-01-04").expect("a day");
     store.insert_block(day, None, "original").expect("a block");
-    assert!(!store.remote_on("2026-11-02").expect("the flag"));
+    store
+        .set_day_mode("2000-01-04", Some(DayMode::Office))
+        .expect("a prior mark");
 
     import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
-    assert!(store.remote_on("2026-11-02").expect("the flag"));
-    assert_eq!(contents(&store, "2026-11-02"), ["imported"]);
+    assert_eq!(
+        store.day_mode("2000-01-04").expect("the mode"),
+        Some(DayMode::Remote),
+        "the legacy true imports as remote"
+    );
+    assert_eq!(contents(&store, "2000-01-04"), ["imported"]);
 
     store.undo().expect("one undo");
-    assert!(
-        !store.remote_on("2026-11-02").expect("the flag"),
-        "the flag came back with the blocks"
+    assert_eq!(
+        store.day_mode("2000-01-04").expect("the mode"),
+        Some(DayMode::Office),
+        "the mode came back with the blocks, in the same one step"
     );
-    assert_eq!(contents(&store, "2026-11-02"), ["original"]);
+    assert_eq!(contents(&store, "2000-01-04"), ["original"]);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

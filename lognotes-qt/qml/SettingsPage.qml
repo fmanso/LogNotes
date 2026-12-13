@@ -552,31 +552,31 @@ function saveEditor() {
                 }
 
                 Label {
-                    visible: remoteHistory.count === 0
-                    text: qsTr("No written days yet — mark a journal day Remote to start the log.")
-                    color: theme.textFaint
+                    objectName: "remoteSettingsCurrent"
+                    width: parent.width
+                    text: {
+                        const current = host.remoteValue(journal.remote_current)
+                        if (!current) {
+                            return ""
+                        }
+                        const share = current.percent ? current.percent + "%"
+                                                      : qsTr("no written days")
+                        return current.label + " \u00b7 " + share + " \u00b7 "
+                               + qsTr("%1 remote, %2 office, %3 unclassified of %4 written days")
+                                 .arg(current.remote).arg(current.office)
+                                 .arg(current.unclassified).arg(current.written)
+                    }
+                    color: theme.textMuted
                     font.pixelSize: theme.scaled(12)
                     wrapMode: Text.WordWrap
                 }
 
-                Repeater {
-                    id: remoteHistory
-                    model: host.remoteValue(journal.remote_history) || []
-
-                    Label {
-                        objectName: "remoteHistoryRow"
-                        width: parent.width
-                        text: modelData.label + " · "
-                              + (modelData.percent
-                                 ? modelData.percent + "%"
-                                 : qsTr("no written days"))
-                              + " · "
-                              + qsTr("%1 of %2 written days")
-                                .arg(modelData.remote)
-                                .arg(modelData.written)
-                        color: theme.textMuted
-                        font.pixelSize: theme.scaled(12)
-                    }
+                QuietButton {
+                    id: remoteStatsButtonItem
+                    objectName: "remoteStatsButton"
+                    text: qsTr("Remote work statistics")
+                    Accessible.name: qsTr("Remote work statistics")
+                    onClicked: host.openRemoteStats(remoteStatsButtonItem)
                 }
             }
 

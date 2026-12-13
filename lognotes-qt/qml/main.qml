@@ -147,6 +147,10 @@ ApplicationWindow {
     // The settings page covers the column, the way the results view does — it is a place you go to and
     // come back from, not a dialog over the notes.
     property bool settingsOpen: false
+    // The remote-work statistics page covers the column the same way, over Settings itself when it
+    // was opened from there: Esc closes it and focus goes back to whatever opened it.
+    property bool remoteStatsOpen: false
+    property var remoteStatsReturnItem: null
     // The folder a confirmed export would write into.
     property string pendingExport: ""
     // The folder an import choice would read, and the backup a confirmed restore would install.
@@ -163,6 +167,34 @@ ApplicationWindow {
 
     function closeSettings() {
         root.settingsOpen = false
+        list.forceActiveFocus()
+    }
+
+    function openRemoteStats(fromItem) {
+        if (root.remoteStatsOpen) {
+            return
+        }
+        root.remoteStatsReturnItem = fromItem ? fromItem
+                                   : (root.activeFocusItem ? root.activeFocusItem : null)
+        root.remoteStatsOpen = true
+    }
+
+    function closeRemoteStats() {
+        if (!root.remoteStatsOpen) {
+            return
+        }
+        root.remoteStatsOpen = false
+        const item = root.remoteStatsReturnItem
+        root.remoteStatsReturnItem = null
+        if (item !== null && item !== undefined) {
+            try {
+                item.forceActiveFocus()
+                if (item.activeFocus) {
+                    return
+                }
+            } catch (error) {
+            }
+        }
         list.forceActiveFocus()
     }
 
@@ -282,7 +314,7 @@ ApplicationWindow {
     readonly property bool namedPageHeaderVisible: (journal.view === "page" || journal.view === "board")
                                                     && journal.page_name !== ""
                                                     && !root.isDateName(journal.page_name)
-                                                    && !root.settingsOpen
+                                                    && !root.settingsOpen && !root.remoteStatsOpen
 
     // ---- navigation history ----------------------------------------------------------------
     // Session-only back and forward over column destinations. An entry is captured when a view is
@@ -434,6 +466,8 @@ ApplicationWindow {
     // The one place a destination change resets the transient parts of the shell.
     function prepareViewChange() {
         root.settingsOpen = false
+        root.remoteStatsOpen = false
+        root.remoteStatsReturnItem = null
         root.closeSlash()
         root.closeLinkMenu()
         root.pendingTerm = ""
@@ -498,14 +532,16 @@ ApplicationWindow {
     }
 
     function navigateBack() {
-        if (root.modalDialogOpen() || root.settingsOpen || !root.claimShortcutAction()) {
+        if (root.modalDialogOpen() || root.settingsOpen || root.remoteStatsOpen
+                || !root.claimShortcutAction()) {
             return
         }
         root.goBack()
     }
 
     function navigateForward() {
-        if (root.modalDialogOpen() || root.settingsOpen || !root.claimShortcutAction()) {
+        if (root.modalDialogOpen() || root.settingsOpen || root.remoteStatsOpen
+                || !root.claimShortcutAction()) {
             return
         }
         root.goForward()
@@ -953,11 +989,36 @@ ApplicationWindow {
         }
     }
 
-    function toggleRemoteDay() {
+    // The cycle order lives here because the keyboard is its only traveller: unclassified, then
+    // remote, then office, then back to unclassified.
+    function nextDayMode(current) {
+        if (current === "") {
+            return "remote"
+        }
+        return current === "remote" ? "office" : ""
+    }
+
+    // The result of a cycle, announced where a refusal already speaks. A future date is planned, so
+    // it says so; a day with no text blocks does not count yet, so it says when it will.
+    function announceDayMode(date, mode, written) {
+        let text = mode === "remote" ? qsTr("%1 remote").arg(date)
+                   : mode === "office" ? qsTr("%1 office").arg(date)
+                                       : qsTr("%1 unclassified").arg(date)
+        const today = Qt.formatDate(new Date(), "yyyy-MM-dd")
+        if (date > today) {
+            text += qsTr(" (planned)")
+        }
+        if (!written && mode !== "") {
+            text += qsTr(" \u2014 will count once the day has notes")
+        }
+        journal.show_note(text)
+    }
+
+    function cycleRemoteDay() {
         if (root.modalDialogOpen() || !root.claimShortcutAction()) {
             return
         }
-        if (root.settingsOpen) {
+        if (root.settingsOpen || root.remoteStatsOpen) {
             root.refuseRemoteDay()
         } else if (journal.view === "journal") {
             const row = root.currentBlockRow()
@@ -965,19 +1026,26 @@ ApplicationWindow {
             if (!item || item.rowDate === "") {
                 root.refuseRemoteDay()
             } else {
+                const next = root.nextDayMode(item.rowDayMode)
+                root.announceDayMode(item.rowDate, next, item.rowWritten)
                 root.rebuilding = true
-                journal.set_remote(item.rowDate, !item.rowRemote)
+                journal.set_day_mode(item.rowDate, next)
             }
         } else if (journal.view === "page" && root.isDateName(journal.page_name)) {
+            const row = root.currentBlockRow()
+            const item = row >= 0 ? list.itemAtIndex(row) : null
+            const next = root.nextDayMode(journal.page_day_mode)
+            root.announceDayMode(journal.page_name, next, item ? item.rowWritten : true)
             root.rebuilding = true
-            journal.set_remote(journal.page_name, !journal.page_remote)
+            journal.set_day_mode(journal.page_name, next)
         } else {
             root.refuseRemoteDay()
         }
     }
 
     function scheduleCurrentBlock() {
-        if (root.modalDialogOpen() || root.settingsOpen || root.fieldFocused()) {
+        if (root.modalDialogOpen() || root.settingsOpen || root.remoteStatsOpen
+                || root.fieldFocused()) {
             return
         }
         if (journal.view === "board" || journal.view === "search") {
@@ -1007,7 +1075,7 @@ ApplicationWindow {
         if (!root.claimShortcutAction()) {
             return
         }
-        if (root.settingsOpen || root.fieldFocused()
+        if (root.settingsOpen || root.remoteStatsOpen || root.fieldFocused()
                 || journal.view === "board" || journal.view === "search") {
             root.refuseFold(qsTr("could not fold: no current block"))
             return
@@ -1107,7 +1175,21 @@ ApplicationWindow {
     Shortcut {
         sequences: ["Ctrl+Shift+R"]
         context: Shortcut.WindowShortcut
-        onActivated: root.toggleRemoteDay()
+        onActivated: root.cycleRemoteDay()
+    }
+
+    // Escape closes the statistics page from anywhere inside it. The page's own key handler only
+    // sees the press while the page itself holds focus; a focused pill between them swallows the
+    // route there, so the window shortcut carries it instead.
+    Shortcut {
+        sequences: ["Escape"]
+        context: Shortcut.WindowShortcut
+        enabled: root.remoteStatsOpen
+        onActivated: {
+            if (!root.modalDialogOpen()) {
+                root.closeRemoteStats()
+            }
+        }
     }
 
     Shortcut {
@@ -1248,7 +1330,7 @@ ApplicationWindow {
                 && journal.page_name.toLowerCase() === name.toLowerCase()
     }
 
-    function offersDayRemote(kind, date) {
+    function offersDayMode(kind, date) {
         return (kind === "heading" && journal.view === "journal")
                || (kind === "page-header" && date !== "")
     }
@@ -2122,6 +2204,17 @@ ApplicationWindow {
 
     SettingsPage {
         id: settingsPage
+        host: root
+        theme: appTheme
+        journal: appJournal
+        anchors.top: topBar.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: root.sidebarOpen ? sidebar.right : parent.left
+        anchors.right: parent.right
+    }
+
+    RemoteStatsPage {
+        id: remoteStatsPage
         host: root
         theme: appTheme
         journal: appJournal
