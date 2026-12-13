@@ -179,6 +179,14 @@ impl DayMode {
     pub fn label(self) -> &'static str {
         self.as_str()
     }
+
+    /// The effective mode of a saved mode: remote only where remote was saved, office everywhere else.
+    pub(crate) fn effective(saved: Option<DayMode>) -> DayMode {
+        match saved {
+            Some(DayMode::Remote) => DayMode::Remote,
+            _ => DayMode::Office,
+        }
+    }
 }
 
 /// A journal day as the column renders it. `page_id` is `None` when the day has never been written to —
@@ -245,6 +253,44 @@ impl RemoteForecast {
     pub fn percent(&self) -> Option<String> {
         (self.known > 0).then(|| format!("{:.2}", self.remote as f64 / self.known as f64 * 100.0))
     }
+}
+
+/// How far the quarter calendar may move from today's quarter, either way, in quarters.
+pub const REMOTE_CALENDAR_OFFSET_LIMIT: i32 = 200;
+
+/// One natural day of a shown quarter: its saved mode (`None` when none is saved), the effective mode
+/// derived from it in core, and whether the day has a block with text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteCalendarDay {
+    pub date: String,
+    pub saved_mode: Option<DayMode>,
+    pub effective_mode: DayMode,
+    pub written: bool,
+}
+
+/// The shown quarter's counts, split by each date against today: written days up to today by effective
+/// mode, future days with a saved mode as planned, and future days with none as unmarked. A written-ahead
+/// future day is planned or unmarked, never written, until its date arrives.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteCalendarCounts {
+    pub written_remote: usize,
+    pub written_office: usize,
+    pub planned_remote: usize,
+    pub planned_office: usize,
+    pub unmarked_future: usize,
+}
+
+/// The quarter shown by the remote-work calendar: the quarter `offset` quarters from today's, after
+/// clamping, with one entry per natural day of that quarter. `today` echoes the validated date the
+/// query was asked as of, so the view paints the echo rather than re-deriving it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteCalendar {
+    pub today: String,
+    pub year: i32,
+    pub quarter: u8,
+    pub offset: i32,
+    pub counts: RemoteCalendarCounts,
+    pub days: Vec<RemoteCalendarDay>,
 }
 
 /// One of the coming days, with the saved mode planned for it (or `None` when no mode is saved).

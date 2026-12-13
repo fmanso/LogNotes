@@ -1,7 +1,9 @@
 //! Behaviour the journal outliner depends on: ordering, structural edits, and an undo history that
 //! matches what the user did rather than what the code did.
 
-use lognotes_core::{DayMode, Marker, PageKind, RemoteQuarter, Store, quarter_of};
+use lognotes_core::{
+    DayMode, Marker, PageKind, RemoteCalendar, RemoteCalendarDay, RemoteQuarter, Store, quarter_of,
+};
 
 fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
@@ -932,4 +934,298 @@ fn the_next_days_carry_their_modes_across_a_quarter_boundary() {
     assert_eq!(last[13].date, "2027-01-14");
     assert_eq!(last[13].mode, Some(DayMode::Remote));
     assert!(store.next_days("30/12/2026", 14).is_err());
+}
+
+fn calendar_day(calendar: &RemoteCalendar, date: &str) -> RemoteCalendarDay {
+    calendar
+        .days
+        .iter()
+        .find(|day| day.date == date)
+        .expect("a day of the shown quarter")
+        .clone()
+}
+
+/// The shown quarter holding, around today 2026-04-10: a written remote day, a written day with no
+/// saved mode, today written explicit office, a future written-ahead day with no saved mode, a
+/// future office plan with no blocks, and a future written-ahead remote plan.
+fn calendar_store() -> Store {
+    let mut store = store();
+    written(&mut store, "2026-04-08", "worked");
+    store
+        .set_day_mode("2026-04-08", Some(DayMode::Remote))
+        .expect("a mark");
+    written(&mut store, "2026-04-09", "worked");
+    written(&mut store, "2026-04-10", "today");
+    store
+        .set_day_mode("2026-04-10", Some(DayMode::Office))
+        .expect("today's mark");
+    written(&mut store, "2026-04-11", "written ahead, unmarked");
+    store
+        .set_day_mode("2026-04-12", Some(DayMode::Office))
+        .expect("a plan");
+    written(&mut store, "2026-04-13", "written ahead");
+    store
+        .set_day_mode("2026-04-13", Some(DayMode::Remote))
+        .expect("a plan");
+    store
+}
+
+// Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
+#[test]
+fn the_calendar_echoes_today_and_crosses_the_year_both_ways() {
+    let store = store();
+
+    let next = store
+        .remote_calendar("2026-12-15", 1)
+        .expect("next year's Q1");
+    assert_eq!(next.today, "2026-12-15");
+    assert_eq!((next.year, next.quarter, next.offset), (2027, 1, 1));
+    assert_eq!(next.days.len(), 90, "January to March in a common year");
+    assert_eq!(next.days[0].date, "2027-01-01");
+    assert_eq!(next.days[89].date, "2027-03-31");
+
+    let previous = store
+        .remote_calendar("2026-01-15", -1)
+        .expect("last year's Q4");
+    assert_eq!(previous.today, "2026-01-15");
+    assert_eq!(
+        (previous.year, previous.quarter, previous.offset),
+        (2025, 4, -1)
+    );
+    assert_eq!(previous.days.len(), 92, "October to December");
+    assert_eq!(previous.days[0].date, "2025-10-01");
+    assert_eq!(previous.days[91].date, "2025-12-31");
+
+    let leap = store
+        .remote_calendar("2024-02-29", 0)
+        .expect("the leap quarter");
+    assert_eq!((leap.year, leap.quarter, leap.offset), (2024, 1, 0));
+    assert_eq!(leap.days.len(), 91, "31 + 29 + 31");
+    assert!(
+        leap.days.iter().any(|day| day.date == "2024-02-29"),
+        "the leap day is a day of the quarter"
+    );
+
+    let second = store
+        .remote_calendar("2026-05-20", 0)
+        .expect("Q2's calendar");
+    assert_eq!(second.days.len(), 91, "30 + 31 + 30");
+    assert_eq!(second.days[0].date, "2026-04-01");
+    assert_eq!(second.days[90].date, "2026-06-30");
+
+    assert!(
+        store.remote_calendar("15/12/2026", 1).is_err(),
+        "an invalid today is refused, as elsewhere"
+    );
+    assert!(store.remote_calendar("2026-2-29", 0).is_err());
+}
+
+// Scenario: remote-work / The quarter calendar data is one core query / Every day carries its saved, effective and written state
+#[test]
+fn every_calendar_day_carries_saved_effective_and_written() {
+    let store = calendar_store();
+    let calendar = store
+        .remote_calendar("2026-04-10", 0)
+        .expect("the current quarter");
+
+    let remote_day = calendar_day(&calendar, "2026-04-08");
+    assert_eq!(
+        (
+            remote_day.saved_mode,
+            remote_day.effective_mode,
+            remote_day.written
+        ),
+        (Some(DayMode::Remote), DayMode::Remote, true),
+        "a written remote day reads remote in both modes"
+    );
+
+    let unmarked_written = calendar_day(&calendar, "2026-04-09");
+    assert_eq!(
+        (
+            unmarked_written.saved_mode,
+            unmarked_written.effective_mode,
+            unmarked_written.written
+        ),
+        (None, DayMode::Office, true),
+        "no saved mode is effective office, and the day was written"
+    );
+
+    let future_unmarked = calendar_day(&calendar, "2026-04-11");
+    assert_eq!(
+        (
+            future_unmarked.saved_mode,
+            future_unmarked.effective_mode,
+            future_unmarked.written
+        ),
+        (None, DayMode::Office, true),
+        "a future day without a mode is effective office by default, saved none, written per its notes"
+    );
+
+    let future_office = calendar_day(&calendar, "2026-04-12");
+    assert_eq!(
+        (
+            future_office.saved_mode,
+            future_office.effective_mode,
+            future_office.written
+        ),
+        (Some(DayMode::Office), DayMode::Office, false),
+        "a marked but unwritten future day carries its plan and no writing"
+    );
+
+    let untouched = calendar_day(&calendar, "2026-06-30");
+    assert_eq!(
+        (
+            untouched.saved_mode,
+            untouched.effective_mode,
+            untouched.written
+        ),
+        (None, DayMode::Office, false),
+        "an untouched day is unmarked office, unwritten"
+    );
+}
+
+// Scenario: remote-work / The quarter calendar data is one core query / Counts in the current quarter follow the date
+#[test]
+fn the_current_quarter_counts_follow_each_date_against_today() {
+    let store = calendar_store();
+    let calendar = store
+        .remote_calendar("2026-04-10", 0)
+        .expect("the current quarter");
+
+    assert_eq!(
+        (
+            calendar.counts.written_remote,
+            calendar.counts.written_office
+        ),
+        (1, 2),
+        "up to today: 04-08 remote, and 04-09 unmarked plus today explicit office as effective office"
+    );
+    assert_eq!(
+        (
+            calendar.counts.planned_remote,
+            calendar.counts.planned_office
+        ),
+        (1, 1),
+        "beyond today: the written-ahead remote plan and the office plan"
+    );
+    assert_eq!(
+        calendar.counts.unmarked_future, 79,
+        "Apr 11 to Jun 30 is 81 calendar days; the 2 planned days come out, the written-ahead \
+         unmarked day stays unmarked, and none of the future days counts as written"
+    );
+    assert_eq!(
+        calendar.counts.written_remote
+            + calendar.counts.planned_remote
+            + calendar.counts.planned_office
+            + calendar.counts.unmarked_future
+            + calendar.counts.written_office,
+        84,
+        "the 3 written days up to today plus all 81 future days; the quarter's earlier unwritten \
+         days are in no bucket, and no day is in two"
+    );
+}
+
+// Scenario: remote-work / The quarter calendar data is one core query / Counts in a past quarter have no planned days
+#[test]
+fn a_past_quarter_has_no_planned_or_unmarked_days() {
+    let mut store = store();
+    written(&mut store, "2026-01-05", "worked");
+    store
+        .set_day_mode("2026-01-05", Some(DayMode::Remote))
+        .expect("a mark");
+    written(&mut store, "2026-02-10", "worked");
+    store
+        .set_day_mode("2026-03-15", Some(DayMode::Remote))
+        .expect("a mark that was never written");
+
+    let calendar = store
+        .remote_calendar("2026-04-10", -1)
+        .expect("Q1, in the past");
+    assert_eq!((calendar.year, calendar.quarter), (2026, 1));
+    assert_eq!(
+        (
+            calendar.counts.written_remote,
+            calendar.counts.written_office
+        ),
+        (1, 1),
+        "the written remote day and the written day with no saved mode as effective office"
+    );
+    assert_eq!(
+        (
+            calendar.counts.planned_remote,
+            calendar.counts.planned_office,
+            calendar.counts.unmarked_future
+        ),
+        (0, 0, 0),
+        "every date is up to today, so nothing is planned or unmarked — the unwritten marked \
+         March day counts nowhere"
+    );
+}
+
+// Scenario: remote-work / The quarter calendar data is one core query / Counts in a future quarter have no written days
+#[test]
+fn a_future_quarter_has_no_written_days() {
+    let mut store = store();
+    written(&mut store, "2026-07-01", "written ahead");
+    store
+        .set_day_mode("2026-07-01", Some(DayMode::Remote))
+        .expect("a plan");
+    store
+        .set_day_mode("2026-07-02", Some(DayMode::Office))
+        .expect("a plan");
+
+    let calendar = store
+        .remote_calendar("2026-04-10", 1)
+        .expect("Q3, in the future");
+    assert_eq!((calendar.year, calendar.quarter), (2026, 3));
+    assert_eq!(
+        (
+            calendar.counts.written_remote,
+            calendar.counts.written_office
+        ),
+        (0, 0),
+        "a written-ahead day in a future quarter does not count as written yet"
+    );
+    assert_eq!(
+        (
+            calendar.counts.planned_remote,
+            calendar.counts.planned_office,
+            calendar.counts.unmarked_future
+        ),
+        (1, 1, 90),
+        "Q3 has 92 days: the 2 planned come out of the unmarked rest"
+    );
+    let ahead = calendar_day(&calendar, "2026-07-01");
+    assert!(
+        ahead.written,
+        "its notes are there; only the counting waits"
+    );
+}
+
+// Scenario: remote-work / The quarter calendar data is one core query / An offset beyond the bound still gives a whole quarter
+#[test]
+fn an_offset_beyond_the_bound_clamps_to_a_whole_quarter() {
+    let store = store();
+
+    let far = store
+        .remote_calendar("2026-12-15", 999)
+        .expect("the far quarter");
+    assert_eq!(far.offset, 200, "the offset clamps to the bound");
+    assert_eq!(
+        (far.year, far.quarter),
+        (2076, 4),
+        "50 years on from Q4 2026"
+    );
+    assert_eq!(far.days.len(), 92);
+    assert_eq!(far.days[0].date, "2076-10-01");
+    assert_eq!(far.days[91].date, "2076-12-31");
+
+    let near = store
+        .remote_calendar("2026-12-15", -999)
+        .expect("the distant past");
+    assert_eq!(near.offset, -200);
+    assert_eq!((near.year, near.quarter), (1976, 4));
+    assert_eq!(near.days.len(), 92);
+    assert_eq!(near.days[0].date, "1976-10-01");
+    assert_eq!(near.days[91].date, "1976-12-31");
 }

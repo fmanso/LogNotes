@@ -123,7 +123,10 @@ Five more belong to remote work: `remote_current` (the current quarter's fact as
 with `percent` null when nothing was written), `remote_history` (the same objects for every quarter with
 written days, newest first), `remote_forecast` (the current quarter's known-day forecast: known remote and
 office, planned remote and office, remaining calendar days, and its percent over known), `remote_next_days`
-(the next fourteen days with their modes), `remote_totals` (the cumulative fact over every quarter), and
+(the next fourteen days with their modes), `remote_calendar` (the shown quarter's calendar as one atomic
+payload — `offset`, `today`, `year`, `quarter`, `counts` (`writtenRemote`, `writtenOffice`,
+`plannedRemote`, `plannedOffice`, `unmarkedFuture`), and `days` of `{date, mode, effective, written}`
+with `mode` the saved mode or null and `effective` core's), `remote_totals` (the cumulative fact over every quarter), and
 `page_day_mode` (the day page in view's mode: `""`, `"remote"`, or `"office"`). All of it is computed by core
 queries on the worker per snapshot; QML formats dates and percentages, it never assembles the sets.
 
@@ -218,6 +221,12 @@ the command path: `Job::SaveDocument` writes it without a snapshot, because the 
 `Job::Blocks` answers the card map without rebuilding the column. `Submit`, `SetMarkerWithContent`,
 `SetScheduledWithContent`, `IndentWithContent`, and `OutdentWithContent` are single commands so one `Ctrl+Z` takes a whole user action back. `SetDayMode`
 writes outside app undo but still answers with a fresh snapshot, so the heading and the summary update.
+`ShiftRemoteCalendar` and `ResetRemoteCalendar` write nothing to the store: the worker loop owns
+`current_remote_calendar_offset` beside `current_mode`/`current_dates`, applies only those two
+commands to it (clamped to core's bound), and builds every snapshot's `remote_calendar` from it — so
+the offset survives between snapshots and a day-mode change never returns the calendar to today's
+quarter by accident. Nothing in QML calls them yet; the commands and the property are the transport
+the calendar surface will paint from.
 
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
 list by `CHUNK_DAYS` (14) and asks for a snapshot of the larger window.
