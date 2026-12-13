@@ -501,8 +501,8 @@ pub mod qobject {
         #[qinvokable]
         fn toggle_favourite(self: Pin<&mut Self>, name: &QString, favourite: bool);
 
-        /// Set a journal day's mode: "remote", "office", or "" for unclassified. Writes outside app
-        /// undo and answers with a fresh snapshot.
+        /// Set a journal day's saved mode: "remote", "office", or "" for no saved mode. Writes
+        /// outside app undo and answers with a fresh snapshot.
         #[qinvokable]
         fn set_day_mode(self: Pin<&mut Self>, date: &QString, mode: &QString);
 
@@ -3621,7 +3621,6 @@ fn note_size_value(store: &Store) -> u32 {
 struct RemoteTotals {
     remote: usize,
     office: usize,
-    unclassified: usize,
     written: usize,
 }
 
@@ -3659,14 +3658,12 @@ fn remote_summary(store: &Store) -> RemoteSummary {
             quarter,
             remote: 0,
             office: 0,
-            unclassified: 0,
             written: 0,
         });
     let mut totals = RemoteTotals::default();
     for entry in &history {
         totals.remote += entry.remote;
         totals.office += entry.office;
-        totals.unclassified += entry.unclassified;
         totals.written += entry.written;
     }
     RemoteSummary {
@@ -3692,13 +3689,12 @@ fn percent_json(percent: Option<String>) -> String {
 fn remote_quarter_json(quarter: &RemoteQuarter) -> String {
     format!(
         "{{\"label\":{},\"year\":{},\"quarter\":{},\"remote\":{},\"office\":{},\
-         \"unclassified\":{},\"written\":{},\"percent\":{}}}",
+         \"written\":{},\"percent\":{}}}",
         json_string(&quarter.label()),
         quarter.year,
         quarter.quarter,
         quarter.remote,
         quarter.office,
-        quarter.unclassified,
         quarter.written,
         percent_json(quarter.percent())
     )
@@ -3707,7 +3703,7 @@ fn remote_quarter_json(quarter: &RemoteQuarter) -> String {
 fn remote_forecast_json(forecast: &RemoteForecast) -> String {
     format!(
         "{{\"label\":{},\"year\":{},\"quarter\":{},\"remote\":{},\"office\":{},\"known\":{},\
-         \"plannedRemote\":{},\"plannedOffice\":{},\"unclassifiedRemaining\":{},\"percent\":{}}}",
+         \"plannedRemote\":{},\"plannedOffice\":{},\"unmarkedRemaining\":{},\"percent\":{}}}",
         json_string(&forecast.label()),
         forecast.year,
         forecast.quarter,
@@ -3716,7 +3712,7 @@ fn remote_forecast_json(forecast: &RemoteForecast) -> String {
         forecast.known,
         forecast.planned_remote,
         forecast.planned_office,
-        forecast.unclassified_remaining,
+        forecast.unmarked_remaining,
         percent_json(forecast.percent())
     )
 }
@@ -3737,10 +3733,9 @@ fn remote_next_days_json(days: &[UpcomingDay]) -> String {
 
 fn remote_totals_json(totals: &RemoteTotals) -> String {
     format!(
-        "{{\"remote\":{},\"office\":{},\"unclassified\":{},\"written\":{},\"percent\":{}}}",
+        "{{\"remote\":{},\"office\":{},\"written\":{},\"percent\":{}}}",
         totals.remote,
         totals.office,
-        totals.unclassified,
         totals.written,
         percent_json(totals.percent())
     )
@@ -4646,44 +4641,42 @@ mod tests {
             year: 2026,
             quarter: 4,
             remote: 3,
-            office: 1,
-            unclassified: 1,
+            office: 2,
             written: 5,
         };
         assert_eq!(
             remote_quarter_json(&quarter),
-            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}"#
+            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":2,"written":5,"percent":"60.00"}"#
         );
         assert_eq!(
             remote_history_json(std::slice::from_ref(&quarter)),
-            r#"[{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}]"#
+            r#"[{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":2,"written":5,"percent":"60.00"}]"#
         );
         let empty = RemoteQuarter {
             year: 2026,
             quarter: 4,
             remote: 0,
             office: 0,
-            unclassified: 0,
             written: 0,
         };
         assert_eq!(
             remote_quarter_json(&empty),
-            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":0,"office":0,"unclassified":0,"written":0,"percent":null}"#
+            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":0,"office":0,"written":0,"percent":null}"#
         );
 
         let forecast = RemoteForecast {
             year: 2026,
             quarter: 4,
             remote: 4,
-            office: 1,
+            office: 2,
             known: 6,
             planned_remote: 1,
             planned_office: 0,
-            unclassified_remaining: 12,
+            unmarked_remaining: 12,
         };
         assert_eq!(
             remote_forecast_json(&forecast),
-            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":4,"office":1,"known":6,"plannedRemote":1,"plannedOffice":0,"unclassifiedRemaining":12,"percent":"66.67"}"#
+            r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":4,"office":2,"known":6,"plannedRemote":1,"plannedOffice":0,"unmarkedRemaining":12,"percent":"66.67"}"#
         );
         let next = vec![
             UpcomingDay {
@@ -4701,13 +4694,12 @@ mod tests {
         );
         let totals = RemoteTotals {
             remote: 3,
-            office: 1,
-            unclassified: 1,
+            office: 2,
             written: 5,
         };
         assert_eq!(
             remote_totals_json(&totals),
-            r#"{"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}"#
+            r#"{"remote":3,"office":2,"written":5,"percent":"60.00"}"#
         );
     }
 
