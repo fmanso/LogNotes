@@ -746,7 +746,9 @@ ApplicationWindow {
     }
 
     function openFontDialog() {
-        fontDialog.open()
+        // visible, not open(): Popup::open() is setVisible(true), and the AOT-typed
+        // open() call segfaults on this composite dialog in Qt 6.10 (null metaobject).
+        fontDialog.visible = true
     }
 
     function chooseExportFolder() {

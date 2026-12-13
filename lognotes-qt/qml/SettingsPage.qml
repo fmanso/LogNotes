@@ -975,7 +975,8 @@ function saveEditor() {
                     text: qsTr("Change…")
                     onClicked: {
                         host.fontPickForTheme = true
-                        host.fontDialogItem.open()
+                        // visible, not open(): see openFontDialog in main.qml.
+                        host.fontDialogItem.visible = true
                     }
                 }
 
