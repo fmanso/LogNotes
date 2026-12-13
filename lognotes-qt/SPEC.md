@@ -58,8 +58,9 @@ entry point do not change, so the driver still grabs the one root window.
 | `Sidebar.qml` | pinned destinations, Back/Forward, Favourites, Recent and the theme toggle |
 | `PageHeader.qml` | the page title, star, page menu trigger and, on a board, Block + |
 | `RemoteStrip.qml` | the quarter label, share, written-day counts, fact mini-bar and planned segment; clicking it opens the statistics page |
-| `DayModeControl.qml` | the segmented Remote \| Office control, shared by day headings, day pages, and the statistics page's next-days rows |
-| `RemoteStatsPage.qml` | the Remote work statistics page: fact hero, forecast, next fourteen days, quarters table and cumulative total |
+| `DayModeControl.qml` | the segmented Remote \| Office control, shared by day headings and day pages |
+| `RemoteStatsPage.qml` | the Remote work statistics page: fact hero, forecast, the quarter calendar, quarters table and cumulative total |
+| `RemoteCalendar.qml` | the clickable quarter calendar: the echoed quarter's three months, its counts summary and legend, day toggles by click and keys, and one Tab station with date-held focus |
 | `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
 | `BlockRow.qml` | one column row: heading, indentation and guides, fold, marker, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
 
@@ -122,8 +123,7 @@ Five more belong to remote work: `remote_current` (the current quarter's fact as
 `{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":2,"written":5,"percent":"60.00"}`,
 with `percent` null when nothing was written), `remote_history` (the same objects for every quarter with
 written days, newest first), `remote_forecast` (the current quarter's known-day forecast: known remote and
-office, planned remote and office, remaining calendar days, and its percent over known), `remote_next_days`
-(the next fourteen days with their modes), `remote_calendar` (the shown quarter's calendar as one atomic
+office, planned remote and office, remaining calendar days, and its percent over known), `remote_calendar` (the shown quarter's calendar as one atomic
 payload — `offset`, `today`, `year`, `quarter`, `counts` (`writtenRemote`, `writtenOffice`,
 `plannedRemote`, `plannedOffice`, `unmarkedFuture`), and `days` of `{date, mode, effective, written}`
 with `mode` the saved mode or null and `effective` core's), `remote_totals` (the cumulative fact over every quarter), and
@@ -225,8 +225,10 @@ writes outside app undo but still answers with a fresh snapshot, so the heading 
 `current_remote_calendar_offset` beside `current_mode`/`current_dates`, applies only those two
 commands to it (clamped to core's bound), and builds every snapshot's `remote_calendar` from it — so
 the offset survives between snapshots and a day-mode change never returns the calendar to today's
-quarter by accident. Nothing in QML calls them yet; the commands and the property are the transport
-the calendar surface will paint from.
+quarter by accident. QML emits a shift or reset only once `journal.ready` (the calendar's navigation
+handlers and `openRemoteStats` guard, the M3 rule): a dispatch before the first snapshot would be
+dropped with empty dates, and defining the no-op at the call site keeps it from reading as a lost
+navigation — every surface that opens the statistics page is itself shown only when ready.
 
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
 list by `CHUNK_DAYS` (14) and asks for a snapshot of the larger window.
@@ -540,12 +542,15 @@ Office pill with no saved mode makes office explicit, and clicking it with a sav
 Both surfaces write the same date-keyed saved mode, outside app undo; an import's modes undo with its
 blocks. `Ctrl+Shift+R` is a window shortcut: it toggles the day of the block that holds the caret (the
 delegate exposes `rowDate`/`rowDayMode`/`rowWritten`), the open date on a day page through
-`page_day_mode`, or — with no editor focused — the day of the current block row in the journal, between
+`page_day_mode`, the focused calendar cell on the statistics page through the calendar (the host holds
+its date, written flag and effective mode, so the toggle follows the date across a quarter change), or
+— with no editor focused — the day of the current block row in the journal, between
 remote and office over the saved mode (remote → explicit office; no saved mode or office → remote). A
 successful toggle announces itself in the note line
-(`<date> remote`, with ` (planned)` for a future date and ` — will count once the day has notes` for a
+(`<date> remote`, with ` (planned)` for a future date judged against the calendar payload's echoed
+today on the calendar, and ` — will count once the day has notes` for a
 marked day with no text blocks). Where no day is in view (a board, a named page, Settings, the statistics
-page, or the search results) it changes no mode and refuses in the note line (`show_note`, the surface a
+page without a focused calendar cell, or the search results) it changes no mode and refuses in the note line (`show_note`, the surface a
 refused rename already uses), never in the error pane; in Settings the page scrolls to that note so the
 refusal is actually seen, and on the statistics page the note sits at the top, already in view. Marking an
 empty day stores the mode and creates no page row.
@@ -560,12 +565,28 @@ future day written ahead of time is planned, not done. The strip is shown only i
 
 The statistics page (`RemoteStatsPage.qml`) is a place over the column in Settings style, non-modal, with
 `Esc` back and focus restored to whatever opened it (a window `Escape` shortcut carries the key past a
-focused pill, whose own handler would otherwise strand it). Its hero is the fact — large percentage,
+focused cell, whose own handler would otherwise strand it). Its hero is the fact — large percentage,
 remote and office written counts, bar — then the forecast block (planned counts, remaining
-calendar days, and the remote share of known days, labelled as such), then the next fourteen days, each
-with the same segmented control for planning without opening the day, then the quarters table (fact,
+calendar days, and the remote share of known days, labelled as such), then the quarter calendar
+(`RemoteCalendar.qml`, below), then the quarters table (fact,
 inline bar, current row highlighted) and the cumulative total, with the footnote that only written days
 count toward the fact. Everything on it scales through `theme.scaled`/`theme.dvalue` inside a `Flickable`.
+
+The calendar paints only the `remote_calendar` echo: the quarter label, the three months of the shown
+quarter (wrapping to one per row when they do not fit), a counts summary built from the payload's
+`counts` alone and never by counting days in QML, and a one-line legend. A day cell is a checkable
+button toggled by click, Space or Enter against its effective mode — effective remote writes explicit
+office, anything else writes remote — with `host.rebuilding` set first and the announced
+`(planned)` judged against the echoed today. Cells encode without colour alone (filled and bold for
+effective remote, bordered for explicit office, plain for the default, a dot for written including a
+written-ahead future day, a ring for today, an inner accent ring for keyboard focus, hover only off
+the filled state), and each carries an accessible name with its long date, effective mode in words,
+planned and written state. The calendar is one Tab station with cells out of the Tab chain; arrows,
+Home/End and PageUp/PageDown (three months, position kept, day clamped) move a rolling focus held by
+date on the host, crossing quarters by asking the bridge to shift. Opening the page resets the offset
+to today's quarter. Shift and reset are emitted only once `journal.ready` (M3, above); the offset's
+survival across a day-mode change is exercised end to end by the live test's navigate-then-toggle
+step (M2).
 Settings' **REMOTE WORK** section no longer lists the history: it shows the current-quarter line and a
 `Remote work statistics` button that opens this page.
 

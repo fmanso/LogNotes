@@ -151,6 +151,11 @@ ApplicationWindow {
     // was opened from there: Esc closes it and focus goes back to whatever opened it.
     property bool remoteStatsOpen: false
     property var remoteStatsReturnItem: null
+    // The quarter calendar's rolling focus, by date: it survives a snapshot rebuild and a quarter
+    // crossing, so focus returns to the same date and never the same cell slot.
+    property string remoteCalendarFocusDate: ""
+    property bool remoteCalendarFocusWritten: false
+    property string remoteCalendarFocusEffective: ""
     // The folder a confirmed export would write into.
     property string pendingExport: ""
     // The folder an import choice would read, and the backup a confirmed restore would install.
@@ -176,6 +181,10 @@ ApplicationWindow {
         }
         root.remoteStatsReturnItem = fromItem ? fromItem
                                    : (root.activeFocusItem ? root.activeFocusItem : null)
+        root.remoteCalendarFocusDate = ""
+        if (journal.ready) {
+            journal.reset_remote_calendar()
+        }
         root.remoteStatsOpen = true
     }
 
@@ -1000,9 +1009,12 @@ ApplicationWindow {
     // The result of a toggle, announced where a refusal already speaks. A future date is planned,
     // so it says so; a day with no text blocks does not count yet, so it says when it will.
     function announceDayMode(date, mode, written) {
+        root.announceDayModeFor(date, mode, written, Qt.formatDate(new Date(), "yyyy-MM-dd"))
+    }
+
+    function announceDayModeFor(date, mode, written, today) {
         let text = mode === "remote" ? qsTr("%1 remote").arg(date)
                                      : qsTr("%1 office").arg(date)
-        const today = Qt.formatDate(new Date(), "yyyy-MM-dd")
         if (date > today) {
             text += qsTr(" (planned)")
         }
@@ -1016,7 +1028,11 @@ ApplicationWindow {
         if (root.modalDialogOpen() || !root.claimShortcutAction()) {
             return
         }
-        if (root.settingsOpen || root.remoteStatsOpen) {
+        if (root.remoteStatsOpen) {
+            if (!remoteStatsPage.toggleFocusedCalendarDay()) {
+                root.refuseRemoteDay()
+            }
+        } else if (root.settingsOpen) {
             root.refuseRemoteDay()
         } else if (journal.view === "journal") {
             const row = root.currentBlockRow()

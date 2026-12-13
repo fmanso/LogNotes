@@ -20,7 +20,7 @@ use lognotes_core::markdown::{self, LinkKind};
 use lognotes_core::{
     AgendaRow, BlockRow, Board, DayMode, ImportMode, JournalDay, Marker, ReferenceKind,
     ReferenceRow, RemoteCalendar, RemoteForecast, RemoteQuarter, ReplaceBlock, SearchResults,
-    Store, UpcomingDay,
+    Store,
 };
 
 use serde_json::json;
@@ -177,8 +177,6 @@ pub mod qobject {
         #[qproperty(QString, remote_history)]
         /// The current quarter's forecast, as a JSON object.
         #[qproperty(QString, remote_forecast)]
-        /// The next fourteen days, as a JSON array.
-        #[qproperty(QString, remote_next_days)]
         /// The cumulative fact over every quarter, as a JSON object.
         #[qproperty(QString, remote_totals)]
         /// The remote-work quarter calendar for the quarter the bridge has shifted to, as one JSON
@@ -665,8 +663,6 @@ pub struct JournalRust {
     remote_history: QString,
     /// The current quarter's forecast as JSON.
     remote_forecast: QString,
-    /// The next fourteen days as JSON.
-    remote_next_days: QString,
     /// The cumulative fact over every quarter as JSON.
     remote_totals: QString,
     /// The shown quarter's calendar as one JSON object, echo and all.
@@ -2044,9 +2040,6 @@ impl qobject::Journal {
         ));
         self.as_mut().set_remote_forecast(QString::from(
             remote_forecast_json(&outcome.remote.forecast).as_str(),
-        ));
-        self.as_mut().set_remote_next_days(QString::from(
-            remote_next_days_json(&outcome.remote.next_days).as_str(),
         ));
         self.as_mut().set_remote_totals(QString::from(
             remote_totals_json(&outcome.remote.totals).as_str(),
@@ -3750,14 +3743,13 @@ impl RemoteTotals {
 }
 
 /// Everything the remote-work surfaces read from one snapshot: the fact (current quarter and history),
-/// the current quarter's forecast, the next fourteen days, and the calendar of the quarter the
-/// bridge currently shows. Computed in core queries on the worker, so QML never filters days into shape.
+/// the current quarter's forecast, and the calendar of the quarter the bridge currently shows.
+/// Computed in core queries on the worker, so QML never filters days into shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct RemoteSummary {
     current: RemoteQuarter,
     history: Vec<RemoteQuarter>,
     forecast: RemoteForecast,
-    next_days: Vec<UpcomingDay>,
     totals: RemoteTotals,
     calendar: RemoteCalendar,
 }
@@ -3793,7 +3785,6 @@ fn remote_summary(store: &Store, calendar_offset: i32) -> RemoteSummary {
             quarter,
             ..RemoteForecast::default()
         }),
-        next_days: store.next_days(&today, 14).unwrap_or_default(),
         totals,
         // The calendar is asked as of the same today the rest of the summary reads, with the
         // worker's offset; the query clamps it, and the fallback keeps the echo's shape if the
@@ -3862,20 +3853,6 @@ fn remote_forecast_json(forecast: &RemoteForecast) -> String {
         forecast.unmarked_remaining,
         percent_json(forecast.percent())
     )
-}
-
-fn remote_next_days_json(days: &[UpcomingDay]) -> String {
-    let items: Vec<String> = days
-        .iter()
-        .map(|day| {
-            let mode = match day.mode {
-                Some(mode) => json_string(mode.label()),
-                None => "null".to_string(),
-            };
-            format!("{{\"date\":{},\"mode\":{}}}", json_string(&day.date), mode)
-        })
-        .collect();
-    format!("[{}]", items.join(","))
 }
 
 /// The shown quarter's calendar as one atomic payload: the offset, today, year, and quarter the
@@ -4739,6 +4716,7 @@ mod tests {
             include_str!("../qml/BlockRow.qml"),
             include_str!("../qml/DayModeControl.qml"),
             include_str!("../qml/RemoteStatsPage.qml"),
+            include_str!("../qml/RemoteCalendar.qml"),
             include_str!("../qml/RemoteStrip.qml"),
             include_str!("../qml/SettingsPage.qml"),
         ]
@@ -4781,6 +4759,26 @@ mod tests {
                 "QML calls journal.{call}, but the bridge declares only {invokables:?}"
             );
         }
+    }
+
+    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Navigation waits until ready
+    #[test]
+    fn calendar_navigation_waits_until_ready() {
+        let calendar = include_str!("../qml/RemoteCalendar.qml");
+        let main = include_str!("../qml/main.qml");
+        assert!(
+            calendar.contains("if (!journal || !journal.ready)"),
+            "the calendar emits no shift or reset before the first snapshot"
+        );
+        assert!(
+            calendar.contains("journal.shift_remote_calendar(steps)")
+                && calendar.contains("journal.reset_remote_calendar()"),
+            "the calendar still navigates once ready"
+        );
+        assert!(
+            main.contains("if (journal.ready)") && main.contains("journal.reset_remote_calendar()"),
+            "opening the statistics page resets the calendar only once ready"
+        );
     }
 
     #[test]
@@ -4879,20 +4877,6 @@ mod tests {
             remote_forecast_json(&forecast),
             r#"{"label":"Q4 2026","year":2026,"quarter":4,"remote":4,"office":2,"known":6,"plannedRemote":1,"plannedOffice":0,"unmarkedRemaining":12,"percent":"66.67"}"#
         );
-        let next = vec![
-            UpcomingDay {
-                date: "2026-12-14".to_string(),
-                mode: Some(DayMode::Remote),
-            },
-            UpcomingDay {
-                date: "2026-12-15".to_string(),
-                mode: None,
-            },
-        ];
-        assert_eq!(
-            remote_next_days_json(&next),
-            r#"[{"date":"2026-12-14","mode":"remote"},{"date":"2026-12-15","mode":null}]"#
-        );
         let totals = RemoteTotals {
             remote: 3,
             office: 2,
@@ -4913,7 +4897,6 @@ mod tests {
         assert_eq!(summary.current.percent(), None);
         assert_eq!(summary.forecast.known, 0);
         assert_eq!(summary.forecast.percent(), None);
-        assert_eq!(summary.next_days.len(), 14);
         assert_eq!(summary.totals.written, 0);
         assert_eq!(summary.calendar.offset, 0);
         assert!(

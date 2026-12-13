@@ -19,7 +19,7 @@ use crate::model::{
     AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, DayMode, JournalDay, Marker,
     NewBlock, Page, PageKind, REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind, ReferenceRow,
     RemoteCalendar, RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast, RemoteQuarter,
-    Renamed, SearchResults, UpcomingDay,
+    Renamed, SearchResults,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -609,7 +609,7 @@ impl Store {
     }
 
     /// Every date that carries a mode, with that mode — the planned days, written or not. Used by the
-    /// forecast, the next-days list, and the Markdown export, which all need the whole set at once.
+    /// forecast, the quarter calendar, and the Markdown export, which all need the whole set at once.
     pub(crate) fn journal_day_modes(&self) -> Result<BTreeMap<String, DayMode>> {
         let mut stmt = self
             .conn
@@ -803,26 +803,6 @@ impl Store {
             counts,
             days,
         })
-    }
-
-    /// The `count` days from tomorrow, in date order, each with the mode planned for it. Planning
-    /// crosses a quarter boundary without comment: a day early next quarter is planned here and
-    /// becomes that quarter's fact on its date.
-    pub fn next_days(&self, today: &str, count: u32) -> Result<Vec<UpcomingDay>> {
-        let today_date = ensure_date(today)?;
-        let modes = self.journal_day_modes()?;
-        let mut out = Vec::new();
-        for offset in 1..=count as u64 {
-            let Some(day) = today_date.checked_add_days(Days::new(offset)) else {
-                break;
-            };
-            let date = day.format("%Y-%m-%d").to_string();
-            out.push(UpcomingDay {
-                mode: modes.get(&date).copied(),
-                date,
-            });
-        }
-        Ok(out)
     }
 
     // ----- boards ------------------------------------------------------------------------------

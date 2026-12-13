@@ -146,7 +146,12 @@ effective office, plus future days with a saved mode, each date once; its planne
 unmarked days stay future-only and explicit, and known is remote plus office); the journal strip, the
 statistics page, and Settings read the same snapshot values, with two decimals and no percentage when
 nothing was written. The manual mark stays outside app undo; an import's modes travel in the Markdown
-(`remote-work:: true`/`office`, with `planned` for a future day) and undo with the blocks.
+(`remote-work:: true`/`office`, with `planned` for a future day) and undo with the blocks. The
+statistics page's quarter calendar reads one more core query: every natural day of the quarter the
+bridge is showing, with its saved and effective modes and whether it was written, and counts split by
+date against the echoed today. The bridge owns the calendar's offset between snapshots, so a day-mode
+change never returns the calendar to today's quarter by accident; the QML surface paints the echo,
+toggles a day against its effective mode, and moves shifts only once the journal is ready.
 
 **A project digest is ordinary blocks, inside a visible contract.** The agent-owned section on a project
 page is a normal heading and normal blocks, not a second store. That keeps export/import, undo, links, and

@@ -293,13 +293,6 @@ pub struct RemoteCalendar {
     pub days: Vec<RemoteCalendarDay>,
 }
 
-/// One of the coming days, with the saved mode planned for it (or `None` when no mode is saved).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpcomingDay {
-    pub date: String,
-    pub mode: Option<DayMode>,
-}
-
 /// One block a proposal wants created, with everything needed to write it as stored.
 ///
 /// The AI adapter produces these; the store refuses any tree it cannot write safely.

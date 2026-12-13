@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// The segmented Remote | Office control one day gets — in a journal heading, on a day page, and
-// beside each of the statistics page's next fourteen days. Two pills for a binary toggle over the
+// The segmented Remote | Office control one day gets — in a journal heading and on a day page.
+// Two pills for a binary toggle over the
 // saved mode: the effective mode is office unless the saved mode is remote, so the Office pill is
 // active by default when no mode is saved. Clicking the active Remote pill sets explicit office;
 // clicking the active Office pill makes office explicit when no mode is saved, and is a no-op when
