@@ -3800,16 +3800,29 @@ fn remote_summary(store: &Store, calendar_offset: i32) -> RemoteSummary {
         // read itself fails (today here is the clock's, so it validates).
         calendar: store
             .remote_calendar(&today, calendar_offset)
-            .unwrap_or(RemoteCalendar {
-                today: today.clone(),
-                year,
-                quarter,
-                offset: calendar_offset.clamp(
-                    -lognotes_core::REMOTE_CALENDAR_OFFSET_LIMIT,
-                    lognotes_core::REMOTE_CALENDAR_OFFSET_LIMIT,
-                ),
-                ..RemoteCalendar::default()
-            }),
+            .unwrap_or_else(|_| remote_calendar_fallback(&today, year, quarter, calendar_offset)),
+    }
+}
+
+/// What the calendar reads as when its query fails: the same echo shape, counts at zero like every
+/// other fallback here — but the shown year and quarter are the ones the clamped offset names
+/// (the same euclid arithmetic core uses), so a failed read never paints today's quarter beside a
+/// shifted offset. `year`/`quarter` are today's, as the summary already read them.
+fn remote_calendar_fallback(
+    today: &str,
+    year: i32,
+    quarter: u8,
+    calendar_offset: i32,
+) -> RemoteCalendar {
+    let limit = lognotes_core::REMOTE_CALENDAR_OFFSET_LIMIT;
+    let offset = calendar_offset.clamp(-limit, limit);
+    let total = year * 4 + (i32::from(quarter) - 1) + offset;
+    RemoteCalendar {
+        today: today.to_string(),
+        year: total.div_euclid(4),
+        quarter: (total.rem_euclid(4) + 1) as u8,
+        offset,
+        ..RemoteCalendar::default()
     }
 }
 
@@ -5063,6 +5076,41 @@ mod tests {
             (day.saved_mode, day.effective_mode, day.written),
             (Some(DayMode::Remote), DayMode::Remote, true),
             "the mode change is in the shifted quarter's calendar the snapshot carries"
+        );
+    }
+
+    // Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
+    #[test]
+    fn a_failed_calendar_read_still_echoes_the_shifted_quarter() {
+        // QA M1: the fallback used today's year/quarter beside a shifted offset, so the echo
+        // painted today's quarter as if it were the shown one. The fallback now names the
+        // quarter the clamped offset points at, counts and days at their fallback empty.
+        let forward = remote_calendar_fallback("2026-12-15", 2026, 4, 1);
+        assert_eq!(forward.today, "2026-12-15");
+        assert_eq!(
+            (forward.year, forward.quarter, forward.offset),
+            (2027, 1, 1),
+            "one quarter on from Q4 2026, across the year"
+        );
+        assert_eq!(
+            forward.counts,
+            RemoteCalendarCounts::default(),
+            "the counts stay at zero, like every other fallback"
+        );
+        assert!(forward.days.is_empty(), "a failed read has no days to show");
+
+        let backward = remote_calendar_fallback("2026-01-15", 2026, 1, -1);
+        assert_eq!(
+            (backward.year, backward.quarter, backward.offset),
+            (2025, 4, -1),
+            "one quarter back from Q1 2026, across the year the other way"
+        );
+
+        let clamped = remote_calendar_fallback("2026-12-15", 2026, 4, 999);
+        assert_eq!(
+            (clamped.year, clamped.quarter, clamped.offset),
+            (2076, 4, 200),
+            "past the bound the fallback clamps first, then names that quarter"
         );
     }
 }
