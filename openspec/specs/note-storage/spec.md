@@ -162,12 +162,14 @@ remote. A date with no row SHALL be not remote. The `page`, `block`, `block_link
 #### Scenario: Version 5 upgrades
 
 - **WHEN** a version 5 database is opened by a build that supports version 6
-- **THEN** it reaches version 6, every date is not remote, and the existing notes are intact
+- **THEN** it reaches version 6 (and on through version 7 where that step applies), every date is not
+  remote, and the existing notes are intact
 
 #### Scenario: Version 3 and 4 go through every step
 
 - **WHEN** a version 3 or version 4 database is opened
-- **THEN** it reaches version 6 with its pages, blocks, links, settings, and board documents intact
+- **THEN** it reaches a supported version with its pages, blocks, links, settings, and board documents
+  intact
 
 #### Scenario: A failed step
 
@@ -177,4 +179,31 @@ remote. A date with no row SHALL be not remote. The `page`, `block`, `block_link
 #### Scenario: Fresh database
 
 - **WHEN** the app creates a database for the first time
-- **THEN** it is created at version 6 with the `journal_day` table present
+- **THEN** it is created at a supported version with the `journal_day` table present
+
+### Requirement: Schema v7 stores the day mode
+
+A version 6 database SHALL upgrade to version 7 in one transaction, after the existing pre-migration copy,
+by replacing `journal_day.remote` (an integer flag) with one nullable `mode` column holding `remote` or
+`office` — there SHALL be no redundant flag column beside it. A row with `remote` 1 SHALL migrate to the
+remote mode and a row with `remote` 0 SHALL migrate to unclassified, so no marking is lost and none is
+invented. A date with no row, or no mode, SHALL be unclassified. A binary that supports only version 6
+opening a version 7 file SHALL refuse it as too new, as it refuses any newer schema. The other tables
+SHALL stay intact.
+
+#### Scenario: Version 6 upgrades
+
+- **WHEN** a version 6 database holding a remote-marked day and an unmarked row is opened by a build that
+  supports version 7
+- **THEN** it reaches version 7, the marked day is remote, the other row is unclassified, and the existing
+  notes are intact
+
+#### Scenario: A failed step
+
+- **WHEN** a statement in the version 7 step fails
+- **THEN** the step rolls back, `user_version` stays at 6, and the app reports the error
+
+#### Scenario: Fresh database
+
+- **WHEN** the app creates a database for the first time
+- **THEN** it is created at version 7 with the one nullable mode column and no integer flag

@@ -542,8 +542,8 @@ fn quarter(store: &Store, year: i32, quarter: u8) -> Option<RemoteQuarter> {
         .find(|entry| entry.year == year && entry.quarter == quarter)
 }
 
-// Scenario: remote-work / A journal day carries a remote flag / Mark a day
-// Scenario: remote-work / A journal day carries a remote flag / Unmark a day
+// Scenario: remote-work / A journal day carries a day mode / Mark a day
+// Scenario: remote-work / A journal day carries a day mode / Unmark a day
 #[test]
 fn marking_a_day_remote_stays_outside_undo_and_writes_no_page() {
     let mut store = store();
@@ -568,9 +568,9 @@ fn marking_a_day_remote_stays_outside_undo_and_writes_no_page() {
     assert!(store.set_remote("13/04/2026", true).is_err());
 }
 
-// Scenario: remote-work / The flag is set from the journal and the day page / An empty day can be marked
+// Scenario: remote-work / The mode is set from the journal and the day page / An empty day can be marked
 // Scenario: remote-work / Only written days count / An empty day does not count
-// Scenario: remote-work / Settings lists the quarter history / A quarter with no data is omitted
+// Scenario: remote-work / The statistics page shows the quarter picture / A quarter with no data is omitted
 #[test]
 fn an_empty_marked_day_counts_in_no_quarter() {
     let mut store = store();
@@ -622,7 +622,7 @@ fn two_remote_days_of_three_round_to_two_decimals() {
     assert_eq!(q1.percent().as_deref(), Some("66.67"));
 }
 
-// Scenario: remote-work / The remote share is per calendar quarter / Unmarked written days are not remote
+// Scenario: remote-work / The remote share is per calendar quarter / Unclassified written days are not remote
 #[test]
 fn unmarked_written_days_count_as_not_remote() {
     let mut store = store();
@@ -649,8 +649,8 @@ fn a_quarter_with_no_written_days_has_no_percentage() {
     assert_eq!(q.percent(), None);
 }
 
-// Scenario: remote-work / Settings lists the quarter history / Quarter history
-// Scenario: remote-work / Settings lists the quarter history / A quarter with no data is omitted
+// Scenario: remote-work / The statistics page shows the quarter picture / Quarters are newest first
+// Scenario: remote-work / The statistics page shows the quarter picture / A quarter with no data is omitted
 #[test]
 fn quarters_with_written_days_come_newest_first() {
     let mut store = store();

@@ -98,18 +98,34 @@ The app SHALL report how many pages, days, and blocks an import or export moved.
 
 ### Requirement: Remote days travel in the Markdown
 
-Export SHALL write `remote-work:: true` as the first line of a remote journal day's file, before its
-bullets. Import SHALL read that line before the block parser runs; a file without it SHALL import as not
-remote. The flag SHALL be applied in the same transaction and undo step as the day's blocks.
+Export SHALL write the day mode as the first line of a journal day's file, before its bullets, in one
+`remote-work::` property: a done remote day (today or earlier) as `remote-work:: true`, a done office day
+as `remote-work:: office`, a planned future remote day as `remote-work:: remote planned`, and a planned
+future office day as `remote-work:: office planned`. An unclassified day's file SHALL carry no such line.
+A day with a mode but no page row — a planned day never written — SHALL export as a property-only file, so
+the plan survives the round trip. Import SHALL read that line before the block parser runs and SHALL accept
+`true`, `remote`, and `office`, each with or without a trailing ` planned`, mapping them onto the one mode
+for the file's date; a file without the line SHALL import as unclassified. The mode SHALL be applied in the
+same transaction and undo step as the day's blocks.
 
 #### Scenario: Export a remote day
 
-- **WHEN** a journal day is marked remote and the graph is exported
+- **WHEN** a journal day up to today is marked remote and the graph is exported
 - **THEN** `journals/YYYY_MM_DD.md` starts with `remote-work:: true` and keeps its bullets
 
-#### Scenario: Export a non-remote day
+#### Scenario: Export an office day
 
-- **WHEN** a journal day is not remote
+- **WHEN** a journal day up to today is marked office and the graph is exported
+- **THEN** `journals/YYYY_MM_DD.md` starts with `remote-work:: office` and keeps its bullets
+
+#### Scenario: Export a planned future day
+
+- **WHEN** a future day is marked remote, written or not, and the graph is exported
+- **THEN** `journals/YYYY_MM_DD.md` starts with `remote-work:: remote planned`
+
+#### Scenario: Export an unclassified day
+
+- **WHEN** a journal day is unclassified
 - **THEN** its file carries no `remote-work` line
 
 #### Scenario: Import a remote day
@@ -117,10 +133,25 @@ remote. The flag SHALL be applied in the same transaction and undo step as the d
 - **WHEN** a journal file starts with `remote-work:: true`
 - **THEN** the day imports as remote with its blocks
 
-#### Scenario: An absent property is not remote
+#### Scenario: Import an office day
+
+- **WHEN** a journal file starts with `remote-work:: office`
+- **THEN** the day imports as office with its blocks
+
+#### Scenario: Import a planned day
+
+- **WHEN** a journal file starts with `remote-work:: office planned`
+- **THEN** the day imports as office with its blocks
+
+#### Scenario: Import the legacy true
+
+- **WHEN** a folder written by an older build starts a journal file with `remote-work:: true`
+- **THEN** the day imports as remote, exactly as a planned or done remote day does
+
+#### Scenario: An absent property is unclassified
 
 - **WHEN** a journal file has no `remote-work` line
-- **THEN** the day imports as not remote
+- **THEN** the day imports as unclassified
 
 #### Scenario: One undo
 

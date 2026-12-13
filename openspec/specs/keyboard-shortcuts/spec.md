@@ -32,7 +32,8 @@ The shortcuts help SHALL group its entries as Global, Editor, Search, and Menus.
 Tab and Shift+Tab move between the window's controls when focus is outside a block, and Enter and Space
 activate the focused control. Editor SHALL list Enter splitting a block,
 Shift+Enter as a newline inside the block, `Ctrl+Enter` for the marker, `Ctrl+Shift+S` to schedule,
-`Ctrl+Shift+R` to toggle remote, `Ctrl+.` to fold or unfold the current block, Tab and Shift+Tab
+`Ctrl+Shift+R` to cycle the day mode (unclassified, remote, office), `Ctrl+.` to fold or unfold the
+current block, Tab and Shift+Tab
 to indent and outdent, Backspace in an empty block deleting it, and Up/Down at a block edge
 crossing blocks. Search SHALL list `Ctrl+Enter` in the field opening all results. Menus SHALL list
 `/` including its `/fold`, `/delete`, `/indent`, and `/outdent` commands, `[[`, and `#`, with

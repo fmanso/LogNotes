@@ -552,8 +552,8 @@ fn a_remote_day_exports_the_marker_and_comes_back_remote() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is not remote
-// Scenario: markdown-portability / Remote days travel in the Markdown / Export a non-remote day
+// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is unclassified
+// Scenario: markdown-portability / Remote days travel in the Markdown / Export an unclassified day
 #[test]
 fn a_journal_file_without_the_marker_imports_as_not_remote() {
     let dir = temp("lognotes-remote-absent");

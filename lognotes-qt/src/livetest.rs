@@ -4627,8 +4627,8 @@ pub fn run() -> ! {
             .unwrap_or(false)
     };
 
-    // Scenario: remote-work / A journal day carries a remote flag / Mark a day
-    // Scenario: remote-work / The flag is set from the journal and the day page / From the day page
+    // Scenario: remote-work / A journal day carries a day mode / Mark a day
+    // Scenario: remote-work / The mode is set from the journal and the day page / From the day page
     // Scenario: remote-work / The journal shows the current quarter / Current quarter
     // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
     // Scenario: remote-work / The journal shows the current quarter / Not on a page
@@ -4703,13 +4703,13 @@ pub fn run() -> ! {
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::settle();
     let history_row = driver::named_text(&QString::from("remoteHistoryRow"), 0).to_string();
-    // Scenario: remote-work / Settings lists the quarter history / Quarter history
+    // Scenario: remote-work / Settings points to the statistics page / Current quarter line
     check(
         "Settings lists the current quarter's remote share",
         history_row.contains(&quarter_label) && history_row.contains(&expected_percent),
         history_row.clone(),
     );
-    // Scenario: remote-work / The keyboard toggles the day in view / Refusal in Settings
+    // Scenario: remote-work / The keyboard cycles the day in view / Refusal in Settings
     let remote_before_refusal = remote_today();
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
@@ -4770,7 +4770,7 @@ pub fn run() -> ! {
         ),
     );
 
-    // Scenario: remote-work / The keyboard toggles the day in view / From the journal without an editor
+    // Scenario: remote-work / The keyboard cycles the day in view / From the journal without an editor
     // Whichever written day flips is the current row's day; a second press flips it back.
     let remote_flags = || {
         let store = Store::open(root.join("lognotes.db")).expect("open the remote flags store");
@@ -4822,7 +4822,7 @@ pub fn run() -> ! {
                 && store.journal_page("2027-01-01").ok().flatten().is_none()
         })
         .unwrap_or(false);
-    // Scenario: remote-work / The flag is set from the journal and the day page / An empty day can be marked
+    // Scenario: remote-work / The mode is set from the journal and the day page / An empty day can be marked
     check(
         "an empty day can be marked without creating a page row",
         empty_marked
@@ -4863,9 +4863,9 @@ pub fn run() -> ! {
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
-    // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
-    // Scenario: remote-work / The keyboard toggles the day in view / From a day page
-    // Scenario: remote-work / A journal day carries a remote flag / Unmark a day
+    // Scenario: remote-work / The keyboard cycles the day in view / From a block in the journal
+    // Scenario: remote-work / The keyboard cycles the day in view / From a day page
+    // Scenario: remote-work / A journal day carries a day mode / Unmark a day
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(|| !remote_today());
     driver::settle();

@@ -66,9 +66,36 @@ project-digest / The digest separates a living brief from a timeline / Existing 
 project-digest / Consolidation is validated and reports its result / Failure
 
 # remote-work
-remote-work / A journal day carries a remote flag / A named page is not a workday
-remote-work / The flag is set from the journal and the day page / From the journal heading
-remote-work / The keyboard toggles the day in view / From a board
+remote-work / A journal day carries a day mode / A named page is not a workday
+remote-work / A journal day carries a day mode / Mark a day office
+remote-work / A journal day carries a day mode / The date interprets the mode
+remote-work / The mode is set from the journal and the day page / From the journal heading
+remote-work / The mode is set from the journal and the day page / Clicking the active pill clears the day
+remote-work / Only written days count / A future written day is not in the fact yet
+remote-work / Only written days count / Unclassified written days count as unclassified
+remote-work / The journal shows the current quarter / Future planned days add a planned segment
+remote-work / Settings points to the statistics page / The button opens the statistics page
+remote-work / The current quarter has a forecast / A written-ahead future day is counted once
+remote-work / The current quarter has a forecast / Today is not counted twice
+remote-work / The current quarter has a forecast / Remaining unclassified days are calendar days
+remote-work / The current quarter has a forecast / Forecast percent is over known days
+remote-work / The next fourteen days can be planned / Next days carry their mode
+remote-work / The next fourteen days can be planned / Planning from the statistics list
+remote-work / The statistics page shows the quarter picture / Hero, forecast and quarters are shown
+remote-work / The statistics page shows the quarter picture / Cumulative total is shown
+remote-work / The statistics page shows the quarter picture / Escape returns with focus restored
+remote-work / The keyboard cycles the day in view / From a board
+remote-work / The keyboard cycles the day in view / Cycle announces the result
+remote-work / The keyboard cycles the day in view / An empty day announces it will count once written
+remote-work / The keyboard cycles the day in view / Refusal on the statistics page
+note-storage / Schema v7 stores the day mode / Version 6 upgrades
+note-storage / Schema v7 stores the day mode / A failed step
+note-storage / Schema v7 stores the day mode / Fresh database
+markdown-portability / Remote days travel in the Markdown / Export an office day
+markdown-portability / Remote days travel in the Markdown / Export a planned future day
+markdown-portability / Remote days travel in the Markdown / Import an office day
+markdown-portability / Remote days travel in the Markdown / Import a planned day
+markdown-portability / Remote days travel in the Markdown / Import the legacy true
 
 # whiteboard-canvas
 whiteboard-canvas / A board opens on its canvas / Offline canvas
