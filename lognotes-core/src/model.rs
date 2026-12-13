@@ -150,23 +150,58 @@ pub struct SearchResults {
     pub total: usize,
 }
 
+/// How a journal day was worked. There is no value for unclassified: the absence of a mode is that
+/// state, so `Option<DayMode>` is the whole tri-state and the store keeps one nullable column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DayMode {
+    Remote,
+    Office,
+}
+
+impl DayMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            DayMode::Remote => "remote",
+            DayMode::Office => "office",
+        }
+    }
+
+    pub(crate) fn parse(raw: &str) -> Option<DayMode> {
+        match raw {
+            "remote" => Some(DayMode::Remote),
+            "office" => Some(DayMode::Office),
+            _ => None,
+        }
+    }
+
+    /// The word the view shows for the mode; the same spelling the store and the Markdown carry.
+    pub fn label(self) -> &'static str {
+        self.as_str()
+    }
+}
+
 /// A journal day as the column renders it. `page_id` is `None` when the day has never been written to —
 /// reading a day must not create it, or scrolling into the past would fill the database with empty pages.
+/// `mode` is `None` when the day is unclassified; whether the mode reads as planned or done is the date's
+/// business, not a second field's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JournalDay {
     pub journal_date: String,
     pub page_id: Option<i64>,
     pub blocks: Vec<BlockRow>,
-    pub remote: bool,
+    pub mode: Option<DayMode>,
 }
 
-/// One calendar quarter's remote share. `percent` is formatted once here so the strip, the Settings list,
-/// and the tests all read the same representation, with an empty value when nothing was written.
+/// One calendar quarter's fact: the written days up to today, split by mode. `percent` is formatted once
+/// here so the strip, the statistics page, and the tests all read the same representation, with an empty
+/// value when nothing was written. Remote, office, and unclassified always add up to written.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteQuarter {
     pub year: i32,
     pub quarter: u8,
     pub remote: usize,
+    pub office: usize,
+    pub unclassified: usize,
     pub written: usize,
 }
 
@@ -179,6 +214,41 @@ impl RemoteQuarter {
         (self.written > 0)
             .then(|| format!("{:.2}", self.remote as f64 / self.written as f64 * 100.0))
     }
+}
+
+/// The current quarter's forecast, over its known days: written days up to today plus future days with a
+/// mode, each date once. `remote` and `office` count known days; `planned_remote` and `planned_office`
+/// count only the future part of them. `unclassified_remaining` is calendar days, not a prediction: every
+/// day from tomorrow to the quarter's end that has no mode yet, with no weekdays or holidays assumed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteForecast {
+    pub year: i32,
+    pub quarter: u8,
+    pub remote: usize,
+    pub office: usize,
+    pub known: usize,
+    pub planned_remote: usize,
+    pub planned_office: usize,
+    pub unclassified_remaining: usize,
+}
+
+impl RemoteForecast {
+    pub fn label(&self) -> String {
+        format!("Q{} {}", self.quarter, self.year)
+    }
+
+    /// The remote share of known days, formatted as the fact's percentage is — or `None` when nothing
+    /// is known yet.
+    pub fn percent(&self) -> Option<String> {
+        (self.known > 0).then(|| format!("{:.2}", self.remote as f64 / self.known as f64 * 100.0))
+    }
+}
+
+/// One of the coming days, with the mode planned for it (or `None` when unclassified).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpcomingDay {
+    pub date: String,
+    pub mode: Option<DayMode>,
 }
 
 /// One block a proposal wants created, with everything needed to write it as stored.

@@ -57,7 +57,9 @@ entry point do not change, so the driver still grabs the one root window.
 | `TopBar.qml` | the wordmark, sidebar toggle, search field (with its debounce), and the Windows controls |
 | `Sidebar.qml` | pinned destinations, Back/Forward, Favourites, Recent and the theme toggle |
 | `PageHeader.qml` | the page title, star, page menu trigger and, on a board, Block + |
-| `RemoteStrip.qml` | the quarter label, share and written-day counts |
+| `RemoteStrip.qml` | the quarter label, share, written-day counts, fact mini-bar and planned segment; clicking it opens the statistics page |
+| `DayModeControl.qml` | the segmented Remote \| Office control, shared by day headings, day pages, and the statistics page's next-days rows |
+| `RemoteStatsPage.qml` | the Remote work statistics page: fact hero, forecast, next fourteen days, quarters table and cumulative total |
 | `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
 | `BlockRow.qml` | one column row: heading, indentation and guides, fold, marker, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
 
@@ -75,7 +77,7 @@ root's host and palette without repeating them.
 
 `BlockRow.qml` exposes exactly the surface the root reads: `blockEditor` (the editor `TextEdit`), `isBlock`,
 `isHeading`, `isAgenda`, `isReference`, `isResultPage`, `rowDepth`, `rowBlockId`, `rowDate`, `rowText`,
-`rowRemote`, `rowFoldable`, `rowCollapsed`, `rowPlaceholder`, and `stopPendingSave()`. The root does not
+`rowDayMode`, `rowWritten`, `rowFoldable`, `rowCollapsed`, `rowPlaceholder`, and `stopPendingSave()`. The root does not
 depend on any other id inside the delegate. The per-row debounce, the editing/rendered switch, the fold,
 marker, scheduled chip, agenda check, reference source label, result row and diagram all live in the
 delegate.
@@ -100,10 +102,12 @@ carried in the `kind` role:
 | `unlinked-header` / `unlinked-row` | The collapsed `Unlinked mentions (N)` group and its rows. |
 
 Roles are `kind`, `text`, `depth`, `date`, `blockId`, `placeholder`, `marker`, `scheduled`, `source`,
-`overdue`, `html`, `diagram`, `diagramError`, `foldable`, `children`, `remote`. `date` is a journal date, or
+`overdue`, `html`, `diagram`, `diagramError`, `foldable`, `children`, `dayMode`, `written`. `date` is a journal date, or
 the day a linked date named when the row is a `page-header`; either way it stays ISO `YYYY-MM-DD` in the model
-and is formatted in QML — the core never learns a locale, and the view never parses a date. `remote` is the
-day's stored remote flag, set on a day heading, its blocks, and a day's `page-header`.
+and is formatted in QML — the core never learns a locale, and the view never parses a date. `dayMode` is the
+day's stored mode (`""`, `"remote"`, or `"office"`), set on a day heading, its blocks, and a day's
+`page-header`; `written` says the day has a block with text, which the keyboard cycle's announcement needs
+and the screen alone cannot always show.
 
 Four more properties belong to the shell rather than to a row: `theme` (the active theme's effective
 id — a custom theme's id, or "light" when the stored id does not resolve), `themes` (every theme the
@@ -114,10 +118,14 @@ and stored overrides — the palette's single source, computed on the worker), `
 setting, which a fancy built-in's activation has just written its preset family into; empty for the
 app default), `sidebar` (the two lists as
 `{"favourites": […], "recent": […]}`), and `page_favourite` (whether the page in view is starred).
-Three more belong to remote work: `remote_current` (the current quarter as
-`{"label":"Q4 2026","remote":3,"written":5,"percent":"60.00"}`, with `percent` null when nothing was
-written), `remote_history` (the same objects for every quarter with written days, newest first), and
-`page_remote` (whether the day page in view is remote).
+Five more belong to remote work: `remote_current` (the current quarter's fact as
+`{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}`,
+with `percent` null when nothing was written), `remote_history` (the same objects for every quarter with
+written days, newest first), `remote_forecast` (the current quarter's known-day forecast: known remote and
+office, planned remote and office, remaining calendar days, and its percent over known), `remote_next_days`
+(the next fourteen days with their modes), `remote_totals` (the cumulative fact over every quarter), and
+`page_day_mode` (the day page in view's mode: `""`, `"remote"`, or `"office"`). All of it is computed by core
+queries on the worker per snapshot; QML formats dates and percentages, it never assembles the sets.
 
 Two more belong to the quick switcher: `hits` is the last search answer as
 `{"error": "…", "query": "…", "total": 0, "hits": […]}` (its own change signal is what rebuilds the list,
@@ -204,11 +212,11 @@ The worker loop owns `Store` for its lifetime and receives `Job`s over a channel
 re-open after an error), `Run` (an optional command, then a fresh snapshot of the loaded dates), and
 `Flush` (a command plus a completion signal, for writes that must land before the process exits). It
 delivers results by queueing a closure back onto the object's thread, so model resets and property
-changes only ever happen on the GUI thread. Commands are `Update`, `Materialize`, `Submit`, `Indent`, `Outdent`, `Delete`, `Undo`, `Redo`, `SetRemote`, and the
+changes only ever happen on the GUI thread. Commands are `Update`, `Materialize`, `Submit`, `Indent`, `Outdent`, `Delete`, `Undo`, `Redo`, `SetDayMode`, and the
 board's `BoardCreate` — each a thin translation to exactly one core call. The canvas document does not use
 the command path: `Job::SaveDocument` writes it without a snapshot, because the canvas already shows it, and
 `Job::Blocks` answers the card map without rebuilding the column. `Submit`, `SetMarkerWithContent`,
-`SetScheduledWithContent`, `IndentWithContent`, and `OutdentWithContent` are single commands so one `Ctrl+Z` takes a whole user action back. `SetRemote`
+`SetScheduledWithContent`, `IndentWithContent`, and `OutdentWithContent` are single commands so one `Ctrl+Z` takes a whole user action back. `SetDayMode`
 writes outside app undo but still answers with a fresh snapshot, so the heading and the summary update.
 
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
@@ -370,7 +378,7 @@ the caret on the empty body line, because a fence is the only way the block can 
   picker. `Ctrl+Shift+T` in a block editor opens the same picker. Typing in the search field opens results
   below it, and `Ctrl+K` focuses it. Named pages share a fixed header with the title, star, and page menu;
   on a board it also carries Block +, with no view switch. Journal days keep their in-column date headings
-  and Remote controls.
+  and segmented day-mode controls.
 - **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,
@@ -513,21 +521,40 @@ agenda. The Journal button returns to the column with the same days loaded.
 
 ## Remote work
 
-A journal day is marked **Remote** from its heading in the column or from its day page's header; both write
-the same date-keyed flag, outside app undo. `Ctrl+Shift+R` is a window shortcut: it toggles the day of the
-block that holds the caret (the delegate exposes `rowDate`/`rowRemote`), the open date on a day page through
-`page_remote`, or — with no editor focused — the day of the current block row in the journal. Where no day
-is in view (a board, a named page, Settings, or the search results) it changes no flag and refuses in the
-note line (`show_note`, the surface a refused rename already uses), never in the error pane; in Settings
-the page scrolls to that note so the refusal is actually seen. Marking an empty day stores the flag and
-creates no page row.
+A journal day carries one mode — **Remote**, **Office**, or unclassified — set from its heading in the column
+or its day page's header through the segmented `DayModeControl`: two fixed-width pills, the inactive one
+muted text with no box until hover or focus, the active one accent-filled with a check whose space is
+always reserved, so a pill never grows on activation. Clicking the active pill clears the day back to
+unclassified. Both surfaces write the same date-keyed mode, outside app undo; an import's modes undo with
+its blocks. `Ctrl+Shift+R` is a window shortcut: it cycles the day of the block that holds the caret (the
+delegate exposes `rowDate`/`rowDayMode`/`rowWritten`), the open date on a day page through
+`page_day_mode`, or — with no editor focused — the day of the current block row in the journal, through
+unclassified → remote → office → unclassified. A successful cycle announces itself in the note line
+(`<date> remote`, with ` (planned)` for a future date and ` — will count once the day has notes` for a
+marked day with no text blocks). Where no day is in view (a board, a named page, Settings, the statistics
+page, or the search results) it changes no mode and refuses in the note line (`show_note`, the surface a
+refused rename already uses), never in the error pane; in Settings the page scrolls to that note so the
+refusal is actually seen, and on the statistics page the note sits at the top, already in view. Marking an
+empty day stores the mode and creates no page row.
 
 A slim strip above the journal column shows the current calendar quarter's label, the two-decimal remote
-share, and `N of M written days`; a quarter with no written days says so instead of showing `0.00%`. The
-counts come from `remote_current` and `remote_history`, which the worker computes per snapshot: only journal
-pages with at least one block whose content is not whitespace count, grouped by calendar quarter, newest
-first. The strip is shown only in the journal view, and Settings lists the same history under **REMOTE
-WORK**, newest first.
+share, `N of M written days`, and a proportional mini-bar of that fact; only when future planned days
+exist in the quarter does it add the muted segment (`+12 remote planned`, `+3 office planned`, or both).
+Clicking the strip opens the statistics page. The counts come from `remote_current`, `remote_forecast`, and
+`remote_history`, which the worker computes per snapshot from core queries as of today: only journal pages
+with at least one block whose content is not whitespace count toward the fact, and only up to today — a
+future day written ahead of time is planned, not done. The strip is shown only in the journal view.
+
+The statistics page (`RemoteStatsPage.qml`) is a place over the column in Settings style, non-modal, with
+`Esc` back and focus restored to whatever opened it (a window `Escape` shortcut carries the key past a
+focused pill, whose own handler would otherwise strand it). Its hero is the fact — large percentage,
+remote/office/unclassified written counts, bar — then the forecast block (planned counts, remaining
+calendar days, and the remote share of known days, labelled as such), then the next fourteen days, each
+with the same segmented control for planning without opening the day, then the quarters table (fact,
+inline bar, current row highlighted) and the cumulative total, with the footnote that only written days
+count toward the fact. Everything on it scales through `theme.scaled`/`theme.dvalue` inside a `Flickable`.
+Settings' **REMOTE WORK** section no longer lists the history: it shows the current-quarter line and a
+`Remote work statistics` button that opens this page.
 
 ## Writing links
 
@@ -608,8 +635,9 @@ the journal rather than showing an empty page that could recreate it.
 A word ("Settings") in the bar opens a page over the column, the way the results view does — a place you go
 and come back from, not a dialog. It shows the database path and the backups folder (both a path to read and
 a `file://` URL to hand to the system file manager), the backups there are with their sizes and what each
-one is for, "Back up now", restore, and Import/Export. A **REMOTE WORK** section lists every quarter with
-written days, newest first, each with its two-decimal share and counts. An **ABOUT** section at the bottom
+one is for, "Back up now", restore, and Import/Export. A **REMOTE WORK** section shows the current quarter's
+line — label, two-decimal share, and remote, office, and unclassified counts — and a `Remote work statistics`
+button opening the statistics page, where the quarter history lives. An **ABOUT** section at the bottom
 names the build
 (`LogNotes <version>` from `CARGO_PKG_VERSION`), the platform from `Qt.platform.os`, a one-line description
 and the MIT licence. The version is read from the build; QML never hardcodes a number.

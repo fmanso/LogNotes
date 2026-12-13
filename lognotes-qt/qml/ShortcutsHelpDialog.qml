@@ -56,7 +56,7 @@ ThemedDialogBase {
                     ["Shift+Enter", qsTr("New line inside the block")],
                     ["Ctrl+Enter", qsTr("Cycle the block marker")],
                     ["Ctrl+Shift+S", qsTr("Schedule the current block (the block being edited, or the current block row)")],
-                    ["Ctrl+Shift+R", qsTr("Toggle remote for the day in view")],
+                    ["Ctrl+Shift+R", qsTr("Cycle the day mode (remote, office, unclassified) for the day in view")],
                     ["Ctrl+Shift+T", qsTr("Theme picker")],
                     ["Tab / Shift+Tab", qsTr("Indent / outdent the block")],
                     ["Backspace in an empty block", qsTr("Delete the empty block")],

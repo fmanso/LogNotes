@@ -49,8 +49,8 @@ CREATE TABLE page (
 CREATE UNIQUE INDEX page_journal_date ON page(journal_date) WHERE journal_date IS NOT NULL;
 
 CREATE TABLE journal_day (
-  date   TEXT PRIMARY KEY,                  -- 'YYYY-MM-DD'; a day may be marked before it is written
-  remote INTEGER NOT NULL DEFAULT 0 CHECK (remote IN (0,1))
+  date TEXT PRIMARY KEY,                    -- 'YYYY-MM-DD'; a day may be marked before it is written
+  mode TEXT CHECK (mode IN ('remote', 'office'))  -- NULL = unclassified; no mode, no other column
 );
 
 CREATE TABLE block (
@@ -100,6 +100,12 @@ identity and opens with the empty document. The step is otherwise additive.
 column so a day can be marked before it has notes, and marking it never creates the page row a note would.
 A date with no row is not remote; existing days are not remote.
 
+**v7** replaces that flag with the day's one nullable `mode`: `remote` and `office` are the only values, and
+NULL — or no row at all — is unclassified, which is not office. The step recreates the table in one
+transaction: `remote` 1 becomes `remote`, `remote` 0 becomes NULL, so every marking survives and none is
+invented. There is no flag column beside the mode; the nullable column is the whole tri-state. Whether a
+mode reads as planned or done is never stored: the date says it (future planned, past or today done).
+
 Two conventions the schema encodes deliberately:
 
 - **Dates are text in `YYYY-MM-DD`.** Lexicographic order is calendar order, so range predicates stay
@@ -139,7 +145,7 @@ ever visible.
 | `set_favourite(page, bool)` | Stars or unstars a page. Outside the undo history. |
 | `record_visit(page)` | Records that a page was opened, by bumping a counter. Outside the undo history. |
 | `set_collapsed(block, bool)` | Persists fold state. Outside the undo history. |
-| `set_remote(date, bool)` | Marks a journal day remote or not. Validates the date, upserts `journal_day`, and never touches `page`. Outside the undo history, like the star; an import writes flags through the private `Action::SetRemote` instead, so they undo with the import. |
+| `set_day_mode(date, Option<DayMode>)` | Sets a journal day's mode, or clears it to unclassified with `None` (which deletes the row). Validates the date, upserts `journal_day`, and never touches `page`. Outside the undo history, like the star; an import writes modes through the private `Action::SetDayMode` instead, so they undo with the import. |
 | `apply_consolidation(request)` | Writes one project digest (brief, timeline, last-consolidated date) and its agent tasks as a single composite action. Refuses a journal day or a board as the target, and validates dates, self-links, duplicates, task provenance, and text size before writing. Returns the through date, source days, counts, and block ids. |
 | `create_board(name)` | Creates a page and its board with the empty document. The name of an existing board returns that board without a second row; the name of a plain page is refused with `PageExists`; a journal day with `BoardOnJournal`. A page never becomes a board, and a board page cannot hold blocks. Creation is outside undo, like page creation. |
 | `board_document(page)` | The stored Excalidraw document. A page without a board is `NotABoard`. |
@@ -167,9 +173,11 @@ mentions do not block. Journal days are never renamed or deleted.
 | `pages()` | Every page, ordered by `name_key` — the page switcher's list. Written journal days are included, because a date is a name a block can link to; a day nobody wrote has no row, and scrolling the column is what reaches it. |
 | `board_names()` | The named pages that have a `board` row, in `name_key` order — the New board dialog's page check and the sidebar/switcher type mark. One query, never a per-page loop. |
 | `references(page)` | `ReferenceRow`s: blocks that link this page (`ReferenceKind::Linked`, from `block_link`) followed by plain mentions (`Mention`, from `block_fts`, minus the blocks that already link, matched on whole words). Each row carries the block's own page name and journal date. |
-| `day(date)` | `JournalDay`: the day's blocks and its `remote` flag, or an empty block list with no page id when the day was never written. |
-| `remote_on(date)` | Whether a journal day is remote. A date with no `journal_day` row is not remote. |
-| `remote_quarters()` | One `RemoteQuarter` per calendar quarter with written days, newest first: `year`, `quarter`, `remote`, `written`, `label()` and a two-decimal `percent()` (none when nothing was written). A written day is a journal page with at least one block whose content is not whitespace. |
+| `day(date)` | `JournalDay`: the day's blocks and its `mode` (`None` when unclassified), or an empty block list with no page id when the day was never written. |
+| `day_mode(date)` | The mode a journal day carries. A date with no `journal_day` row, or no mode, is unclassified (`None`). |
+| `remote_quarters(today)` | The fact: one `RemoteQuarter` per calendar quarter with written days up to `today`, newest first — `year`, `quarter`, `remote`, `office`, `unclassified`, `written`, `label()`, and a two-decimal `percent()` of remote over written (none when nothing was written; the three modes always sum to `written`). A written day is a journal page with at least one block whose content is not whitespace; a future day written ahead of time is written but planned, so it enters the fact only on its date. |
+| `remote_forecast(today)` | The current quarter's forecast over its known days — written days up to `today` plus future days in the quarter carrying a mode, each date once however much was written into it ahead: known `remote`/`office` counts, `planned_remote`/`planned_office` for the future part, `known`, a two-decimal `percent()` of remote over known, and `unclassified_remaining` calendar days from tomorrow to the quarter's end with planned days taken out (no weekdays or holidays assumed). |
+| `next_days(today, count)` | The `count` days from tomorrow, in date order, each `UpcomingDay { date, mode }` — the statistics page's planning list, assembled here and never filtered in QML. |
 | `pages_by_favourite()` | The starred pages, by name — the sidebar's Favourites. Journal days are never among them. |
 | `recent_pages(limit)` | Named pages ordered by `visit_order`, newest first — the sidebar's Recent. Ordering is exact because it is a counter, not a timestamp. |
 | `completion_candidates(query, kind, limit)` | `CompletionMatches { names, total }` for the `[[`/`#` menus: exact case-insensitive, then prefix, then substring matches; inside a level, `visit_order` newest first (never opened last, the same counter as `recent_pages`), then name. An empty query is one prefix level, so recency leads. Tag completions only return names `tag_representable` accepts; written journal days are candidates either way. `names` is capped at `limit`; `total` counts every match. |
@@ -247,6 +255,10 @@ The whole consolidation — digest, timeline, last-consolidated date, task creat
 composite undo action. Validation happens before the first write: named page only (never a journal day or a
 board), ISO through date not in the future, dated timeline entries, sourced tasks, no self-link, one digest
 section, and a bounded payload. No schema change backs any of this; the digest and tasks are ordinary blocks.
+Remote work is covered in the journal and export suites: tri-state counts per quarter, a future written day
+entering the fact on its date, forecast deduplication for a written-ahead day and for today, calendar-day
+remaining counts, the next-days list across a quarter boundary, and the Markdown round trip for done
+remote, done office, planned modes (written and unwritten), and the legacy `true`.
 
 ## Derived link state
 
@@ -326,8 +338,9 @@ bridge's business, not this crate's.
 `PRAGMA user_version` is the schema version. On open, the pending steps run in order; each step's SQL and the `user_version` it claims commit in one transaction, so a failure leaves the file at the last version that fully applied and a retry does not meet a half-created schema. Before an older file's first step, `Store::open_with_migration_backup` writes `pre-migration-v<from>-to-v<to>-<timestamp>-<pid>.db` into the backups folder with `VACUUM INTO`; if that copy cannot be written, the upgrade does not run. A
 file whose version is **newer** than the binary supports is refused with an error rather than opened —
 better a clear refusal than a silently damaged graph. Opened files run `PRAGMA foreign_keys = ON` and WAL.
-The `tests/fixtures/v1.sql` through `v5.sql` pin the older schemas, and `tests/migrations.rs` upgrades
-both, refuses a newer file, and proves a failed step rolls back.
+The `tests/fixtures/v1.sql` through `v6.sql` pin the older schemas, and `tests/migrations.rs` upgrades
+them all, refuses a newer file, and proves a failed step rolls back — including the v6→v7 step keeping a
+remote marking as remote and an unmarked row as unclassified.
 
 ## Backups
 
@@ -364,9 +377,14 @@ transaction, so one bad file leaves every page, block and board row untouched; a
 bullets still becomes a board. The document and the page write in the same transaction and the same undo
 step.
 
-A remote journal day writes `remote-work:: true` as the first line of its file, before the bullets; a day
-that is not remote carries no such line. The reader looks for the property before the block parser, and a
-file without it imports as not remote. The flag is applied through `Action::SetRemote` in the same
+A marked journal day writes its mode as the first line of its file, before the bullets, in the one
+`remote-work::` property: done remote as `remote-work:: true` (the spelling older builds wrote), done
+office as `office`, and a future day's mode with a ` planned` suffix (`remote planned`, `office planned`),
+judged against the export day. An unclassified day carries no such line, and a day with a mode but no page
+row — a plan never written — exports as a property-only file so the plan travels. The reader looks for the
+property before the block parser and accepts `true` or `remote` (each with or without ` planned`) as
+remote and `office` (likewise) as office, mapping both onto the one mode for the file's date; a file
+without it imports as unclassified. The mode is applied through `Action::SetDayMode` in the same
 transaction and the same undo step as the day's blocks.
 
 The round trip is tested as one test rather than as two halves: a graph with a marker, a schedule, a nested
@@ -416,7 +434,7 @@ the project page, `[agent]` subtrees, and plain mentions excluded; the digest se
 notes; a folded digest still read in full; malformed and duplicate sections; one consolidation writing the
 brief, timeline, last date, and today's task root; one undo restoring both pages; idempotent timeline and
 task writes; dedupe across earlier days; closing only agent-owned tasks; self-link, future-date, journal
-target, provenance, and no-op refusals; and the schema version staying at 6.
+target, provenance, and no-op refusals; and the schema version staying at 7.
 
 Markdown is covered separately in `markdown`'s own tests: each syntax's spans and their dim marks, nested
 emphasis, an unclosed marker staying plain, `snake_case` not italicising, links and tags with their

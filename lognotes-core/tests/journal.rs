@@ -1,7 +1,7 @@
 //! Behaviour the journal outliner depends on: ordering, structural edits, and an undo history that
 //! matches what the user did rather than what the code did.
 
-use lognotes_core::{Marker, PageKind, RemoteQuarter, Store, quarter_of};
+use lognotes_core::{DayMode, Marker, PageKind, RemoteQuarter, Store, quarter_of};
 
 fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
@@ -535,21 +535,31 @@ fn written(store: &mut Store, date: &str, content: &str) {
 }
 
 fn quarter(store: &Store, year: i32, quarter: u8) -> Option<RemoteQuarter> {
+    quarter_at(store, year, quarter, "2026-12-31")
+}
+
+fn quarter_at(store: &Store, year: i32, quarter: u8, today: &str) -> Option<RemoteQuarter> {
     store
-        .remote_quarters()
+        .remote_quarters(today)
         .expect("remote_quarters")
         .into_iter()
         .find(|entry| entry.year == year && entry.quarter == quarter)
 }
 
-// Scenario: remote-work / A journal day carries a remote flag / Mark a day
-// Scenario: remote-work / A journal day carries a remote flag / Unmark a day
+// Scenario: remote-work / A journal day carries a day mode / Mark a day
+// Scenario: remote-work / A journal day carries a day mode / Mark a day office
+// Scenario: remote-work / A journal day carries a day mode / Unmark a day
 #[test]
-fn marking_a_day_remote_stays_outside_undo_and_writes_no_page() {
+fn marking_a_day_stays_outside_undo_and_writes_no_page() {
     let mut store = store();
-    store.set_remote("2026-04-13", true).expect("a mark");
+    store
+        .set_day_mode("2026-04-13", Some(DayMode::Remote))
+        .expect("a mark");
 
-    assert!(store.remote_on("2026-04-13").expect("the flag"));
+    assert_eq!(
+        store.day_mode("2026-04-13").expect("the mode"),
+        Some(DayMode::Remote)
+    );
     assert!(
         store
             .journal_page("2026-04-13")
@@ -557,28 +567,57 @@ fn marking_a_day_remote_stays_outside_undo_and_writes_no_page() {
             .is_none(),
         "marking a day wrote no page row"
     );
-    assert!(store.day("2026-04-13").expect("the day").remote);
+    assert_eq!(
+        store.day("2026-04-13").expect("the day").mode,
+        Some(DayMode::Remote)
+    );
     assert!(
         !store.can_undo(),
         "a manual mark is metadata, not an app undo step"
     );
 
-    store.set_remote("2026-04-13", false).expect("an unmark");
-    assert!(!store.remote_on("2026-04-13").expect("the flag"));
-    assert!(store.set_remote("13/04/2026", true).is_err());
+    store
+        .set_day_mode("2026-04-13", Some(DayMode::Office))
+        .expect("an office mark");
+    assert_eq!(
+        store.day_mode("2026-04-13").expect("the mode"),
+        Some(DayMode::Office),
+        "one mode per day: office replaces remote outright"
+    );
+
+    store.set_day_mode("2026-04-13", None).expect("an unmark");
+    assert_eq!(
+        store.day_mode("2026-04-13").expect("the mode"),
+        None,
+        "cleared is unclassified, not office"
+    );
+    assert!(
+        store
+            .set_day_mode("13/04/2026", Some(DayMode::Remote))
+            .is_err()
+    );
+    assert!(store.day_mode("2026-4-3").is_err());
 }
 
-// Scenario: remote-work / The flag is set from the journal and the day page / An empty day can be marked
+// Scenario: remote-work / The mode is set from the journal and the day page / An empty day can be marked
 // Scenario: remote-work / Only written days count / An empty day does not count
-// Scenario: remote-work / Settings lists the quarter history / A quarter with no data is omitted
+// Scenario: remote-work / The statistics page shows the quarter picture / A quarter with no data is omitted
 #[test]
 fn an_empty_marked_day_counts_in_no_quarter() {
     let mut store = store();
-    store.set_remote("2026-04-13", true).expect("a mark");
+    store
+        .set_day_mode("2026-04-13", Some(DayMode::Remote))
+        .expect("a mark");
 
-    assert!(store.remote_on("2026-04-13").expect("the flag"));
+    assert_eq!(
+        store.day_mode("2026-04-13").expect("the mode"),
+        Some(DayMode::Remote)
+    );
     assert!(
-        store.remote_quarters().expect("quarters").is_empty(),
+        store
+            .remote_quarters("2026-04-13")
+            .expect("quarters")
+            .is_empty(),
         "a day with no blocks is not a written day"
     );
 }
@@ -593,7 +632,12 @@ fn a_whitespace_or_empty_day_is_not_written() {
         .ensure_journal_page("2026-04-03")
         .expect("an empty day");
 
-    assert!(store.remote_quarters().expect("quarters").is_empty());
+    assert!(
+        store
+            .remote_quarters("2026-12-31")
+            .expect("quarters")
+            .is_empty()
+    );
 }
 
 // Scenario: remote-work / The remote share is per calendar quarter / Quarter boundaries
@@ -614,25 +658,34 @@ fn two_remote_days_of_three_round_to_two_decimals() {
     for date in ["2026-01-05", "2026-02-10", "2026-03-20"] {
         written(&mut store, date, "worked");
     }
-    store.set_remote("2026-01-05", true).expect("a mark");
-    store.set_remote("2026-02-10", true).expect("a mark");
+    store
+        .set_day_mode("2026-01-05", Some(DayMode::Remote))
+        .expect("a mark");
+    store
+        .set_day_mode("2026-02-10", Some(DayMode::Remote))
+        .expect("a mark");
 
     let q1 = quarter(&store, 2026, 1).expect("Q1");
-    assert_eq!((q1.remote, q1.written), (2, 3));
+    assert_eq!(
+        (q1.remote, q1.office, q1.unclassified, q1.written),
+        (2, 0, 1, 3)
+    );
     assert_eq!(q1.percent().as_deref(), Some("66.67"));
 }
 
-// Scenario: remote-work / The remote share is per calendar quarter / Unmarked written days are not remote
+// Scenario: remote-work / The remote share is per calendar quarter / Unclassified written days are not remote
 #[test]
-fn unmarked_written_days_count_as_not_remote() {
+fn unclassified_written_days_count_as_not_remote() {
     let mut store = store();
     for date in ["2026-04-01", "2026-05-02", "2026-06-03"] {
         written(&mut store, date, "worked");
     }
-    store.set_remote("2026-04-01", true).expect("a mark");
+    store
+        .set_day_mode("2026-04-01", Some(DayMode::Remote))
+        .expect("a mark");
 
     let q2 = quarter(&store, 2026, 2).expect("Q2");
-    assert_eq!((q2.remote, q2.written), (1, 3));
+    assert_eq!((q2.remote, q2.unclassified, q2.written), (1, 2, 3));
     assert_eq!(q2.percent().as_deref(), Some("33.33"));
 }
 
@@ -643,23 +696,27 @@ fn a_quarter_with_no_written_days_has_no_percentage() {
         year: 2026,
         quarter: 4,
         remote: 0,
+        office: 0,
+        unclassified: 0,
         written: 0,
     };
     assert_eq!(q.label(), "Q4 2026");
     assert_eq!(q.percent(), None);
 }
 
-// Scenario: remote-work / Settings lists the quarter history / Quarter history
-// Scenario: remote-work / Settings lists the quarter history / A quarter with no data is omitted
+// Scenario: remote-work / The statistics page shows the quarter picture / Quarters are newest first
+// Scenario: remote-work / The statistics page shows the quarter picture / A quarter with no data is omitted
 #[test]
 fn quarters_with_written_days_come_newest_first() {
     let mut store = store();
     written(&mut store, "2025-10-01", "old");
     written(&mut store, "2026-01-01", "newer");
     written(&mut store, "2026-04-01", "newest");
-    store.set_remote("2026-04-01", true).expect("a mark");
+    store
+        .set_day_mode("2026-04-01", Some(DayMode::Remote))
+        .expect("a mark");
 
-    let history = store.remote_quarters().expect("quarters");
+    let history = store.remote_quarters("2026-12-31").expect("quarters");
     assert_eq!(
         history
             .iter()
@@ -668,4 +725,175 @@ fn quarters_with_written_days_come_newest_first() {
         ["Q2 2026", "Q1 2026", "Q4 2025"]
     );
     assert_eq!(history[0].percent().as_deref(), Some("100.00"));
+}
+
+// Scenario: remote-work / Only written days count / Unclassified written days count as unclassified
+#[test]
+fn a_quarter_splits_its_written_days_by_mode() {
+    let mut store = store();
+    for date in ["2026-04-01", "2026-04-02", "2026-04-03"] {
+        written(&mut store, date, "worked");
+    }
+    store
+        .set_day_mode("2026-04-01", Some(DayMode::Remote))
+        .expect("a remote mark");
+    store
+        .set_day_mode("2026-04-02", Some(DayMode::Office))
+        .expect("an office mark");
+
+    let q2 = quarter(&store, 2026, 2).expect("Q2");
+    assert_eq!(
+        (q2.remote, q2.office, q2.unclassified, q2.written),
+        (1, 1, 1, 3),
+        "office is shown as office, unclassified as unclassified, neither is remote"
+    );
+    assert_eq!(
+        q2.remote + q2.office + q2.unclassified,
+        q2.written,
+        "the three modes are the whole written count"
+    );
+    assert_eq!(q2.percent().as_deref(), Some("33.33"));
+}
+
+// Scenario: remote-work / Only written days count / A future written day is not in the fact yet
+// Scenario: remote-work / A journal day carries a day mode / The date interprets the mode
+#[test]
+fn a_future_written_day_enters_the_fact_on_its_date() {
+    let mut store = store();
+    written(&mut store, "2026-04-09", "done");
+    written(&mut store, "2026-04-11", "written ahead");
+    store
+        .set_day_mode("2026-04-09", Some(DayMode::Remote))
+        .expect("a mark");
+    store
+        .set_day_mode("2026-04-11", Some(DayMode::Remote))
+        .expect("a plan");
+
+    let before = quarter_at(&store, 2026, 2, "2026-04-10").expect("Q2 before");
+    assert_eq!(
+        (before.remote, before.written),
+        (1, 1),
+        "tomorrow's written-ahead day is planned, not done, so the fact excludes it"
+    );
+    let on_the_day = quarter_at(&store, 2026, 2, "2026-04-11").expect("Q2 on the day");
+    assert_eq!(
+        (on_the_day.remote, on_the_day.written),
+        (2, 2),
+        "on its date the planned day counts as done, unchanged"
+    );
+}
+
+// Scenario: remote-work / The current quarter has a forecast / A written-ahead future day is counted once
+// Scenario: remote-work / The current quarter has a forecast / Today is not counted twice
+// Scenario: remote-work / The current quarter has a forecast / Forecast percent is over known days
+#[test]
+fn the_forecast_counts_each_known_day_once() {
+    let mut store = store();
+    // Written up to today (2026-04-10): 04-08 remote, 04-09 office, today remote.
+    written(&mut store, "2026-04-08", "worked");
+    written(&mut store, "2026-04-09", "worked");
+    written(&mut store, "2026-04-10", "today");
+    store
+        .set_day_mode("2026-04-08", Some(DayMode::Remote))
+        .expect("a mark");
+    store
+        .set_day_mode("2026-04-09", Some(DayMode::Office))
+        .expect("a mark");
+    // Today is marked as well as written: still one known day, in the written half only.
+    store
+        .set_day_mode("2026-04-10", Some(DayMode::Remote))
+        .expect("today's mark");
+    // A future day already written into, marked remote: known once, planned once.
+    written(&mut store, "2026-04-12", "written ahead");
+    store
+        .set_day_mode("2026-04-12", Some(DayMode::Remote))
+        .expect("a plan");
+    // A future day with no blocks, marked office: known through its mode alone.
+    store
+        .set_day_mode("2026-04-13", Some(DayMode::Office))
+        .expect("a plan");
+    // A future day written into but unmarked is not known at all.
+    written(&mut store, "2026-04-14", "written ahead, unmarked");
+
+    let forecast = store.remote_forecast("2026-04-10").expect("the forecast");
+    assert_eq!(forecast.label(), "Q2 2026");
+    assert_eq!(
+        (forecast.remote, forecast.office, forecast.known),
+        (3, 2, 5),
+        "remote: 04-08, today, and the written-ahead 04-12 counted once; office: 04-09 and the \
+         planned 04-13; the unmarked written-ahead 04-14 is not known"
+    );
+    assert_eq!(
+        (forecast.planned_remote, forecast.planned_office),
+        (1, 1),
+        "only the future part is planned: 04-12 and 04-13"
+    );
+    assert_eq!(
+        forecast.percent().as_deref(),
+        Some("60.00"),
+        "3 remote of 5 known days — the denominator is the known set, future days included"
+    );
+}
+
+// Scenario: remote-work / The current quarter has a forecast / Remaining unclassified days are calendar days
+#[test]
+fn remaining_unclassified_days_are_the_calendar_left_in_the_quarter() {
+    let mut store = store();
+    // 2026-03-22 is 9 calendar days before Q1 ends on 2026-03-31.
+    store
+        .set_day_mode("2026-03-25", Some(DayMode::Remote))
+        .expect("a plan");
+    store
+        .set_day_mode("2026-03-30", Some(DayMode::Office))
+        .expect("a plan");
+    store
+        .set_day_mode("2026-03-31", Some(DayMode::Remote))
+        .expect("a plan on the last day");
+    // Next quarter's plan is not this quarter's remaining day.
+    store
+        .set_day_mode("2026-04-01", Some(DayMode::Remote))
+        .expect("next quarter's plan");
+
+    let forecast = store.remote_forecast("2026-03-22").expect("the forecast");
+    assert_eq!(
+        forecast.unclassified_remaining, 6,
+        "Mar 23–31 is 9 calendar days, weekends included, minus the 3 planned"
+    );
+    assert_eq!(
+        (forecast.planned_remote, forecast.planned_office),
+        (2, 1),
+        "the April plan belongs to Q2, not this forecast"
+    );
+
+    let at_quarter_end = store.remote_forecast("2026-03-31").expect("the forecast");
+    assert_eq!(at_quarter_end.unclassified_remaining, 0);
+    assert_eq!(
+        at_quarter_end.planned_remote, 0,
+        "on the last day nothing in the quarter is future any more"
+    );
+}
+
+// Scenario: remote-work / The next fourteen days can be planned / Next days carry their mode
+#[test]
+fn the_next_days_carry_their_modes_across_a_quarter_boundary() {
+    let mut store = store();
+    store
+        .set_day_mode("2026-12-31", Some(DayMode::Office))
+        .expect("tomorrow's plan");
+    store
+        .set_day_mode("2027-01-14", Some(DayMode::Remote))
+        .expect("the last day's plan");
+
+    let days = store.next_days("2026-12-30", 14).expect("the next days");
+    assert_eq!(days.len(), 14);
+    assert_eq!(days[0].date, "2026-12-31");
+    assert_eq!(days[0].mode, Some(DayMode::Office));
+    assert_eq!(days[1].date, "2027-01-01");
+    assert_eq!(days[1].mode, None, "no mode planned is unclassified");
+    assert_eq!(days[13].date, "2027-01-13");
+    assert_eq!(days[13].mode, None);
+    let last = store.next_days("2026-12-31", 14).expect("from the 31st");
+    assert_eq!(last[13].date, "2027-01-14");
+    assert_eq!(last[13].mode, Some(DayMode::Remote));
+    assert!(store.next_days("30/12/2026", 14).is_err());
 }

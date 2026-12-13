@@ -134,12 +134,15 @@ with indentation instead of recursing.
 blocks, then the scheduled section, then linked references. Core supplies the scheduled blocks — a query,
 not a view concern — so the same list can later appear elsewhere without reimplementing the rule.
 
-**Remote work is a date-keyed flag, not a page column.** `journal_day(date, remote)` says whether a day was
-worked remotely, so a day can be marked before it has notes and marking it never creates the page row a note
-would. The share is computed once in core over calendar quarters, counting only days with a non-whitespace
-block; the journal strip and Settings read the same snapshot values, with two decimals and no percentage
-when nothing was written. The manual mark stays outside app undo; an import's flags travel in the Markdown
-and undo with the blocks.
+**Remote work is a date-keyed mode, not a page column.** `journal_day(date, mode)` carries a day's one
+mode — remote, office, or unclassified (no mode) — so a day can be planned or marked before it has notes
+and marking it never creates the page row a note would. There is no separate planned field: the date
+interprets the mode, future meaning planned and past-or-today meaning done. The fact and the forecast are
+computed once in core over calendar quarters: the fact counts written days up to today, the forecast the
+known days (written up to today plus future days with a mode, each date once); the journal strip, the
+statistics page, and Settings read the same snapshot values, with two decimals and no percentage when
+nothing was written. The manual mark stays outside app undo; an import's modes travel in the Markdown
+(`remote-work:: true`/`office`, with `planned` for a future day) and undo with the blocks.
 
 **A project digest is ordinary blocks, inside a visible contract.** The agent-owned section on a project
 page is a normal heading and normal blocks, not a second store. That keeps export/import, undo, links, and

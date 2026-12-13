@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lognotes_core::{Error, Marker, PageKind, ReferenceKind, Store};
+use lognotes_core::{DayMode, Error, Marker, PageKind, ReferenceKind, Store};
 use rusqlite::Connection;
 
 fn temp(name: &str) -> PathBuf {
@@ -23,6 +23,7 @@ fn fixture(name: &str) -> &'static str {
         "v3" => include_str!("fixtures/v3.sql"),
         "v4" => include_str!("fixtures/v4.sql"),
         "v5" => include_str!("fixtures/v5.sql"),
+        "v6" => include_str!("fixtures/v6.sql"),
         other => panic!("unknown fixture {other}"),
     }
 }
@@ -66,9 +67,28 @@ fn table_exists(path: &Path, table: &str) -> bool {
     count > 0
 }
 
+fn journal_day_has_column(path: &Path, column: &str) -> bool {
+    let conn = Connection::open(path).expect("a connection");
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('journal_day') WHERE name = ?1",
+            [column],
+            |row| row.get(0),
+        )
+        .expect("table info");
+    count > 0
+}
+
 #[test]
 fn fixtures_open_at_the_version_they_declare() {
-    for (name, expected) in [("v1", 1), ("v2", 2), ("v3", 3), ("v4", 4), ("v5", 5)] {
+    for (name, expected) in [
+        ("v1", 1),
+        ("v2", 2),
+        ("v3", 3),
+        ("v4", 4),
+        ("v5", 5),
+        ("v6", 6),
+    ] {
         let dir = temp(&format!("fixture-{name}"));
         let path = fixture_database(&dir, name);
         assert_eq!(version(&path), expected, "{name} declares its version");
@@ -81,12 +101,12 @@ fn fixtures_open_at_the_version_they_declare() {
 // Scenario: note-storage / Schema v6 stores the remote flag / Version 3 and 4 go through every step
 #[test]
 fn older_graphs_reach_the_current_schema_with_their_data() {
-    for name in ["v1", "v2", "v3", "v4", "v5"] {
+    for name in ["v1", "v2", "v3", "v4", "v5", "v6"] {
         let dir = temp(&format!("upgrade-{name}"));
         let path = fixture_database(&dir, name);
 
         let store = Store::open(&path).expect("an upgrade");
-        assert_eq!(version(&path), 6, "{name} reaches the current version");
+        assert_eq!(version(&path), 7, "{name} reaches the current version");
 
         let project = store
             .page_by_name("My Project")
@@ -139,7 +159,7 @@ fn a_newer_schema_is_refused_and_left_alone() {
     match Store::open(&path) {
         Err(Error::SchemaTooNew {
             found: 99,
-            supported: 6,
+            supported: 7,
         }) => {}
         Err(other) => panic!("wrong error: {other}"),
         Ok(_) => panic!("a newer schema was opened"),
@@ -175,7 +195,7 @@ fn a_failed_step_rolls_back_and_the_next_open_retries() {
     }
 
     let store = Store::open(&path).expect("the retry");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     let project = store
         .page_by_name("My Project")
         .expect("a lookup")
@@ -218,7 +238,7 @@ fn a_failed_v4_step_rolls_back_and_the_next_open_retries() {
     }
 
     let store = Store::open(&path).expect("the retry");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     let project = store
         .page_by_name("My Project")
         .expect("a lookup")
@@ -252,7 +272,7 @@ fn an_upgrade_writes_the_old_graph_before_it_changes_it() {
     let backups = dir.join("backups");
 
     let store = Store::open_with_migration_backup(&path, &backups).expect("an upgrade");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
 
     let copies = pre_migration_copies(&backups);
     assert_eq!(copies.len(), 1, "one copy: {copies:?}");
@@ -300,7 +320,7 @@ fn a_fresh_database_needs_no_pre_migration_copy() {
     let backups = dir.join("backups");
 
     let store = Store::open_with_migration_backup(&path, &backups).expect("a fresh store");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     assert!(
         pre_migration_copies(&backups).is_empty(),
         "a new graph has nothing to copy"
@@ -317,7 +337,7 @@ fn a_v4_board_keeps_its_page_and_opens_with_the_empty_document() {
     let path = fixture_database(&dir, "v4");
 
     let mut store = Store::open(&path).expect("an upgrade");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     let page = store
         .page_by_name("Auth flow")
         .expect("a lookup")
@@ -396,7 +416,7 @@ fn a_failed_v5_step_rolls_back_and_the_next_open_retries() {
     }
 
     let store = Store::open(&path).expect("the retry");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     let page = store
         .page_by_name("Auth flow")
         .expect("a lookup")
@@ -421,16 +441,17 @@ fn a_v5_database_upgrades_to_v6_with_an_empty_remote_table() {
     );
 
     let store = Store::open(&path).expect("an upgrade");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     assert!(table_exists(&path, "journal_day"), "v6 adds journal_day");
-    assert!(
-        !store.remote_on("2026-11-02").expect("the flag"),
-        "an existing journal page is not remote"
+    assert_eq!(
+        store.day_mode("2026-11-02").expect("the mode"),
+        None,
+        "an existing journal page is unclassified"
     );
 
     let day = store.day("2026-11-02").expect("the day");
     assert_eq!(day.blocks[0].content, "working on [[My Project]] #journal");
-    assert!(!day.remote);
+    assert_eq!(day.mode, None);
 
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
@@ -458,7 +479,7 @@ fn a_failed_v6_step_rolls_back_to_v5_and_the_next_open_retries() {
     }
 
     let store = Store::open(&path).expect("the retry");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     assert!(table_exists(&path, "journal_day"));
 
     drop(store);
@@ -466,18 +487,100 @@ fn a_failed_v6_step_rolls_back_to_v5_and_the_next_open_retries() {
 }
 
 // Scenario: note-storage / Schema v6 stores the remote flag / Fresh database
+// Scenario: note-storage / Schema v7 stores the day mode / Fresh database
 #[test]
-fn a_fresh_database_is_created_at_v6_with_the_remote_table() {
-    let dir = temp("fresh-v6");
+fn a_fresh_database_is_created_at_v7_with_the_mode_column() {
+    let dir = temp("fresh-v7");
     let path = dir.join("lognotes.db");
 
     let mut store = Store::open(&path).expect("a fresh store");
-    assert_eq!(version(&path), 6);
+    assert_eq!(version(&path), 7);
     assert!(table_exists(&path, "journal_day"));
-    assert!(!store.remote_on("2026-12-10").expect("the flag"));
+    assert!(
+        journal_day_has_column(&path, "mode"),
+        "the one nullable mode column is there"
+    );
+    assert!(
+        !journal_day_has_column(&path, "remote"),
+        "no integer flag survives beside the mode"
+    );
+    assert_eq!(store.day_mode("2026-12-10").expect("the mode"), None);
 
-    store.set_remote("2026-12-10", true).expect("a mark");
-    assert!(store.remote_on("2026-12-10").expect("the flag"));
+    store
+        .set_day_mode("2026-12-10", Some(DayMode::Office))
+        .expect("a mark");
+    assert_eq!(
+        store.day_mode("2026-12-10").expect("the mode"),
+        Some(DayMode::Office)
+    );
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: note-storage / Schema v7 stores the day mode / Version 6 upgrades
+#[test]
+fn a_v6_database_upgrades_to_v7_without_losing_a_marking() {
+    let dir = temp("v6-day-mode");
+    let path = fixture_database(&dir, "v6");
+    assert_eq!(version(&path), 6);
+
+    let store = Store::open(&path).expect("an upgrade");
+    assert_eq!(version(&path), 7, "v6 reaches v7");
+    assert!(
+        journal_day_has_column(&path, "mode") && !journal_day_has_column(&path, "remote"),
+        "one nullable mode column replaces the integer flag"
+    );
+    assert_eq!(
+        store.day_mode("2026-11-02").expect("the mode"),
+        Some(DayMode::Remote),
+        "remote = 1 migrates to remote"
+    );
+    assert_eq!(
+        store.day_mode("2026-11-03").expect("the mode"),
+        None,
+        "remote = 0 migrates to unclassified"
+    );
+    let day = store.day("2026-11-02").expect("the day");
+    assert_eq!(day.blocks[0].content, "working on [[My Project]] #journal");
+    assert_eq!(day.mode, Some(DayMode::Remote));
+
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Scenario: note-storage / Schema v7 stores the day mode / A failed step
+#[test]
+fn a_failed_v7_step_rolls_back_to_v6_and_the_next_open_retries() {
+    let dir = temp("rollback-v7");
+    let path = fixture_database(&dir, "v6");
+    {
+        // A legacy `journal_day_new` table makes the v7 CREATE fail inside its transaction.
+        let conn = Connection::open(&path).expect("a connection");
+        conn.execute_batch("CREATE TABLE journal_day_new (legacy TEXT);")
+            .expect("the conflict");
+    }
+
+    assert!(Store::open(&path).is_err(), "the v7 step must fail");
+    assert_eq!(version(&path), 6, "the version did not advance");
+    assert!(
+        journal_day_has_column(&path, "remote"),
+        "the failed step kept the v6 table untouched"
+    );
+
+    {
+        let conn = Connection::open(&path).expect("a connection");
+        conn.execute_batch("DROP TABLE journal_day_new;")
+            .expect("drop the conflict");
+    }
+
+    let store = Store::open(&path).expect("the retry");
+    assert_eq!(version(&path), 7);
+    assert_eq!(
+        store.day_mode("2026-11-02").expect("the mode"),
+        Some(DayMode::Remote),
+        "the retry migrates the marking the failed step preserved"
+    );
 
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);

@@ -26,7 +26,8 @@ Item {
     property bool isBlock: kind === "block" || kind === "placeholder"
     property int rowDepth: model.depth
     property string rowDate: model.date
-    property bool rowRemote: model.remote
+    property string rowDayMode: model.dayMode
+    property bool rowWritten: model.written
     property bool rowFoldable: model.foldable
     property bool rowCollapsed: model.collapsed
     property bool rowPlaceholder: model.placeholder
@@ -77,9 +78,9 @@ Item {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 4
-        anchors.right: host.offersDayRemote(model.kind, model.date)
-                       ? remoteToggle.left : parent.right
-        anchors.rightMargin: host.offersDayRemote(model.kind, model.date) ? 8 : 0
+        anchors.right: host.offersDayMode(model.kind, model.date)
+                       ? dayModeControl.left : parent.right
+        anchors.rightMargin: host.offersDayMode(model.kind, model.date) ? 8 : 0
         text: (model.kind === "heading" || (model.kind === "page-header" && model.date !== ""))
               ? Qt.formatDate(new Date(model.date + "T12:00:00"), "dddd, MMMM d, yyyy")
               : (model.kind === "unlinked-header"
@@ -110,24 +111,17 @@ Item {
         }
     }
 
-    QuietButton {
-        id: remoteToggle
-        objectName: "remoteToggle"
-        visible: host.offersDayRemote(model.kind, model.date)
-        text: qsTr("Remote")
-        height: 24
-        leftPadding: theme.dvalue(9)
-        rightPadding: theme.dvalue(9)
-        topPadding: theme.dvalue(3)
-        bottomPadding: theme.dvalue(3)
-        variant: model.remote ? "active" : "default"
+    DayModeControl {
+        id: dayModeControl
+        host: rowItem.host
+        journal: rowItem.journal
+        theme: rowItem.theme
+        visible: host.offersDayMode(model.kind, model.date)
+        dayDate: model.date
+        mode: model.dayMode
         anchors.right: parent.right
         anchors.bottom: sectionHeading.bottom
         anchors.bottomMargin: -4
-        onClicked: {
-            host.rebuilding = true
-            journal.set_remote(model.date, !model.remote)
-        }
     }
 
     // Anchored layout rather than a Row: an editor whose width is computed from its own
@@ -552,7 +546,7 @@ Item {
                 } else if (event.key === Qt.Key_R
                            && (event.modifiers & Qt.ControlModifier)
                            && (event.modifiers & Qt.ShiftModifier)) {
-                    host.toggleRemoteDay()
+                    host.cycleRemoteDay()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Period
                            && (event.modifiers & Qt.ControlModifier)) {

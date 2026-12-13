@@ -66,9 +66,9 @@ project-digest / The digest separates a living brief from a timeline / Existing 
 project-digest / Consolidation is validated and reports its result / Failure
 
 # remote-work
-remote-work / A journal day carries a remote flag / A named page is not a workday
-remote-work / The flag is set from the journal and the day page / From the journal heading
-remote-work / The keyboard toggles the day in view / From a board
+remote-work / A journal day carries a day mode / A named page is not a workday
+remote-work / The mode is set from the journal and the day page / From the journal heading
+remote-work / The keyboard cycles the day in view / From a board
 
 # whiteboard-canvas
 whiteboard-canvas / A board opens on its canvas / Offline canvas

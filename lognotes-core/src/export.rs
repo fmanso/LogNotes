@@ -5,11 +5,12 @@
 //! the shape Logseq itself reads, and the reader is tolerant of the shapes a real Logseq folder holds
 //! (properties it does not understand, tabs, deeper indentation, deadlines).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::model::{Marker, PageKind};
+use crate::model::{DayMode, Marker, PageKind};
 use crate::store::Store;
 
 /// What an export or an import did.
@@ -38,7 +39,9 @@ pub(crate) struct ParsedPage {
     pub(crate) board: bool,
     /// The canvas read from `boards/<name>.excalidraw`, when the folder has one.
     pub(crate) document: Option<String>,
-    pub(crate) remote: bool,
+    /// The journal day's mode as the file's first line carries it; `None` (unclassified) when the
+    /// file carries no `remote-work::` line.
+    pub(crate) mode: Option<DayMode>,
 }
 
 /// Write every page and every written day as Markdown under `directory`.
@@ -58,7 +61,7 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
         }
         let blocks = store.page_blocks(page.id)?;
         let board = store.board_of_page(page.id)?;
-        let text = render_page(&blocks, board.is_some(), false);
+        let text = render_page(&blocks, board.is_some(), None, false);
         let path = pages_dir.join(format!("{}.md", file_name(&page.name)));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         if let Some(board) = board {
@@ -69,13 +72,28 @@ pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
         moved.blocks += blocks.len();
     }
 
+    // Every written day, plus every day carrying a mode — a planned day nobody has written yet still
+    // exports, as a property-only file, or the plan would not survive the folder. Whether a mode
+    // reads as done or planned is decided against the export day, once, here.
+    let today = chrono::Local::now()
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
+    let mut pages: BTreeMap<String, i64> = BTreeMap::new();
     for page in store.journal_pages()? {
-        let Some(date) = page.journal_date.as_deref() else {
-            continue;
+        if let Some(date) = page.journal_date {
+            pages.insert(date, page.id);
+        }
+    }
+    let modes = store.journal_day_modes()?;
+    let dates: BTreeSet<String> = pages.keys().chain(modes.keys()).cloned().collect();
+    for date in &dates {
+        let blocks = match pages.get(date) {
+            Some(page_id) => store.page_blocks(*page_id)?,
+            None => Vec::new(),
         };
-        let blocks = store.page_blocks(page.id)?;
-        let remote = store.remote_on(date)?;
-        let text = render_page(&blocks, false, remote);
+        let mode = modes.get(date).copied();
+        let text = render_page(&blocks, false, mode, date.as_str() > today.as_str());
         let path = journals_dir.join(format!("{}.md", date.replace('-', "_")));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         moved.days += 1;
@@ -107,7 +125,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             bullets: parse(&text),
             board: false,
             document: None,
-            remote: leading_remote_marker(&text),
+            mode: leading_day_mode(&text),
         });
     }
 
@@ -145,7 +163,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             bullets,
             board,
             document,
-            remote: false,
+            mode: None,
         });
     }
 
@@ -208,16 +226,36 @@ fn day_of(file: &Path) -> Option<String> {
     Some(date.format("%Y-%m-%d").to_string())
 }
 
+/// The one `remote-work::` value a mode exports as. Done remote keeps the legacy `true` an older
+/// build wrote, so a folder from either build reads the same; the other three values name the mode the
+/// way the strip does, with `planned` for a day still in the future.
+fn remote_work_value(mode: Option<DayMode>, planned: bool) -> Option<&'static str> {
+    match (mode, planned) {
+        (Some(DayMode::Remote), true) => Some("remote planned"),
+        (Some(DayMode::Remote), false) => Some("true"),
+        (Some(DayMode::Office), true) => Some("office planned"),
+        (Some(DayMode::Office), false) => Some("office"),
+        (None, _) => None,
+    }
+}
+
 /// One page as Markdown: a bullet per block, two spaces per level. A board page carries a marker the
-/// Logseq reader ignores, so a LogNotes import can tell the page is a canvas. A remote journal day carries
-/// the same kind of marker before its bullets.
-fn render_page(blocks: &[crate::BlockRow], board: bool, remote: bool) -> String {
+/// Logseq reader ignores, so a LogNotes import can tell the page is a canvas. A marked journal day
+/// carries its mode the same way, before its bullets.
+fn render_page(
+    blocks: &[crate::BlockRow],
+    board: bool,
+    mode: Option<DayMode>,
+    planned: bool,
+) -> String {
     let mut out = String::new();
     if board {
         out.push_str("whiteboard:: true\n\n");
     }
-    if remote {
-        out.push_str("remote-work:: true\n\n");
+    if let Some(value) = remote_work_value(mode, planned) {
+        out.push_str("remote-work:: ");
+        out.push_str(value);
+        out.push_str("\n\n");
     }
     for block in blocks {
         let indent = "  ".repeat(block.depth as usize);
@@ -348,10 +386,19 @@ fn has_board_marker(text: &str) -> bool {
     text.lines().any(|line| line.trim() == "whiteboard:: true")
 }
 
-fn leading_remote_marker(text: &str) -> bool {
-    text.lines()
-        .next()
-        .is_some_and(|line| line.trim() == "remote-work:: true")
+/// The mode a journal file's first line carries. The reader is tolerant where the writer is exact:
+/// `true` (the legacy spelling) and `remote` both mean remote, and a trailing ` planned` — the writer's
+/// mark of a future day — is read and dropped, because the file's own date already says whether the
+/// day is planned or done. Anything else, including no line at all, is unclassified.
+fn leading_day_mode(text: &str) -> Option<DayMode> {
+    let line = text.lines().next()?.trim();
+    let value = line.strip_prefix("remote-work::")?.trim().to_lowercase();
+    let value = value.strip_suffix(" planned").unwrap_or(&value);
+    match value {
+        "true" | "remote" => Some(DayMode::Remote),
+        "office" => Some(DayMode::Office),
+        _ => None,
+    }
 }
 
 /// A block property this app does not keep: Logseq's `key:: value`, and its date properties, which use
@@ -407,7 +454,7 @@ mod tests {
             },
         ];
 
-        let text = render_page(&blocks, false, false);
+        let text = render_page(&blocks, false, None, false);
 
         assert_eq!(
             text,
@@ -429,7 +476,7 @@ mod tests {
             child_count: 0,
         }];
 
-        let text = render_page(&blocks, false, false);
+        let text = render_page(&blocks, false, None, false);
         let read_back = parse(&text);
 
         assert_eq!(read_back.len(), 1, "one bullet, not four");

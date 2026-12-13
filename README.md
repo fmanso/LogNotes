@@ -19,10 +19,13 @@ diagrams — and the block you are typing in stays plain text.
   references and its plain mentions. Pages can be renamed or deleted, and typing `[[` completes page names.
 - **Tasks and scheduling.** A marker cycled by `Ctrl+Enter`, a `SCHEDULED` date by `Ctrl+Shift+S`, and what
   is due in the next week listed under today's blocks.
-- **Remote work, counted.** Mark a journal day `Remote` from its heading or its page, or press
-  `Ctrl+Shift+R` with that day in view. A strip above the journal shows the current quarter's share of written
-  days, with two decimals; Settings lists every quarter that has written days. The flag rides in the
-  Markdown export as `remote-work:: true`.
+- **Remote work, counted — and planned.** Mark a journal day `Remote` or `Office` from its heading or its
+  page (future days included), or press `Ctrl+Shift+R` with that day in view to cycle unclassified →
+  remote → office. A strip above the journal shows the current quarter's remote share of written days,
+  with two decimals, a mini-bar, and any planned days still to come; click it (or Settings → Remote work
+  statistics) for the full page: the fact by quarter, a forecast over known days, and the next fourteen
+  days ready to plan. The mode rides in the Markdown export as `remote-work:: true`, `office`, or a
+  `planned` value for a future day.
 - **Markdown, rendered.** Bold, italic, code, headings, quotes, links, fenced code coloured by language and
   ```mermaid diagrams — in a block at rest; click it and you get the raw markdown, plain, to edit. Typing
   `/` opens the block's commands, including `Code block`, which starts a fence without typing three

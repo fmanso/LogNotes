@@ -3,7 +3,7 @@
 //! Every mutation goes through `Store::exec`, which is the single point that records an inverse action.
 //! Nothing else may write, so no command can forget to be undoable.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Days, Local, NaiveDate, Utc};
@@ -16,8 +16,9 @@ use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
 use crate::markdown::{CompletionKind, LinkKind};
 use crate::model::{
-    AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, JournalDay, Marker, NewBlock,
-    Page, PageKind, ReferenceKind, ReferenceRow, RemoteQuarter, Renamed, SearchResults,
+    AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, DayMode, JournalDay, Marker,
+    NewBlock, Page, PageKind, ReferenceKind, ReferenceRow, RemoteForecast, RemoteQuarter, Renamed,
+    SearchResults, UpcomingDay,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -26,7 +27,7 @@ use crate::project::{
 };
 use crate::text::{extract_links, mentions_whole_words};
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 const SCHEMA: &str = r#"
 CREATE TABLE page (
@@ -226,6 +227,20 @@ CREATE TABLE journal_day (
 );
 "#;
 
+/// Schema v7: the binary flag becomes the day's one nullable mode. A marked row becomes `remote`, an
+/// unmarked row becomes a NULL mode (unclassified, but the row is kept so nothing is silently dropped),
+/// and there is no flag column beside the mode — one column is the whole tri-state.
+const SCHEMA_V7: &str = r#"
+CREATE TABLE journal_day_new (
+  date TEXT PRIMARY KEY,
+  mode TEXT CHECK (mode IN ('remote', 'office'))
+);
+INSERT INTO journal_day_new (date, mode)
+SELECT date, CASE WHEN remote = 1 THEN 'remote' ELSE NULL END FROM journal_day;
+DROP TABLE journal_day;
+ALTER TABLE journal_day_new RENAME TO journal_day;
+"#;
+
 /// One reversible mutation. `apply` performs an action and returns the action that undoes it, which is
 /// how undo and redo stay symmetric without a second, hand-written undo path per command.
 #[derive(Debug, Clone)]
@@ -254,11 +269,12 @@ enum Action {
         block_id: i64,
         date: Option<String>,
     },
-    /// A journal day's remote flag. Only an import uses this action, so the flags it writes undo with
-    /// the blocks it wrote; a manual mark goes through `Store::set_remote` and stays outside the history.
-    SetRemote {
+    /// A journal day's mode. Only an import uses this action, so the modes it writes undo with the
+    /// blocks it wrote; a manual mark goes through `Store::set_day_mode` and stays outside the history.
+    /// `None` is unclassified, carried by deleting the row — one spelling, so no row can disagree.
+    SetDayMode {
         date: String,
-        remote: bool,
+        mode: Option<DayMode>,
     },
     /// Rename a page and rewrite the block texts that name it, in that order. The inverse carries the
     /// old texts so the same action can undo and redo without a second path.
@@ -554,62 +570,91 @@ impl Store {
         ensure_journal_page_on(&self.conn, date)
     }
 
-    /// Whether a journal day is marked remote. A day with no row is not remote.
-    pub fn remote_on(&self, date: &str) -> Result<bool> {
+    /// The mode a journal day carries, or `None` when it is unclassified — no row, or a row whose
+    /// mode is NULL (what the v7 migration leaves for an old unmarked row), both read the same.
+    pub fn day_mode(&self, date: &str) -> Result<Option<DayMode>> {
         ensure_date(date)?;
-        let remote: Option<i64> = self
+        let mode: Option<Option<String>> = self
             .conn
             .query_row(
-                "SELECT remote FROM journal_day WHERE date = ?1",
+                "SELECT mode FROM journal_day WHERE date = ?1",
                 [date],
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(remote.unwrap_or(0) != 0)
+        Ok(mode.flatten().and_then(|text| DayMode::parse(&text)))
     }
 
-    /// Mark a journal day remote or not. Outside the undo history, like the star: a flag is metadata,
-    /// and marking a day must not create the page row a note would.
-    pub fn set_remote(&mut self, date: &str, remote: bool) -> Result<()> {
+    /// Set a journal day's mode, or clear it to unclassified with `None`. Outside the undo history,
+    /// like the star: a mode is metadata, and marking a day must not create the page row a note would.
+    /// Clearing deletes the row, so unclassified has one spelling however it was reached.
+    pub fn set_day_mode(&mut self, date: &str, mode: Option<DayMode>) -> Result<()> {
         ensure_date(date)?;
-        self.conn.execute(
-            "INSERT INTO journal_day (date, remote) VALUES (?1, ?2)
-             ON CONFLICT (date) DO UPDATE SET remote = excluded.remote",
-            params![date, i64::from(remote)],
-        )?;
+        match mode {
+            Some(mode) => {
+                self.conn.execute(
+                    "INSERT INTO journal_day (date, mode) VALUES (?1, ?2)
+                     ON CONFLICT (date) DO UPDATE SET mode = excluded.mode",
+                    params![date, mode.as_str()],
+                )?;
+            }
+            None => {
+                self.conn
+                    .execute("DELETE FROM journal_day WHERE date = ?1", [date])?;
+            }
+        }
         Ok(())
     }
 
-    /// The remote share of every quarter that has written days, newest first.
-    ///
-    /// A written day is a journal page with at least one block whose content is not whitespace: a page
-    /// left empty after deleting its blocks is not a day someone wrote.
-    pub fn remote_quarters(&self) -> Result<Vec<RemoteQuarter>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT p.journal_date,
-                    EXISTS (
-                      SELECT 1 FROM block b
-                      WHERE b.page_id = p.id
-                        AND trim(b.content, ' ' || char(9) || char(10) || char(13)) <> ''
-                    ),
-                    COALESCE((SELECT jd.remote FROM journal_day jd
-                              WHERE jd.date = p.journal_date), 0)
-             FROM page p
-             WHERE p.kind = 'journal' AND p.journal_date IS NOT NULL",
-        )?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, i64>(2)? != 0,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+    /// Every date that carries a mode, with that mode — the planned days, written or not. Used by the
+    /// forecast, the next-days list, and the Markdown export, which all need the whole set at once.
+    pub(crate) fn journal_day_modes(&self) -> Result<BTreeMap<String, DayMode>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT date, mode FROM journal_day WHERE mode IS NOT NULL")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut modes = BTreeMap::new();
+        for row in rows {
+            let (date, text) = row?;
+            if let Some(mode) = DayMode::parse(&text) {
+                modes.insert(date, mode);
+            }
+        }
+        Ok(modes)
+    }
 
+    /// The journal dates someone actually wrote in: a page with at least one block whose content is
+    /// not whitespace. A page left empty after deleting its blocks is not a day someone wrote, and a
+    /// future day written ahead of time is written — the callers decide whether its date has arrived.
+    fn written_journal_dates(&self) -> Result<BTreeSet<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.journal_date FROM page p
+             WHERE p.kind = 'journal' AND p.journal_date IS NOT NULL
+               AND EXISTS (
+                 SELECT 1 FROM block b
+                 WHERE b.page_id = p.id
+                   AND trim(b.content, ' ' || char(9) || char(10) || char(13)) <> ''
+               )",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .collect())
+    }
+
+    /// The fact: for every quarter with written days up to `today`, the remote, office, and
+    /// unclassified written counts beside the written total, newest first. A future day is planned,
+    /// not done, so blocks written ahead into it enter the fact only on its date — the string compare
+    /// is a calendar compare, dates being strict `YYYY-MM-DD`.
+    pub fn remote_quarters(&self, today: &str) -> Result<Vec<RemoteQuarter>> {
+        ensure_date(today)?;
+        let modes = self.journal_day_modes()?;
         let mut quarters: BTreeMap<(i32, u8), RemoteQuarter> = BTreeMap::new();
-        for (date, written, remote) in rows {
-            if !written {
+        for date in self.written_journal_dates()? {
+            if date.as_str() > today {
                 continue;
             }
             let Ok((year, quarter)) = quarter_of(&date) else {
@@ -619,16 +664,91 @@ impl Store {
                 year,
                 quarter,
                 remote: 0,
+                office: 0,
+                unclassified: 0,
                 written: 0,
             });
             entry.written += 1;
-            if remote {
-                entry.remote += 1;
+            match modes.get(&date) {
+                Some(DayMode::Remote) => entry.remote += 1,
+                Some(DayMode::Office) => entry.office += 1,
+                None => entry.unclassified += 1,
             }
         }
 
         let mut out: Vec<RemoteQuarter> = quarters.into_values().collect();
         out.reverse();
+        Ok(out)
+    }
+
+    /// The current quarter's forecast, as of `today`: the known days are the written days up to today
+    /// plus the future days in the quarter that carry a mode, keyed by date in one map so a day
+    /// written ahead of time is counted once, never once as written and again as planned. Today is in
+    /// the written half only, so it cannot be counted twice either. The remaining unclassified count
+    /// is calendar days from tomorrow to the quarter's end with the planned days taken out — every
+    /// calendar day counts, with no weekdays, weekends, or holidays assumed.
+    pub fn remote_forecast(&self, today: &str) -> Result<RemoteForecast> {
+        let today_date = ensure_date(today)?;
+        let (year, quarter) = quarter_of(today)?;
+        let end = quarter_end(year, quarter, today)?;
+        let modes = self.journal_day_modes()?;
+
+        let mut known: BTreeMap<String, Option<DayMode>> = BTreeMap::new();
+        for date in self.written_journal_dates()? {
+            if date.as_str() <= today && quarter_of(&date).ok() == Some((year, quarter)) {
+                known.insert(date.clone(), modes.get(&date).copied());
+            }
+        }
+        let (mut planned_remote, mut planned_office) = (0, 0);
+        for (date, mode) in &modes {
+            if date.as_str() > today && quarter_of(date).ok() == Some((year, quarter)) {
+                known.insert(date.clone(), Some(*mode));
+                match mode {
+                    DayMode::Remote => planned_remote += 1,
+                    DayMode::Office => planned_office += 1,
+                }
+            }
+        }
+
+        let (mut remote, mut office) = (0, 0);
+        for mode in known.values() {
+            match mode {
+                Some(DayMode::Remote) => remote += 1,
+                Some(DayMode::Office) => office += 1,
+                None => {}
+            }
+        }
+        let calendar_days_left = (end - today_date).num_days().max(0) as usize;
+        let planned = planned_remote + planned_office;
+        Ok(RemoteForecast {
+            year,
+            quarter,
+            remote,
+            office,
+            known: known.len(),
+            planned_remote,
+            planned_office,
+            unclassified_remaining: calendar_days_left - planned.min(calendar_days_left),
+        })
+    }
+
+    /// The `count` days from tomorrow, in date order, each with the mode planned for it. Planning
+    /// crosses a quarter boundary without comment: a day early next quarter is planned here and
+    /// becomes that quarter's fact on its date.
+    pub fn next_days(&self, today: &str, count: u32) -> Result<Vec<UpcomingDay>> {
+        let today_date = ensure_date(today)?;
+        let modes = self.journal_day_modes()?;
+        let mut out = Vec::new();
+        for offset in 1..=count as u64 {
+            let Some(day) = today_date.checked_add_days(Days::new(offset)) else {
+                break;
+            };
+            let date = day.format("%Y-%m-%d").to_string();
+            out.push(UpcomingDay {
+                mode: modes.get(&date).copied(),
+                date,
+            });
+        }
         Ok(out)
     }
 
@@ -1388,9 +1508,9 @@ impl Store {
             if let Some(date) = page.journal_date.as_deref() {
                 inverses.push(apply_action(
                     &tx,
-                    &Action::SetRemote {
+                    &Action::SetDayMode {
                         date: date.to_string(),
-                        remote: page.remote,
+                        mode: page.mode,
                     },
                 )?);
             }
@@ -2273,19 +2393,19 @@ impl Store {
 
     /// One journal day, created or not.
     pub fn day(&self, date: &str) -> Result<JournalDay> {
-        let remote = self.remote_on(date)?;
+        let mode = self.day_mode(date)?;
         match self.journal_page(date)? {
             Some(page) => Ok(JournalDay {
                 journal_date: date.to_string(),
                 page_id: Some(page.id),
                 blocks: self.page_blocks(page.id)?,
-                remote,
+                mode,
             }),
             None => Ok(JournalDay {
                 journal_date: date.to_string(),
                 page_id: None,
                 blocks: Vec::new(),
-                remote,
+                mode,
             }),
         }
     }
@@ -2624,6 +2744,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         (4, SCHEMA_V4),
         (5, SCHEMA_V5),
         (6, SCHEMA_V6),
+        (7, SCHEMA_V7),
     ] {
         if version < target {
             let step = conn.unchecked_transaction()?;
@@ -2757,22 +2878,30 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
                 date: old,
             })
         }
-        Action::SetRemote { date, remote } => {
-            let old: Option<i64> = conn
+        Action::SetDayMode { date, mode } => {
+            let old: Option<Option<String>> = conn
                 .query_row(
-                    "SELECT remote FROM journal_day WHERE date = ?1",
+                    "SELECT mode FROM journal_day WHERE date = ?1",
                     [date],
                     |row| row.get(0),
                 )
                 .optional()?;
-            conn.execute(
-                "INSERT INTO journal_day (date, remote) VALUES (?1, ?2)
-                 ON CONFLICT (date) DO UPDATE SET remote = excluded.remote",
-                params![date, i64::from(*remote)],
-            )?;
-            Ok(Action::SetRemote {
+            let old_mode = old.flatten().and_then(|text| DayMode::parse(&text));
+            match mode {
+                Some(mode) => {
+                    conn.execute(
+                        "INSERT INTO journal_day (date, mode) VALUES (?1, ?2)
+                         ON CONFLICT (date) DO UPDATE SET mode = excluded.mode",
+                        params![date, mode.as_str()],
+                    )?;
+                }
+                None => {
+                    conn.execute("DELETE FROM journal_day WHERE date = ?1", [date])?;
+                }
+            }
+            Ok(Action::SetDayMode {
                 date: date.clone(),
-                remote: old.unwrap_or(0) != 0,
+                mode: old_mode,
             })
         }
         Action::RenamePage {
@@ -3600,6 +3729,18 @@ pub fn quarter_of(date: &str) -> Result<(i32, u8)> {
     Ok((parsed.year(), quarter))
 }
 
+/// The last calendar day of a quarter. `within` is only named in the error: a quarter of 1–4 always
+/// has a last day, so the fallback is unreachable in practice and says which date asked.
+fn quarter_end(year: i32, quarter: u8, within: &str) -> Result<NaiveDate> {
+    let (month, last) = match quarter {
+        1 => (3, 31),
+        2 => (6, 30),
+        3 => (9, 30),
+        _ => (12, 31),
+    };
+    NaiveDate::from_ymd_opt(year, month, last).ok_or_else(|| Error::BadDate(within.to_string()))
+}
+
 #[expect(clippy::disallowed_methods, reason = "stored timestamps are UTC")]
 fn now() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -3663,7 +3804,7 @@ mod tests {
             }],
             board: false,
             document: None,
-            remote: false,
+            mode: None,
         };
 
         assert!(matches!(

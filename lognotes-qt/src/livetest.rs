@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
-use lognotes_core::{BlockRow, Marker, Store};
+use lognotes_core::{BlockRow, DayMode, Marker, Store};
 use serde_json::{Value, json};
 
 use crate::MAIN_QML;
@@ -4620,25 +4620,44 @@ pub fn run() -> ! {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let (year, quarter) = lognotes_core::quarter_of(&today).expect("today's quarter");
     let quarter_label = format!("Q{quarter} {year}");
-    let remote_today = || {
+    let today_mode = || {
         lognotes_core::Store::open(root.join("lognotes.db"))
             .ok()
-            .and_then(|store| store.remote_on(&today).ok())
-            .unwrap_or(false)
+            .and_then(|store| store.day_mode(&today).ok())
+            .flatten()
+    };
+    let remote_today = || today_mode() == Some(DayMode::Remote);
+    // Tomorrow and the day after, for planning from the statistics page's next-days list.
+    let next_day = |offset: u32| {
+        (chrono::Local::now().date_naive() + chrono::Days::new(offset as u64))
+            .format("%Y-%m-%d")
+            .to_string()
+    };
+    let mode_on = |date: &str| {
+        lognotes_core::Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| store.day_mode(date).ok())
+            .flatten()
     };
 
-    // Scenario: remote-work / A journal day carries a remote flag / Mark a day
-    // Scenario: remote-work / The flag is set from the journal and the day page / From the day page
+    // Scenario: remote-work / A journal day carries a day mode / Mark a day
+    // Scenario: remote-work / The mode is set from the journal and the day page / From the day page
     // Scenario: remote-work / The journal shows the current quarter / Current quarter
     // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
     // Scenario: remote-work / The journal shows the current quarter / Not on a page
-    // Mark today from its day page, where its Remote toggle is the only one on screen: the
-    // journal column is left scrolled at the board card's day, so the first toggle visible
-    // there is not reliably today's.
+    // Mark today from its day page, where its day-mode control is the only one on screen: the
+    // journal column is left scrolled at the board card's day, so the first control visible
+    // there is not reliably today's. Office first, then Remote: one mode replaces the other.
     driver::call_journal(&QString::from("open_page"), &QString::from(&today));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
-    let marked = driver::click_named(&QString::from("remoteToggle"), 0);
+    let marked_office = driver::click_named(&QString::from("dayModeOffice"), 0);
+    wait_until(|| today_mode() == Some(DayMode::Office));
+    let marked = marked_office && driver::click_named(&QString::from("dayModeRemote"), 0);
     wait_until(remote_today);
+    let remote_pill_name =
+        driver::accessible(&QString::from("dayModeRemote"), 0, &QString::from("name")).to_string();
+    let office_pill_name =
+        driver::accessible(&QString::from("dayModeOffice"), 0, &QString::from("name")).to_string();
     let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
     driver::click_named(&QString::from("journalButton"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
@@ -4664,7 +4683,7 @@ pub fn run() -> ! {
                 .any(|block| !block.content.trim().is_empty())
             {
                 written += 1;
-                if store.remote_on(&date).unwrap_or(false) {
+                if store.day_mode(&date).ok().flatten() == Some(DayMode::Remote) {
                     remote += 1;
                 }
             }
@@ -4684,32 +4703,104 @@ pub fn run() -> ! {
     let strip_percent = driver::named_text(&QString::from("remoteStripPercent"), 0).to_string();
     let strip_counts = driver::named_text(&QString::from("remoteStripCounts"), 0).to_string();
     check(
-        "marking today stores the flag and the strip shows the quarter",
+        "marking today stores the mode and the strip shows the quarter",
         marked
             && strip_hidden_on_day_page
             && remote_today()
-            && driver::visible(&QString::from("remoteToggle"))
+            && driver::visible(&QString::from("dayModeRemote"))
+            && remote_pill_name == format!("Remote selected for {today}")
+            && office_pill_name == format!("Office not selected for {today}")
+            && !driver::visible(&QString::from("remoteStripPlanned"))
             && strip_label == quarter_label
             && strip_percent == expected_percent
             && strip_counts == expected_counts,
         format!(
-            "marked={marked} remote={} toggle={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?}/{expected_counts:?}",
+            "marked={marked} remote={} control={} pills={remote_pill_name:?}/{office_pill_name:?} planned={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?}/{expected_counts:?}",
             remote_today(),
-            driver::visible(&QString::from("remoteToggle"))
+            driver::visible(&QString::from("dayModeRemote")),
+            driver::visible(&QString::from("remoteStripPlanned"))
         ),
     );
     shot("35a-remote-journal");
 
+    // The keyboard cycle, announced: remote to office, office to unclassified, and back — the
+    // note line names the date and the mode each time, with no suffix on a written day. Done on
+    // today's day page, where the first block is today's: back in the column the first visible
+    // block belongs to whichever day the column was left scrolled at.
+    // Scenario: remote-work / The keyboard cycles the day in view / Cycle announces the result
+    // Scenario: remote-work / The keyboard cycles the day in view / From a block in the journal
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    driver::settle();
+    driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::settle();
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| today_mode() == Some(DayMode::Office));
+    driver::settle();
+    let announced_office = note() == format!("{today} office");
+    // Scenario: remote-work / A journal day carries a day mode / Unmark a day
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| today_mode().is_none());
+    driver::settle();
+    let announced_unclassified = note() == format!("{today} unclassified");
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(remote_today);
+    driver::settle();
+    check(
+        "ctrl+shift+r announces each step of the cycle in the note line",
+        announced_office && announced_unclassified && note() == format!("{today} remote"),
+        format!(
+            "office={announced_office} unclassified={announced_unclassified} note={:?}",
+            note()
+        ),
+    );
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::settle();
+
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::settle();
-    let history_row = driver::named_text(&QString::from("remoteHistoryRow"), 0).to_string();
-    // Scenario: remote-work / Settings lists the quarter history / Quarter history
+    // Scroll the REMOTE WORK section into view before reading or clicking it: the section sits
+    // below APPEARANCE and DATA, and a click at off-screen coordinates writes nothing.
+    driver::scroll_named(&QString::from("settingsFlickable"), 350.0);
+    driver::settle();
+    let settings_line = driver::named_text(&QString::from("remoteSettingsCurrent"), 0).to_string();
+    let settings_line_expected = {
+        let store = Store::open(root.join("lognotes.db")).expect("open the settings store");
+        match store
+            .remote_quarters(&today)
+            .expect("the quarters")
+            .into_iter()
+            .find(|entry| entry.year == year && entry.quarter == quarter)
+        {
+            Some(entry) => {
+                let share = entry
+                    .percent()
+                    .map(|percent| format!("{percent}%"))
+                    .unwrap_or_else(|| "no written days".to_string());
+                format!(
+                    "{} · {} · {} remote, {} office, {} unclassified of {} written days",
+                    entry.label(),
+                    share,
+                    entry.remote,
+                    entry.office,
+                    entry.unclassified,
+                    entry.written
+                )
+            }
+            None => format!(
+                "{quarter_label} · no written days · 0 remote, 0 office, 0 unclassified of 0 written days"
+            ),
+        }
+    };
+    // Scenario: remote-work / Settings points to the statistics page / Current quarter line
     check(
-        "Settings lists the current quarter's remote share",
-        history_row.contains(&quarter_label) && history_row.contains(&expected_percent),
-        history_row.clone(),
+        "Settings shows the current quarter line, not the history",
+        settings_line == settings_line_expected,
+        format!("line={settings_line:?} expected={settings_line_expected:?}"),
     );
-    // Scenario: remote-work / The keyboard toggles the day in view / Refusal in Settings
+    // Scenario: remote-work / The keyboard cycles the day in view / Refusal in Settings
     let remote_before_refusal = remote_today();
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
@@ -4736,8 +4827,259 @@ pub fn run() -> ! {
         ),
     );
     shot("35b-remote-settings");
+
+    // The statistics page from Settings: Esc comes back to the button that opened it.
+    // Scenario: remote-work / Settings points to the statistics page / The button opens the statistics page
+    let opened_stats = driver::click_named(&QString::from("remoteStatsButton"), 0);
+    wait_until(|| driver::visible(&QString::from("remoteStatsPage")));
+    driver::settle();
+    check(
+        "the statistics button opens the page over settings",
+        opened_stats
+            && driver::named_text(&QString::from("remoteStatsTitle"), 0).to_string()
+                == "Remote work",
+        format!(
+            "title={:?}",
+            driver::named_text(&QString::from("remoteStatsTitle"), 0).to_string()
+        ),
+    );
+    // Scenario: remote-work / The keyboard cycles the day in view / Refusal on the statistics page
+    let mode_before_stats_refusal = today_mode();
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    driver::wait_ms(400);
+    check(
+        "ctrl+shift+r on the statistics page refuses and changes nothing",
+        driver::named_text(&QString::from("remoteStatsNote"), 0)
+            .to_string()
+            .starts_with("could not toggle remote")
+            && today_mode() == mode_before_stats_refusal,
+        format!(
+            "note={:?} mode={mode_before_stats_refusal:?} after={:?}",
+            driver::named_text(&QString::from("remoteStatsNote"), 0).to_string(),
+            today_mode()
+        ),
+    );
+    shot("35b2-remote-stats-settings");
+    // Scenario: remote-work / The statistics page shows the quarter picture / Escape returns with focus restored
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    wait_until(|| !driver::visible(&QString::from("remoteStatsPage")));
+    driver::settle();
+    check(
+        "escape closes the statistics page with focus back on its button",
+        driver::focus_name().to_string() == "remoteStatsButton",
+        format!(
+            "focus={} back_in_settings={}",
+            driver::focus_name(),
+            driver::visible(&QString::from("remoteStatsButton"))
+        ),
+    );
     driver::close_settings();
     driver::settle();
+
+    // The statistics page from the journal strip: hero and forecast first, then planning.
+    let opened_from_strip = driver::click_named(&QString::from("remoteStripPercent"), 0);
+    wait_until(|| driver::visible(&QString::from("remoteStatsPage")));
+    driver::settle();
+    let stats_oracle = || {
+        let store = Store::open(root.join("lognotes.db")).expect("open the statistics store");
+        let quarters = store.remote_quarters(&today).expect("the quarters");
+        let current = quarters
+            .iter()
+            .find(|entry| entry.year == year && entry.quarter == quarter)
+            .cloned();
+        let forecast = store.remote_forecast(&today).expect("the forecast");
+        (current, forecast, quarters)
+    };
+    let (current_at_stats, forecast_at_stats, _quarters_at_stats) = stats_oracle();
+    let hero_expected = match &current_at_stats {
+        Some(entry) => format!("{}%", entry.percent().unwrap_or_default()),
+        None => "no written days".to_string(),
+    };
+    let counts_expected = match &current_at_stats {
+        Some(entry) => format!(
+            "{} remote · {} office · {} unclassified · {} written days",
+            entry.remote, entry.office, entry.unclassified, entry.written
+        ),
+        None => "0 remote · 0 office · 0 unclassified · 0 written days".to_string(),
+    };
+    let forecast_percent_expected = match forecast_at_stats.percent() {
+        Some(percent) => format!("Remote share of known days: {percent}%"),
+        None => "Remote share of known days: no known days yet".to_string(),
+    };
+    let forecast_planned_expected = format!(
+        "{} remote planned · {} office planned",
+        forecast_at_stats.planned_remote, forecast_at_stats.planned_office
+    );
+    // Scenario: remote-work / The statistics page shows the quarter picture / Hero, forecast and quarters are shown
+    check(
+        "the statistics page hero and forecast show the fact and the known days",
+        opened_from_strip
+            && driver::named_text(&QString::from("remoteStatsPercent"), 0).to_string()
+                == hero_expected
+            && driver::named_text(&QString::from("remoteStatsCounts"), 0).to_string()
+                == counts_expected
+            && driver::named_text(&QString::from("remoteForecastPercent"), 0).to_string()
+                == forecast_percent_expected
+            && driver::named_text(&QString::from("remoteForecastPlanned"), 0).to_string()
+                == forecast_planned_expected
+            && driver::named_text(&QString::from("remoteForecastRemaining"), 0)
+                .to_string()
+                .ends_with("unclassified days to quarter end, counted as calendar days")
+            && driver::named_text(&QString::from("remoteStatsFootnote"), 0).to_string()
+                == "Only written days count toward the fact.",
+        format!(
+            "hero={:?}/{hero_expected:?} counts={:?}/{counts_expected:?} forecast={:?}/{forecast_percent_expected:?} planned={:?}/{forecast_planned_expected:?} remaining={:?} footnote={:?}",
+            driver::named_text(&QString::from("remoteStatsPercent"), 0).to_string(),
+            driver::named_text(&QString::from("remoteStatsCounts"), 0).to_string(),
+            driver::named_text(&QString::from("remoteForecastPercent"), 0).to_string(),
+            driver::named_text(&QString::from("remoteForecastPlanned"), 0).to_string(),
+            driver::named_text(&QString::from("remoteForecastRemaining"), 0).to_string(),
+            driver::named_text(&QString::from("remoteStatsFootnote"), 0).to_string()
+        ),
+    );
+    shot("35f-remote-stats");
+
+    // The first next-days rows are on screen at the top of the page — click them there, never
+    // after scrolling them toward the edge (the PR #50 lesson: a control scrolled off-screen
+    // and then clicked writes nothing, and a half-clipped first row is the same trap).
+    driver::scroll_named(&QString::from("remoteStatsFlickable"), 0.0);
+    driver::settle();
+    let tomorrow = next_day(1);
+    let day_after = next_day(2);
+    let planned_tomorrow =
+        driver::click_named(&QString::from(format!("dayModeRemote-{tomorrow}")), 0);
+    wait_until(|| mode_on(&tomorrow) == Some(DayMode::Remote));
+    let tomorrow_after_plan = mode_on(&tomorrow);
+    let planned_day_after =
+        driver::click_named(&QString::from(format!("dayModeOffice-{day_after}")), 0);
+    wait_until(|| mode_on(&day_after) == Some(DayMode::Office));
+    let day_after_after_plan = mode_on(&day_after);
+    // Scenario: remote-work / The mode is set from the journal and the day page / Clicking the active pill clears the day
+    let cleared_tomorrow =
+        driver::click_named(&QString::from(format!("dayModeRemote-{tomorrow}")), 0);
+    wait_until(|| mode_on(&tomorrow).is_none());
+    // The store answers before the snapshot rebuilds the pill: clicking now would read the old
+    // active state and clear it again instead of planning it. Let the model catch up first.
+    driver::settle();
+    let tomorrow_after_clear = mode_on(&tomorrow);
+    let replanned_tomorrow =
+        driver::click_named(&QString::from(format!("dayModeRemote-{tomorrow}")), 0);
+    wait_until(|| mode_on(&tomorrow) == Some(DayMode::Remote));
+    // Scenario: remote-work / The next fourteen days can be planned / Planning from the statistics list
+    check(
+        "planning from the next-days list stores both modes without opening a day",
+        planned_tomorrow
+            && planned_day_after
+            && cleared_tomorrow
+            && replanned_tomorrow
+            && mode_on(&tomorrow) == Some(DayMode::Remote)
+            && mode_on(&day_after) == Some(DayMode::Office),
+        format!(
+            "tomorrow={} planned={tomorrow_after_plan:?} cleared={tomorrow_after_clear:?} final={:?} day_after={} planned={day_after_after_plan:?} final={:?} clicks={planned_tomorrow}/{planned_day_after}/{cleared_tomorrow}/{replanned_tomorrow}",
+            tomorrow,
+            mode_on(&tomorrow),
+            day_after,
+            mode_on(&day_after)
+        ),
+    );
+    shot("35g-remote-stats-next");
+
+    // Back to the top for the forecast the planning just changed, then a fancy theme for the
+    // screenshot — and Light again before the page closes.
+    driver::scroll_named(&QString::from("remoteStatsFlickable"), 0.0);
+    driver::settle();
+    let (_, forecast_after_planning, _) = stats_oracle();
+    let planned_after = format!(
+        "{} remote planned · {} office planned",
+        forecast_after_planning.planned_remote, forecast_after_planning.planned_office
+    );
+    check(
+        "the forecast's planned counts follow planning from the list",
+        driver::named_text(&QString::from("remoteForecastPlanned"), 0).to_string() == planned_after,
+        format!(
+            "planned={:?} expected={planned_after:?}",
+            driver::named_text(&QString::from("remoteForecastPlanned"), 0).to_string()
+        ),
+    );
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("tokyo-night"));
+    driver::settle();
+    shot("35h-remote-stats-fancy");
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+
+    // The quarters table and the cumulative total, at the bottom of the page.
+    driver::scroll_named(&QString::from("remoteStatsFlickable"), 100000.0);
+    driver::settle();
+    // The total is over the fact as of now: planned days are not written, so planning changed
+    // no quarter's fact — but read them fresh anyway, after everything above.
+    let (_, _, quarters_now) = stats_oracle();
+    let (total_remote, total_written) = quarters_now
+        .iter()
+        .fold((0usize, 0usize), |(remote, written), entry| {
+            (remote + entry.remote, written + entry.written)
+        });
+    let total_expected = if total_written == 0 {
+        "All quarters: no written days yet".to_string()
+    } else {
+        format!(
+            "All quarters: {:.2}% remote · {} of {} written days",
+            total_remote as f64 * 100.0 / total_written as f64,
+            total_remote,
+            total_written
+        )
+    };
+    // Scenario: remote-work / The statistics page shows the quarter picture / Cumulative total is shown
+    check(
+        "the statistics page shows the cumulative total and the newest quarter first",
+        driver::named_text(&QString::from("remoteStatsTotal"), 0).to_string() == total_expected
+            && driver::named_text(&QString::from("remoteQuarterRow"), 0)
+                .to_string()
+                .starts_with(&quarter_label),
+        format!(
+            "total={:?} expected={total_expected:?} first_row={:?}",
+            driver::named_text(&QString::from("remoteStatsTotal"), 0).to_string(),
+            driver::named_text(&QString::from("remoteQuarterRow"), 0).to_string()
+        ),
+    );
+    shot("35i-remote-stats-quarters");
+    // Never leave the page scrolled away and then act on it: back to the top, then close.
+    driver::scroll_named(&QString::from("remoteStatsFlickable"), 0.0);
+    driver::settle();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    wait_until(|| !driver::visible(&QString::from("remoteStatsPage")));
+    driver::settle();
+
+    // The strip now carries the planned segment the planning just created.
+    // Scenario: remote-work / The journal shows the current quarter / Future planned days add a planned segment
+    let (_, forecast_on_strip, _) = stats_oracle();
+    let strip_planned_expected = {
+        let (remote, office) = (
+            forecast_on_strip.planned_remote,
+            forecast_on_strip.planned_office,
+        );
+        if remote > 0 && office > 0 {
+            format!("+{remote} remote planned · +{office} office planned")
+        } else if remote > 0 {
+            format!("+{remote} remote planned")
+        } else if office > 0 {
+            format!("+{office} office planned")
+        } else {
+            String::new()
+        }
+    };
+    let strip_planned_shown = driver::visible(&QString::from("remoteStripPlanned"));
+    let strip_planned = driver::named_text(&QString::from("remoteStripPlanned"), 0).to_string();
+    check(
+        "the strip adds the planned segment once future days are planned",
+        (strip_planned_expected.is_empty() && !strip_planned_shown)
+            || (!strip_planned_expected.is_empty()
+                && strip_planned_shown
+                && strip_planned == strip_planned_expected),
+        format!(
+            "shown={strip_planned_shown} segment={strip_planned:?} expected={strip_planned_expected:?}"
+        ),
+    );
+    shot("35a2-remote-strip-planned");
 
     // Blur the editor for good: Ctrl+K clears the caret's claim on focus, and the sidebar
     // toggle then holds focus outside every editor (closing Settings alone hands focus back
@@ -4770,15 +5112,16 @@ pub fn run() -> ! {
         ),
     );
 
-    // Scenario: remote-work / The keyboard toggles the day in view / From the journal without an editor
-    // Whichever written day flips is the current row's day; a second press flips it back.
+    // Scenario: remote-work / The keyboard cycles the day in view / From the journal without an editor
+    // Whichever day cycles is the current row's day; three presses walk the whole cycle back to
+    // where they started, so the first press alone is the flip that gets counted.
     let remote_flags = || {
         let store = Store::open(root.join("lognotes.db")).expect("open the remote flags store");
         let mut flags = Vec::new();
         for page in store.journal_pages().expect("list the journal pages") {
             if let Some(date) = &page.journal_date {
-                let remote = store.remote_on(date).unwrap_or(false);
-                flags.push((date.clone(), remote));
+                let mode = store.day_mode(date).expect("the mode");
+                flags.push((date.clone(), mode));
             }
         }
         flags
@@ -4790,18 +5133,21 @@ pub fn run() -> ! {
     let flags_after_toggle = remote_flags();
     let flipped = flags_before_toggle
         .iter()
-        .filter(|(date, remote)| {
+        .filter(|(date, mode)| {
             flags_after_toggle
                 .iter()
                 .find(|(after_date, _)| after_date == date)
-                .is_some_and(|(_, after_remote)| after_remote != remote)
+                .is_some_and(|(_, after_mode)| after_mode != mode)
         })
         .count();
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| remote_flags() != flags_after_toggle);
+    driver::settle();
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(|| remote_flags() == flags_before_toggle);
     driver::settle();
     check(
-        "ctrl+shift+r without an editor toggles the current journal day",
+        "ctrl+shift+r without an editor cycles the current journal day",
         blurred_without_editor && flipped == 1 && remote_flags() == flags_before_toggle,
         format!(
             "before={focus_without_editor:?} flipped={flipped} restored={} flags={flags_after_toggle:?}",
@@ -4813,26 +5159,54 @@ pub fn run() -> ! {
 
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
-    driver::click_named(&QString::from("remoteToggle"), 0);
-    wait_until(|| driver::journal_property(&QString::from("page_remote")).to_string() == "true");
+    driver::settle();
+    driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    // Cycle the unwritten future day from its day page: the announcement carries both suffixes.
+    // Scenario: remote-work / The keyboard cycles the day in view / An empty day announces it will count once written
+    // Scenario: remote-work / The keyboard cycles the day in view / From a day page
+    driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_day_mode")).to_string() == "remote"
+    });
+    driver::settle();
+    let empty_announced =
+        note() == "2027-01-01 remote (planned) \u{2014} will count once the day has notes";
     let empty_marked = Store::open(root.join("lognotes.db"))
         .ok()
         .map(|store| {
-            store.remote_on("2027-01-01").unwrap_or(false)
+            store.day_mode("2027-01-01").ok().flatten() == Some(DayMode::Remote)
                 && store.journal_page("2027-01-01").ok().flatten().is_none()
         })
         .unwrap_or(false);
-    // Scenario: remote-work / The flag is set from the journal and the day page / An empty day can be marked
+    // Scenario: remote-work / The mode is set from the journal and the day page / An empty day can be marked
     check(
         "an empty day can be marked without creating a page row",
         empty_marked
-            && driver::journal_property(&QString::from("page_remote")).to_string() == "true",
+            && empty_announced
+            && driver::journal_property(&QString::from("page_day_mode")).to_string() == "remote",
         format!(
-            "page_remote={} stored={}",
-            driver::journal_property(&QString::from("page_remote")),
-            empty_marked
+            "page_day_mode={} stored={} announced={} note={:?}",
+            driver::journal_property(&QString::from("page_day_mode")),
+            empty_marked,
+            empty_announced,
+            note()
         ),
     );
+    // Office from the day page header, then the active pill again to clear it, then Remote to
+    // leave it marked: the pills are the only control on this page.
+    driver::click_named(&QString::from("dayModeOffice"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_day_mode")).to_string() == "office"
+    });
+    // Scenario: remote-work / The mode is set from the journal and the day page / Clicking the active pill clears the day
+    driver::click_named(&QString::from("dayModeOffice"), 0);
+    wait_until(|| driver::journal_property(&QString::from("page_day_mode")).to_string() == "");
+    driver::click_named(&QString::from("dayModeRemote"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_day_mode")).to_string() == "remote"
+    });
+    driver::settle();
     driver::click_named(&QString::from("journalButton"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
     driver::settle();
@@ -4863,18 +5237,17 @@ pub fn run() -> ! {
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
-    // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
-    // Scenario: remote-work / The keyboard toggles the day in view / From a day page
-    // Scenario: remote-work / A journal day carries a remote flag / Unmark a day
+    // Scenario: remote-work / The keyboard cycles the day in view / From a block in the journal
+    // Scenario: remote-work / The keyboard cycles the day in view / From a day page
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
-    wait_until(|| !remote_today());
+    wait_until(|| today_mode() == Some(DayMode::Office));
     driver::settle();
     check(
-        "Ctrl+Shift+R toggles the day of the focused block",
-        !remote_today(),
-        format!("remote={}", remote_today()),
+        "Ctrl+Shift+R cycles the day of the focused block to office",
+        today_mode() == Some(DayMode::Office) && note() == format!("{today} office"),
+        format!("mode={:?} note={:?}", today_mode(), note()),
     );
-    shot("35c-remote-shortcut-off");
+    shot("35c-remote-shortcut-office");
 
     driver::call_journal(
         &QString::from("import_from"),

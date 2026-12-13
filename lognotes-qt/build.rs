@@ -29,6 +29,8 @@ fn main() {
         "qml/Sidebar.qml",
         "qml/PageHeader.qml",
         "qml/RemoteStrip.qml",
+        "qml/DayModeControl.qml",
+        "qml/RemoteStatsPage.qml",
         "qml/BoardView.qml",
         "qml/ThemePicker.qml",
         "qml/BlockRow.qml",
