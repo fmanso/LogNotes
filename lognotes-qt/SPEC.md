@@ -119,7 +119,7 @@ setting, which a fancy built-in's activation has just written its preset family 
 app default), `sidebar` (the two lists as
 `{"favourites": […], "recent": […]}`), and `page_favourite` (whether the page in view is starred).
 Five more belong to remote work: `remote_current` (the current quarter's fact as
-`{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":1,"unclassified":1,"written":5,"percent":"60.00"}`,
+`{"label":"Q4 2026","year":2026,"quarter":4,"remote":3,"office":2,"written":5,"percent":"60.00"}`,
 with `percent` null when nothing was written), `remote_history` (the same objects for every quarter with
 written days, newest first), `remote_forecast` (the current quarter's known-day forecast: known remote and
 office, planned remote and office, remaining calendar days, and its percent over known), `remote_next_days`
@@ -521,15 +521,19 @@ agenda. The Journal button returns to the column with the same days loaded.
 
 ## Remote work
 
-A journal day carries one mode — **Remote**, **Office**, or unclassified — set from its heading in the column
-or its day page's header through the segmented `DayModeControl`: two fixed-width pills, the inactive one
-muted text with no box until hover or focus, the active one accent-filled with a check whose space is
-always reserved, so a pill never grows on activation. Clicking the active pill clears the day back to
-unclassified. Both surfaces write the same date-keyed mode, outside app undo; an import's modes undo with
-its blocks. `Ctrl+Shift+R` is a window shortcut: it cycles the day of the block that holds the caret (the
+A journal day carries a saved mode — **Remote**, **Office**, or no saved mode (effective office: the
+Office pill is active unless the saved mode is remote, and that default is announced as selected) — set
+from its heading in the column or its day page's header through the segmented `DayModeControl`: two
+fixed-width pills, the inactive one muted text with no box until hover or focus, the active one
+accent-filled with a check whose space is always reserved, so a pill never grows on activation. Clicking
+an inactive pill selects it; clicking the active Remote pill sets explicit office, clicking the active
+Office pill with no saved mode makes office explicit, and clicking it with a saved office is a no-op.
+Both surfaces write the same date-keyed saved mode, outside app undo; an import's modes undo with its
+blocks. `Ctrl+Shift+R` is a window shortcut: it toggles the day of the block that holds the caret (the
 delegate exposes `rowDate`/`rowDayMode`/`rowWritten`), the open date on a day page through
-`page_day_mode`, or — with no editor focused — the day of the current block row in the journal, through
-unclassified → remote → office → unclassified. A successful cycle announces itself in the note line
+`page_day_mode`, or — with no editor focused — the day of the current block row in the journal, between
+remote and office over the saved mode (remote → explicit office; no saved mode or office → remote). A
+successful toggle announces itself in the note line
 (`<date> remote`, with ` (planned)` for a future date and ` — will count once the day has notes` for a
 marked day with no text blocks). Where no day is in view (a board, a named page, Settings, the statistics
 page, or the search results) it changes no mode and refuses in the note line (`show_note`, the surface a
@@ -548,7 +552,7 @@ future day written ahead of time is planned, not done. The strip is shown only i
 The statistics page (`RemoteStatsPage.qml`) is a place over the column in Settings style, non-modal, with
 `Esc` back and focus restored to whatever opened it (a window `Escape` shortcut carries the key past a
 focused pill, whose own handler would otherwise strand it). Its hero is the fact — large percentage,
-remote/office/unclassified written counts, bar — then the forecast block (planned counts, remaining
+remote and office written counts, bar — then the forecast block (planned counts, remaining
 calendar days, and the remote share of known days, labelled as such), then the next fourteen days, each
 with the same segmented control for planning without opening the day, then the quarters table (fact,
 inline bar, current row highlighted) and the cumulative total, with the footnote that only written days
@@ -636,7 +640,7 @@ A word ("Settings") in the bar opens a page over the column, the way the results
 and come back from, not a dialog. It shows the database path and the backups folder (both a path to read and
 a `file://` URL to hand to the system file manager), the backups there are with their sizes and what each
 one is for, "Back up now", restore, and Import/Export. A **REMOTE WORK** section shows the current quarter's
-line — label, two-decimal share, and remote, office, and unclassified counts — and a `Remote work statistics`
+line — label, two-decimal share, and remote and office counts — and a `Remote work statistics`
 button opening the statistics page, where the quarter history lives. An **ABOUT** section at the bottom
 names the build
 (`LogNotes <version>` from `CARGO_PKG_VERSION`), the platform from `Qt.platform.os`, a one-line description

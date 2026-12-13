@@ -50,7 +50,7 @@ CREATE UNIQUE INDEX page_journal_date ON page(journal_date) WHERE journal_date I
 
 CREATE TABLE journal_day (
   date TEXT PRIMARY KEY,                    -- 'YYYY-MM-DD'; a day may be marked before it is written
-  mode TEXT CHECK (mode IN ('remote', 'office'))  -- NULL = unclassified; no mode, no other column
+  mode TEXT CHECK (mode IN ('remote', 'office'))  -- NULL = no saved mode (effective office); no other column
 );
 
 CREATE TABLE block (
@@ -145,7 +145,7 @@ ever visible.
 | `set_favourite(page, bool)` | Stars or unstars a page. Outside the undo history. |
 | `record_visit(page)` | Records that a page was opened, by bumping a counter. Outside the undo history. |
 | `set_collapsed(block, bool)` | Persists fold state. Outside the undo history. |
-| `set_day_mode(date, Option<DayMode>)` | Sets a journal day's mode, or clears it to unclassified with `None` (which deletes the row). Validates the date, upserts `journal_day`, and never touches `page`. Outside the undo history, like the star; an import writes modes through the private `Action::SetDayMode` instead, so they undo with the import. |
+| `set_day_mode(date, Option<DayMode>)` | Sets a journal day's saved mode, or clears it to no saved mode with `None` (which deletes the row). Validates the date, upserts `journal_day`, and never touches `page`. Outside the undo history, like the star; an import writes modes through the private `Action::SetDayMode` instead, so they undo with the import. |
 | `apply_consolidation(request)` | Writes one project digest (brief, timeline, last-consolidated date) and its agent tasks as a single composite action. Refuses a journal day or a board as the target, and validates dates, self-links, duplicates, task provenance, and text size before writing. Returns the through date, source days, counts, and block ids. |
 | `create_board(name)` | Creates a page and its board with the empty document. The name of an existing board returns that board without a second row; the name of a plain page is refused with `PageExists`; a journal day with `BoardOnJournal`. A page never becomes a board, and a board page cannot hold blocks. Creation is outside undo, like page creation. |
 | `board_document(page)` | The stored Excalidraw document. A page without a board is `NotABoard`. |
@@ -173,10 +173,10 @@ mentions do not block. Journal days are never renamed or deleted.
 | `pages()` | Every page, ordered by `name_key` — the page switcher's list. Written journal days are included, because a date is a name a block can link to; a day nobody wrote has no row, and scrolling the column is what reaches it. |
 | `board_names()` | The named pages that have a `board` row, in `name_key` order — the New board dialog's page check and the sidebar/switcher type mark. One query, never a per-page loop. |
 | `references(page)` | `ReferenceRow`s: blocks that link this page (`ReferenceKind::Linked`, from `block_link`) followed by plain mentions (`Mention`, from `block_fts`, minus the blocks that already link, matched on whole words). Each row carries the block's own page name and journal date. |
-| `day(date)` | `JournalDay`: the day's blocks and its `mode` (`None` when unclassified), or an empty block list with no page id when the day was never written. |
-| `day_mode(date)` | The mode a journal day carries. A date with no `journal_day` row, or no mode, is unclassified (`None`). |
-| `remote_quarters(today)` | The fact: one `RemoteQuarter` per calendar quarter with written days up to `today`, newest first — `year`, `quarter`, `remote`, `office`, `unclassified`, `written`, `label()`, and a two-decimal `percent()` of remote over written (none when nothing was written; the three modes always sum to `written`). A written day is a journal page with at least one block whose content is not whitespace; a future day written ahead of time is written but planned, so it enters the fact only on its date. |
-| `remote_forecast(today)` | The current quarter's forecast over its known days — written days up to `today` plus future days in the quarter carrying a mode, each date once however much was written into it ahead: known `remote`/`office` counts, `planned_remote`/`planned_office` for the future part, `known`, a two-decimal `percent()` of remote over known, and `unclassified_remaining` calendar days from tomorrow to the quarter's end with planned days taken out (no weekdays or holidays assumed). |
+| `day(date)` | `JournalDay`: the day's blocks and its saved `mode` (`None` when no mode is saved; the effective mode is then office), or an empty block list with no page id when the day was never written. |
+| `day_mode(date)` | The saved mode a journal day carries. A date with no `journal_day` row, or no saved mode, is `None` (effective office). |
+| `remote_quarters(today)` | The fact: one `RemoteQuarter` per calendar quarter with written days up to `today`, newest first — `year`, `quarter`, `remote`, `office`, `written`, `label()`, and a two-decimal `percent()` of remote over written (none when nothing was written; remote plus office always equals `written`, because a written day with no saved mode counts as office). A written day is a journal page with at least one block whose content is not whitespace; a future day written ahead of time is written but planned, so it enters the fact only on its date. |
+| `remote_forecast(today)` | The current quarter's forecast over its known days — written days up to `today` plus future days in the quarter carrying a saved mode, each date once however much was written into it ahead: known `remote` count, known `office` count (explicit known office plus written days up to `today` with no saved mode, so `known` equals remote plus office), `planned_remote`/`planned_office` for the future part only (explicitly saved), `known`, a two-decimal `percent()` of remote over known, and `unmarked_remaining` calendar days from tomorrow to the quarter's end with planned days taken out (no weekdays or holidays assumed). |
 | `next_days(today, count)` | The `count` days from tomorrow, in date order, each `UpcomingDay { date, mode }` — the statistics page's planning list, assembled here and never filtered in QML. |
 | `pages_by_favourite()` | The starred pages, by name — the sidebar's Favourites. Journal days are never among them. |
 | `recent_pages(limit)` | Named pages ordered by `visit_order`, newest first — the sidebar's Recent. Ordering is exact because it is a counter, not a timestamp. |
@@ -255,10 +255,13 @@ The whole consolidation — digest, timeline, last-consolidated date, task creat
 composite undo action. Validation happens before the first write: named page only (never a journal day or a
 board), ISO through date not in the future, dated timeline entries, sourced tasks, no self-link, one digest
 section, and a bounded payload. No schema change backs any of this; the digest and tasks are ordinary blocks.
-Remote work is covered in the journal and export suites: tri-state counts per quarter, a future written day
-entering the fact on its date, forecast deduplication for a written-ahead day and for today, calendar-day
-remaining counts, the next-days list across a quarter boundary, and the Markdown round trip for done
-remote, done office, planned modes (written and unwritten), and the legacy `true`.
+Remote work is covered in the journal and export suites: effective-office counts per quarter (a written
+day with no saved mode counts as office, remote plus office equals written), a future written day
+entering the fact on its date, forecast deduplication for a written-ahead day and for today, the forecast
+split (written days without a saved mode are effective office in the known office count, while a future
+day without a saved mode is unmarked and adds to neither `known` nor `planned_office`), calendar-day
+remaining unmarked counts, the next-days list across a quarter boundary, and the Markdown round trip for
+done remote, done office, planned modes (written and unwritten), and the legacy `true`.
 
 ## Derived link state
 
@@ -380,11 +383,12 @@ step.
 A marked journal day writes its mode as the first line of its file, before the bullets, in the one
 `remote-work::` property: done remote as `remote-work:: true` (the spelling older builds wrote), done
 office as `office`, and a future day's mode with a ` planned` suffix (`remote planned`, `office planned`),
-judged against the export day. An unclassified day carries no such line, and a day with a mode but no page
-row — a plan never written — exports as a property-only file so the plan travels. The reader looks for the
-property before the block parser and accepts `true` or `remote` (each with or without ` planned`) as
+judged against the export day. A day with no saved mode carries no such line, and a day with a saved mode
+but no page row — a plan never written — exports as a property-only file so the plan travels. The reader
+looks for the property before the block parser and accepts `true` or `remote` (each with or without
+` planned`) as
 remote and `office` (likewise) as office, mapping both onto the one mode for the file's date; a file
-without it imports as unclassified. The mode is applied through `Action::SetDayMode` in the same
+without it imports as no saved mode. The mode is applied through `Action::SetDayMode` in the same
 transaction and the same undo step as the day's blocks.
 
 The round trip is tested as one test rather than as two halves: a graph with a marker, a schedule, a nested

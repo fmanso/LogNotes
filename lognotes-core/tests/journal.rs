@@ -548,7 +548,7 @@ fn quarter_at(store: &Store, year: i32, quarter: u8, today: &str) -> Option<Remo
 
 // Scenario: remote-work / A journal day carries a day mode / Mark a day
 // Scenario: remote-work / A journal day carries a day mode / Mark a day office
-// Scenario: remote-work / A journal day carries a day mode / Unmark a day
+// Scenario: remote-work / A journal day carries a day mode / Toggle a day
 #[test]
 fn marking_a_day_stays_outside_undo_and_writes_no_page() {
     let mut store = store();
@@ -589,7 +589,7 @@ fn marking_a_day_stays_outside_undo_and_writes_no_page() {
     assert_eq!(
         store.day_mode("2026-04-13").expect("the mode"),
         None,
-        "cleared is unclassified, not office"
+        "cleared is no saved mode"
     );
     assert!(
         store
@@ -666,16 +666,13 @@ fn two_remote_days_of_three_round_to_two_decimals() {
         .expect("a mark");
 
     let q1 = quarter(&store, 2026, 1).expect("Q1");
-    assert_eq!(
-        (q1.remote, q1.office, q1.unclassified, q1.written),
-        (2, 0, 1, 3)
-    );
+    assert_eq!((q1.remote, q1.office, q1.written), (2, 1, 3));
     assert_eq!(q1.percent().as_deref(), Some("66.67"));
 }
 
-// Scenario: remote-work / The remote share is per calendar quarter / Unclassified written days are not remote
+// Scenario: remote-work / The remote share is per calendar quarter / Written days without a mode are not remote
 #[test]
-fn unclassified_written_days_count_as_not_remote() {
+fn written_days_without_a_mode_count_as_office_not_remote() {
     let mut store = store();
     for date in ["2026-04-01", "2026-05-02", "2026-06-03"] {
         written(&mut store, date, "worked");
@@ -685,7 +682,7 @@ fn unclassified_written_days_count_as_not_remote() {
         .expect("a mark");
 
     let q2 = quarter(&store, 2026, 2).expect("Q2");
-    assert_eq!((q2.remote, q2.unclassified, q2.written), (1, 2, 3));
+    assert_eq!((q2.remote, q2.office, q2.written), (1, 2, 3));
     assert_eq!(q2.percent().as_deref(), Some("33.33"));
 }
 
@@ -697,7 +694,6 @@ fn a_quarter_with_no_written_days_has_no_percentage() {
         quarter: 4,
         remote: 0,
         office: 0,
-        unclassified: 0,
         written: 0,
     };
     assert_eq!(q.label(), "Q4 2026");
@@ -727,7 +723,7 @@ fn quarters_with_written_days_come_newest_first() {
     assert_eq!(history[0].percent().as_deref(), Some("100.00"));
 }
 
-// Scenario: remote-work / Only written days count / Unclassified written days count as unclassified
+// Scenario: remote-work / Only written days count / Written days without a mode count as office
 #[test]
 fn a_quarter_splits_its_written_days_by_mode() {
     let mut store = store();
@@ -743,14 +739,14 @@ fn a_quarter_splits_its_written_days_by_mode() {
 
     let q2 = quarter(&store, 2026, 2).expect("Q2");
     assert_eq!(
-        (q2.remote, q2.office, q2.unclassified, q2.written),
-        (1, 1, 1, 3),
-        "office is shown as office, unclassified as unclassified, neither is remote"
+        (q2.remote, q2.office, q2.written),
+        (1, 2, 3),
+        "explicit office is office, and the written day with no saved mode counts as office too"
     );
     assert_eq!(
-        q2.remote + q2.office + q2.unclassified,
+        q2.remote + q2.office,
         q2.written,
-        "the three modes are the whole written count"
+        "the two effective modes are the whole written count"
     );
     assert_eq!(q2.percent().as_deref(), Some("33.33"));
 }
@@ -835,9 +831,49 @@ fn the_forecast_counts_each_known_day_once() {
     );
 }
 
-// Scenario: remote-work / The current quarter has a forecast / Remaining unclassified days are calendar days
+// Scenario: remote-work / The current quarter has a forecast / Forecast percent is over known days
+// Scenario: remote-work / The current quarter has a forecast / A future day without a mode is office by default but unmarked
 #[test]
-fn remaining_unclassified_days_are_the_calendar_left_in_the_quarter() {
+fn written_days_without_a_mode_are_effective_office_in_the_forecast() {
+    let mut store = store();
+    // Up to today (2026-04-10): 3 remote, 1 explicit office, and today written with no saved mode.
+    for date in ["2026-04-06", "2026-04-07", "2026-04-08"] {
+        written(&mut store, date, "worked");
+        store
+            .set_day_mode(date, Some(DayMode::Remote))
+            .expect("a mark");
+    }
+    written(&mut store, "2026-04-09", "worked");
+    store
+        .set_day_mode("2026-04-09", Some(DayMode::Office))
+        .expect("a mark");
+    written(&mut store, "2026-04-10", "today, unmarked");
+    // Future days with no saved mode — one written ahead, one untouched — are effective office by
+    // default but unmarked: they add to neither `known` nor `planned_office`.
+    written(&mut store, "2026-04-11", "written ahead, unmarked");
+
+    let forecast = store.remote_forecast("2026-04-10").expect("the forecast");
+    assert_eq!(
+        (forecast.remote, forecast.office, forecast.known),
+        (3, 2, 5),
+        "office is the explicit office day plus today's written day with no saved mode"
+    );
+    assert_eq!(
+        forecast.remote + forecast.office,
+        forecast.known,
+        "known is remote plus office"
+    );
+    assert_eq!(
+        (forecast.planned_remote, forecast.planned_office),
+        (0, 0),
+        "a future day with no saved mode is not planned office until explicitly marked"
+    );
+    assert_eq!(forecast.percent().as_deref(), Some("60.00"));
+}
+
+// Scenario: remote-work / The current quarter has a forecast / Remaining unmarked days are calendar days
+#[test]
+fn remaining_unmarked_days_are_the_calendar_left_in_the_quarter() {
     let mut store = store();
     // 2026-03-22 is 9 calendar days before Q1 ends on 2026-03-31.
     store
@@ -856,7 +892,7 @@ fn remaining_unclassified_days_are_the_calendar_left_in_the_quarter() {
 
     let forecast = store.remote_forecast("2026-03-22").expect("the forecast");
     assert_eq!(
-        forecast.unclassified_remaining, 6,
+        forecast.unmarked_remaining, 6,
         "Mar 23–31 is 9 calendar days, weekends included, minus the 3 planned"
     );
     assert_eq!(
@@ -866,7 +902,7 @@ fn remaining_unclassified_days_are_the_calendar_left_in_the_quarter() {
     );
 
     let at_quarter_end = store.remote_forecast("2026-03-31").expect("the forecast");
-    assert_eq!(at_quarter_end.unclassified_remaining, 0);
+    assert_eq!(at_quarter_end.unmarked_remaining, 0);
     assert_eq!(
         at_quarter_end.planned_remote, 0,
         "on the last day nothing in the quarter is future any more"
@@ -889,7 +925,7 @@ fn the_next_days_carry_their_modes_across_a_quarter_boundary() {
     assert_eq!(days[0].date, "2026-12-31");
     assert_eq!(days[0].mode, Some(DayMode::Office));
     assert_eq!(days[1].date, "2027-01-01");
-    assert_eq!(days[1].mode, None, "no mode planned is unclassified");
+    assert_eq!(days[1].mode, None, "no mode planned is no saved mode");
     assert_eq!(days[13].date, "2027-01-13");
     assert_eq!(days[13].mode, None);
     let last = store.next_days("2026-12-31", 14).expect("from the 31st");

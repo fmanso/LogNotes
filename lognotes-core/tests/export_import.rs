@@ -584,7 +584,7 @@ fn a_done_office_day_exports_office_and_comes_back_office() {
     assert_eq!(
         fresh.day_mode("2000-01-05").expect("the mode"),
         Some(DayMode::Office),
-        "office comes back as office, not as unclassified"
+        "office comes back as office, not as no saved mode"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -638,10 +638,10 @@ fn planned_future_days_export_their_plans_and_come_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is unclassified
-// Scenario: markdown-portability / Remote days travel in the Markdown / Export an unclassified day
+// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is no saved mode
+// Scenario: markdown-portability / Remote days travel in the Markdown / Export a day with no saved mode
 #[test]
-fn a_journal_file_without_the_marker_imports_as_unclassified() {
+fn a_journal_file_without_the_marker_imports_as_no_saved_mode() {
     let dir = temp("lognotes-remote-absent");
     std::fs::create_dir_all(dir.join("journals")).expect("journals");
     std::fs::write(dir.join("journals/2000_01_04.md"), "- a plain day\n").expect("a day");
@@ -655,13 +655,13 @@ fn a_journal_file_without_the_marker_imports_as_unclassified() {
     assert_eq!(
         store.day_mode("2000-01-04").expect("the mode"),
         None,
-        "a file without the marker wins and clears the mode to unclassified"
+        "a file without the marker wins and clears the mode to no saved mode"
     );
     export_markdown(&store, &dir).expect("an export");
     let text = std::fs::read_to_string(dir.join("journals/2000_01_04.md")).expect("the file");
     assert!(
         !text.contains("remote-work"),
-        "an unclassified day's file carries no remote-work line: {text:?}"
+        "a day with no saved mode carries no remote-work line: {text:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

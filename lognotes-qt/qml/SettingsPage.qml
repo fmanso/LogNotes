@@ -562,9 +562,9 @@ function saveEditor() {
                         const share = current.percent ? current.percent + "%"
                                                       : qsTr("no written days")
                         return current.label + " \u00b7 " + share + " \u00b7 "
-                               + qsTr("%1 remote, %2 office, %3 unclassified of %4 written days")
+                               + qsTr("%1 remote, %2 office of %3 written days")
                                  .arg(current.remote).arg(current.office)
-                                 .arg(current.unclassified).arg(current.written)
+                                 .arg(current.written)
                     }
                     color: theme.textMuted
                     font.pixelSize: theme.scaled(12)

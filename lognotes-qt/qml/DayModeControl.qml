@@ -2,17 +2,22 @@ import QtQuick
 import QtQuick.Controls
 
 // The segmented Remote | Office control one day gets — in a journal heading, on a day page, and
-// beside each of the statistics page's next fourteen days. Two pills for one tri-state: clicking
-// the active pill clears the day back to unclassified. A pill's width is fixed and its check has
-// space reserved whether it shows or not, so becoming active (bold text included) never grows it.
+// beside each of the statistics page's next fourteen days. Two pills for a binary toggle over the
+// saved mode: the effective mode is office unless the saved mode is remote, so the Office pill is
+// active by default when no mode is saved. Clicking the active Remote pill sets explicit office;
+// clicking the active Office pill makes office explicit when no mode is saved, and is a no-op when
+// office is already saved. A pill's width is fixed and its check has space reserved whether it
+// shows or not, so becoming active (bold text included) never grows it.
 Item {
     id: control
     property var host
     property var journal
     property Theme theme
-    // The ISO date this control marks, and its current mode: "", "remote", or "office".
+    // The ISO date this control marks, and its saved mode: "", "remote", or "office".
     property string dayDate: ""
     property string mode: ""
+    // The one effective-mode rule: office unless a saved remote mode exists.
+    readonly property string effectiveMode: mode === "remote" ? "remote" : "office"
     property string remoteName: "dayModeRemote"
     property string officeName: "dayModeOffice"
 
@@ -37,14 +42,20 @@ Item {
         Accessible.name: pillActive
                          ? (pillMode === "remote"
                             ? qsTr("Remote selected for %1").arg(control.dayDate)
-                            : qsTr("Office selected for %1").arg(control.dayDate))
+                            : control.mode === ""
+                              ? qsTr("Office selected (default) for %1").arg(control.dayDate)
+                              : qsTr("Office selected for %1").arg(control.dayDate))
                          : (pillMode === "remote"
                             ? qsTr("Remote not selected for %1").arg(control.dayDate)
                             : qsTr("Office not selected for %1").arg(control.dayDate))
 
         function activate() {
+            const target = pillActive && pillMode === "remote" ? "office" : pillMode
+            if (target === control.mode) {
+                return
+            }
             host.rebuilding = true
-            journal.set_day_mode(control.dayDate, pillActive ? "" : pillMode)
+            journal.set_day_mode(control.dayDate, target)
         }
 
         Keys.onPressed: (event) => {
@@ -109,7 +120,7 @@ Item {
         pillMode: "remote"
         pillName: control.remoteName
         pillText: qsTr("Remote")
-        pillActive: control.mode === "remote"
+        pillActive: control.effectiveMode === pillMode
     }
 
     DayPill {
@@ -118,6 +129,6 @@ Item {
         pillMode: "office"
         pillName: control.officeName
         pillText: qsTr("Office")
-        pillActive: control.mode === "office"
+        pillActive: control.effectiveMode === pillMode
     }
 }
