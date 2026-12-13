@@ -1,20 +1,21 @@
 # remote-work Specification
 
 ## Purpose
-Records, for each journal day, whether it was worked remotely, in the office, or is unclassified — including
-days still in the future, which are planned rather than done — and reports the remote and office shares per
-calendar quarter, so a person can see the worked pattern and plan the rest of the quarter without keeping a
-separate log.
+Records, for each journal day, whether it was worked remotely or in the office — the office by default when
+no remote mode is saved — including days still in the future, which are planned rather than done — and reports
+the remote and office shares per calendar quarter, so a person can see the worked pattern and plan the rest of
+the quarter without keeping a separate log.
 
 ## Requirements
 
 ### Requirement: A journal day carries a day mode
 
-A journal day SHALL have one mode: unclassified, remote, or office. There SHALL be no separate planned and
-done fields: the date interprets the one mode, so a future day's mode is planned and a past or today's day's
-mode is done. A day with no mode SHALL be unclassified, which is not office: a written unclassified day
-counts in a share's denominator and not its numerator, and statistics show it as unclassified. The mode
-SHALL persist immediately and a manual marking SHALL NOT add an app undo step.
+A journal day SHALL have a saved mode: remote, office, or no saved mode. Its effective mode SHALL be office
+unless a saved remote mode exists, so a written day with no saved mode counts as office: it counts in a
+share's denominator and, as office, in statistics beside the explicitly marked office days. There SHALL be no
+separate planned and done fields: the date interprets the saved mode, so a future day's saved mode is planned
+and a past or today's day's saved mode is done. The saved mode SHALL persist immediately and a manual marking
+SHALL NOT add an app undo step.
 
 #### Scenario: Mark a day
 
@@ -26,11 +27,11 @@ SHALL persist immediately and a manual marking SHALL NOT add an app undo step.
 - **WHEN** the user marks a journal day office
 - **THEN** the day is office, the summary changes, and `Ctrl+Z` leaves the mode set
 
-#### Scenario: Unmark a day
+#### Scenario: Toggle a day
 
-- **WHEN** the user clears a marked day's mode, by clicking its active pill again or by cycling back to
-  unclassified
-- **THEN** the day is unclassified and the summary changes
+- **WHEN** the user toggles a day's mode, by clicking a pill or by the keyboard toggle
+- **THEN** a saved remote day becomes explicitly office, and a day with no saved mode or a saved office day
+  becomes remote, and the summary changes
 
 #### Scenario: The date interprets the mode
 
@@ -46,10 +47,15 @@ SHALL persist immediately and a manual marking SHALL NOT add an app undo step.
 ### Requirement: The mode is set from the journal and the day page
 
 The journal's day heading and the day page's header SHALL each offer the same segmented Remote | Office
-control, and both SHALL write the same day mode. The control SHALL be two pills: an inactive pill is muted
-text with no box until hover or focus, and the active pill shows the accent background and border, bold
-text, and a check whose space is always reserved, so a pill never grows when it becomes active. Each pill's
-accessible name SHALL carry its state in words.
+control, and both SHALL write the same saved mode. The effective rule SHALL live in one place in the control:
+the Office pill is active if and only if the saved mode is not remote, so office is selected by default when
+no mode is saved, and that default office is announced as selected. Clicking an inactive pill SHALL select
+that mode; clicking the active Remote pill SHALL set explicit office; clicking the active Office pill with no
+saved mode SHALL make office explicit; clicking the active Office pill with a saved office mode SHALL be a
+no-op. The control SHALL be two pills: an inactive pill is muted text with no box until hover or focus, and
+the active pill shows the accent background and border, bold text, and a check whose space is always
+reserved, so a pill never grows when it becomes active. Each pill's accessible name SHALL carry its state in
+words.
 
 #### Scenario: From the journal heading
 
@@ -66,10 +72,11 @@ accessible name SHALL carry its state in words.
 - **WHEN** the user marks a day that has no blocks
 - **THEN** the mode is stored, but the day does not count in the fact until it has a block
 
-#### Scenario: Clicking the active pill clears the day
+#### Scenario: Clicking the active pill makes office explicit
 
-- **WHEN** the user clicks the already active pill on a marked day
-- **THEN** the day returns to unclassified
+- **WHEN** the user clicks the already active pill on a day
+- **THEN** an active Remote becomes explicitly office, an active Office with no saved mode becomes
+  explicitly office, and an active Office already saved as office does not change
 
 ### Requirement: Only written days count
 
@@ -97,18 +104,19 @@ however much has been written ahead into it, SHALL NOT be in the fact until its 
 - **WHEN** tomorrow's day already has a block with text and is marked remote
 - **THEN** today's fact for its quarter does not yet include it, and it enters the fact on its date
 
-#### Scenario: Unclassified written days count as unclassified
+#### Scenario: Written days without a mode count as office
 
-- **WHEN** a quarter has one remote day and one written day with no mode
-- **THEN** the written count is 2, the remote count is 1, the unclassified count is 1, and the percentage
-  is `50.00%`
+- **WHEN** a quarter has one remote day and one written day with no saved mode
+- **THEN** the written count is 2, the remote count is 1, the office count is 1, and the percentage is
+  `50.00%`
 
 ### Requirement: The remote share is per calendar quarter
 
 The app SHALL compute, for each calendar quarter — January–March, April–June, July–September,
-October–December — the written remote days, office days, and unclassified days up to today, beside the
-written total. The percentage SHALL be remote divided by written, shown with two decimals. A quarter with
-no written days up to today SHALL show no percentage and SHALL be omitted from the fact history.
+October–December — the written remote days and office days up to today, beside the written total: a written
+day with no saved mode counts as office, so remote plus office is the written total. The percentage SHALL be
+remote divided by written, shown with two decimals. A quarter with no written days up to today SHALL show no
+percentage and SHALL be omitted from the fact history.
 
 #### Scenario: Quarter boundaries
 
@@ -120,9 +128,9 @@ no written days up to today SHALL show no percentage and SHALL be omitted from t
 - **WHEN** a quarter has 2 remote days out of 3 written days
 - **THEN** the percentage is `66.67%`
 
-#### Scenario: Unclassified written days are not remote
+#### Scenario: Written days without a mode are not remote
 
-- **WHEN** a quarter has one remote day and two unclassified written days
+- **WHEN** a quarter has one remote day and two written days with no saved mode
 - **THEN** the percentage is `33.33%`
 
 #### Scenario: No written days
@@ -158,7 +166,7 @@ a page or a board.
 
 - **WHEN** the current quarter has future days marked remote and none marked office
 - **THEN** the strip shows the fact and `+N remote planned` for that count, and no segment when no future
-  day in the quarter has a mode
+  day in the quarter has a saved mode
 
 ### Requirement: Settings points to the statistics page
 
@@ -168,8 +176,8 @@ NOT list the quarter history as text: the history lives on the statistics page.
 #### Scenario: Current quarter line
 
 - **WHEN** Settings is open in a quarter with written days
-- **THEN** the REMOTE WORK section shows the current quarter's label, percentage, and remote, office, and
-  unclassified counts, and the button
+- **THEN** the REMOTE WORK section shows the current quarter's label, percentage, and remote and office
+  counts, and the button
 
 #### Scenario: The button opens the statistics page
 
@@ -179,12 +187,16 @@ NOT list the quarter history as text: the history lives on the statistics page.
 ### Requirement: The current quarter has a forecast
 
 For the quarter containing today, the app SHALL compute a forecast over the known days: every written day
-up to today, plus every future day in the quarter that has a mode, each calendar date counted once however
-much has been written into it ahead of time. The forecast SHALL give the known remote and office counts, the
-planned remote and office counts still to come, and a percentage that is known remote divided by all known
-days, shown with two decimals and labelled in the UI as the remote share of known days. It SHALL also give
-the remaining unclassified days in the quarter, counted as calendar days from tomorrow to the quarter's end
-with planned days taken out, assuming no weekdays, weekends, or holidays. Past quarters carry fact only.
+up to today, plus every future day in the quarter that has a saved mode, each calendar date counted once
+however much has been written into it ahead of time. The forecast's office count SHALL be the explicitly
+known office days plus the written days up to today with no saved mode (their effective office), so known
+remote plus office is the known total; `plannedOffice` SHALL count only future days explicitly saved as
+office, and `unmarked_remaining` SHALL count only future days with no saved mode. The forecast SHALL give
+the known remote and office counts, the planned remote and office counts still to come, and a percentage
+that is known remote divided by all known days, shown with two decimals and labelled in the UI as the remote
+share of known days. It SHALL also give the remaining unmarked days in the quarter, counted as calendar
+days from tomorrow to the quarter's end with planned days taken out, assuming no weekdays, weekends, or
+holidays. Past quarters carry fact only.
 
 #### Scenario: A written-ahead future day is counted once
 
@@ -197,15 +209,23 @@ with planned days taken out, assuming no weekdays, weekends, or holidays. Past q
 - **WHEN** today has a block with text and is marked remote
 - **THEN** today is one known remote day in the forecast and one written remote day in the fact
 
-#### Scenario: Remaining unclassified days are calendar days
+#### Scenario: Remaining unmarked days are calendar days
 
-- **WHEN** today is 10 days before the quarter's end and 3 future days in the quarter have a mode
-- **THEN** the remaining unclassified count is 7 calendar days, labelled as counted as calendar days
+- **WHEN** today is 10 days before the quarter's end and 3 future days in the quarter have a saved mode
+- **THEN** the remaining unmarked count is 7 calendar days, labelled as counted as calendar days
 
 #### Scenario: Forecast percent is over known days
 
-- **WHEN** the known set has 3 remote days, 1 office day, and 1 written unclassified day up to today
-- **THEN** the forecast percentage is `60.00%`, over the 5 known days
+- **WHEN** the known set has 3 remote days, 1 explicitly office day, and 1 written day up to today with no
+  saved mode
+- **THEN** the forecast office count is 2, the known count is 5, and the forecast percentage is `60.00%`,
+  over the 5 known days
+
+#### Scenario: A future day without a mode is office by default but unmarked
+
+- **WHEN** a future day in the current quarter has no saved mode
+- **THEN** its effective mode is office, but it does not add to `known`, to `plannedOffice`, or to the
+  planned segment of the journal strip until it is explicitly marked
 
 ### Requirement: The next fourteen days can be planned
 
@@ -216,7 +236,8 @@ segmented Remote | Office control as a day heading, so a future day can be plann
 #### Scenario: Next days carry their mode
 
 - **WHEN** tomorrow is marked office and the day after has no mode
-- **THEN** the next-days list gives tomorrow as office and the day after as unclassified, in that order
+- **THEN** the next-days list gives tomorrow as office and the day after with no saved mode (office by
+  default, unmarked for planning), in that order
 
 #### Scenario: Planning from the statistics list
 
@@ -226,8 +247,8 @@ segmented Remote | Office control as a day heading, so a future day can be plann
 ### Requirement: The statistics page shows the quarter picture
 
 A non-modal statistics page SHALL open over the column, in Settings style, with the header `Remote work`.
-It SHALL show the current quarter's hero — the large fact percentage, the remote, office, and unclassified
-written counts, and a bar — then the forecast block, then the next fourteen days, then a quarters table with
+It SHALL show the current quarter's hero — the large fact percentage, the remote and office written counts,
+and a bar — then the forecast block, then the next fourteen days, then a quarters table with
 each quarter's fact percentage, counts, and inline bar, the current quarter's row highlighted, newest
 first, and a cumulative total over every fact quarter. A footnote SHALL say that only written days count
 toward the fact. `Esc` SHALL close the page and return focus to where it came from.
@@ -259,43 +280,43 @@ toward the fact. `Esc` SHALL close the page and return focus to where it came fr
 - **WHEN** the statistics page is open and the user presses `Esc`
 - **THEN** the page closes and focus is back where it was before it opened
 
-### Requirement: The keyboard cycles the day in view
+### Requirement: The keyboard toggles the day in view
 
-`Ctrl+Shift+R` SHALL cycle the day in view — unclassified to remote to office to unclassified — where the
-day in view is the day of the block that holds the caret, the day of the current block row in the journal
-when no editor is focused, or the open day on a day page. A successful cycle SHALL announce the result in
-the note line as `<date> remote`, `<date> office`, or `<date> unclassified`, with ` (planned)` added when
-the date is in the future; marking a day with no text blocks SHALL add ` — will count once the day has
-notes`. Where no day is in view (a board, a named page, Settings, the statistics page, or the search
-results) it SHALL change no mode and SHALL say so in the note line, without showing the error pane. This
-does not apply where the embedded board canvas holds keyboard focus and its web content takes the key, nor
-while a modal dialog is open: in those cases the documented board-canvas limitation governs, no mode
-changes, and the note line need not answer.
+`Ctrl+Shift+R` SHALL toggle the day in view between remote and office over its saved mode — a saved remote
+becomes explicitly office, and no saved mode or a saved office becomes remote — where the day in view is the
+day of the block that holds the caret, the day of the current block row in the journal when no editor is
+focused, or the open day on a day page. A successful toggle SHALL announce the result in the note line as
+`<date> remote` or `<date> office`, with ` (planned)` added when the date is in the future; marking a day
+with no text blocks SHALL add ` — will count once the day has notes`. Where no day is in view (a board, a
+named page, Settings, the statistics page, or the search results) it SHALL change no saved mode and SHALL
+say so in the note line, without showing the error pane. This does not apply where the embedded board canvas
+holds keyboard focus and its web content takes the key, nor while a modal dialog is open: in those cases the
+documented board-canvas limitation governs, no mode changes, and the note line need not answer.
 
 #### Scenario: From a block in the journal
 
 - **WHEN** the caret is in a block and the user presses `Ctrl+Shift+R`
-- **THEN** that block's day cycles to its next mode
+- **THEN** that block's day toggles between remote and office
 
 #### Scenario: From a day page
 
 - **WHEN** the user presses `Ctrl+Shift+R` while a day page is open
-- **THEN** that day cycles to its next mode
+- **THEN** that day toggles between remote and office
 
 #### Scenario: From the journal without an editor
 
 - **WHEN** no editor is focused in the journal, the current block row belongs to a day, and the user
   presses `Ctrl+Shift+R`
-- **THEN** that day cycles to its next mode
+- **THEN** that day toggles between remote and office
 
-#### Scenario: Cycle announces the result
+#### Scenario: Toggle announces the result
 
-- **WHEN** the user cycles a future day to remote from its block
+- **WHEN** the user toggles a future day to remote from its block
 - **THEN** the note line announces `<date> remote (planned)`
 
 #### Scenario: An empty day announces it will count once written
 
-- **WHEN** the user cycles an unwritten future day to remote
+- **WHEN** the user toggles an unwritten future day to remote
 - **THEN** the note line announces the remote planned result and that it will count once the day has notes
 
 #### Scenario: Refusal in Settings

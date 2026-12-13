@@ -548,7 +548,7 @@ fn quarter_at(store: &Store, year: i32, quarter: u8, today: &str) -> Option<Remo
 
 // Scenario: remote-work / A journal day carries a day mode / Mark a day
 // Scenario: remote-work / A journal day carries a day mode / Mark a day office
-// Scenario: remote-work / A journal day carries a day mode / Unmark a day
+// Scenario: remote-work / A journal day carries a day mode / Toggle a day
 #[test]
 fn marking_a_day_stays_outside_undo_and_writes_no_page() {
     let mut store = store();
@@ -673,7 +673,7 @@ fn two_remote_days_of_three_round_to_two_decimals() {
     assert_eq!(q1.percent().as_deref(), Some("66.67"));
 }
 
-// Scenario: remote-work / The remote share is per calendar quarter / Unclassified written days are not remote
+// Scenario: remote-work / The remote share is per calendar quarter / Written days without a mode are not remote
 #[test]
 fn unclassified_written_days_count_as_not_remote() {
     let mut store = store();
@@ -727,7 +727,7 @@ fn quarters_with_written_days_come_newest_first() {
     assert_eq!(history[0].percent().as_deref(), Some("100.00"));
 }
 
-// Scenario: remote-work / Only written days count / Unclassified written days count as unclassified
+// Scenario: remote-work / Only written days count / Written days without a mode count as office
 #[test]
 fn a_quarter_splits_its_written_days_by_mode() {
     let mut store = store();
@@ -835,7 +835,7 @@ fn the_forecast_counts_each_known_day_once() {
     );
 }
 
-// Scenario: remote-work / The current quarter has a forecast / Remaining unclassified days are calendar days
+// Scenario: remote-work / The current quarter has a forecast / Remaining unmarked days are calendar days
 #[test]
 fn remaining_unclassified_days_are_the_calendar_left_in_the_quarter() {
     let mut store = store();

@@ -638,8 +638,8 @@ fn planned_future_days_export_their_plans_and_come_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is unclassified
-// Scenario: markdown-portability / Remote days travel in the Markdown / Export an unclassified day
+// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is no saved mode
+// Scenario: markdown-portability / Remote days travel in the Markdown / Export a day with no saved mode
 #[test]
 fn a_journal_file_without_the_marker_imports_as_unclassified() {
     let dir = temp("lognotes-remote-absent");

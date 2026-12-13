@@ -101,11 +101,12 @@ The app SHALL report how many pages, days, and blocks an import or export moved.
 Export SHALL write the day mode as the first line of a journal day's file, before its bullets, in one
 `remote-work::` property: a done remote day (today or earlier) as `remote-work:: true`, a done office day
 as `remote-work:: office`, a planned future remote day as `remote-work:: remote planned`, and a planned
-future office day as `remote-work:: office planned`. An unclassified day's file SHALL carry no such line.
+future office day as `remote-work:: office planned`. A day with no saved mode's file SHALL carry no such line.
 A day with a mode but no page row — a planned day never written — SHALL export as a property-only file, so
 the plan survives the round trip. Import SHALL read that line before the block parser runs and SHALL accept
 `true`, `remote`, and `office`, each with or without a trailing ` planned`, mapping them onto the one mode
-for the file's date; a file without the line SHALL import as unclassified. The mode SHALL be applied in the
+for the file's date; a file without the line SHALL import as no saved mode (office by default; unmarked for
+forecast purposes). The mode SHALL be applied in the
 same transaction and undo step as the day's blocks.
 
 #### Scenario: Export a remote day
@@ -123,9 +124,9 @@ same transaction and undo step as the day's blocks.
 - **WHEN** a future day is marked remote, written or not, and the graph is exported
 - **THEN** `journals/YYYY_MM_DD.md` starts with `remote-work:: remote planned`
 
-#### Scenario: Export an unclassified day
+#### Scenario: Export a day with no saved mode
 
-- **WHEN** a journal day is unclassified
+- **WHEN** a journal day has no saved mode
 - **THEN** its file carries no `remote-work` line
 
 #### Scenario: Import a remote day
@@ -148,10 +149,10 @@ same transaction and undo step as the day's blocks.
 - **WHEN** a folder written by an older build starts a journal file with `remote-work:: true`
 - **THEN** the day imports as remote, exactly as a planned or done remote day does
 
-#### Scenario: An absent property is unclassified
+#### Scenario: An absent property is no saved mode
 
 - **WHEN** a journal file has no `remote-work` line
-- **THEN** the day imports as unclassified
+- **THEN** the day imports as no saved mode (office by default; unmarked for forecast purposes)
 
 #### Scenario: One undo
 
