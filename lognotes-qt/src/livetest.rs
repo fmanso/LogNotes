@@ -4788,9 +4788,9 @@ pub fn run() -> ! {
                     entry.written
                 )
             }
-            None => format!(
-                "{quarter_label} · no written days · 0 remote, 0 office of 0 written days"
-            ),
+            None => {
+                format!("{quarter_label} · no written days · 0 remote, 0 office of 0 written days")
+            }
         }
     };
     // Scenario: remote-work / Settings points to the statistics page / Current quarter line
