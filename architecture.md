@@ -134,12 +134,16 @@ with indentation instead of recursing.
 blocks, then the scheduled section, then linked references. Core supplies the scheduled blocks — a query,
 not a view concern — so the same list can later appear elsewhere without reimplementing the rule.
 
-**Remote work is a date-keyed mode, not a page column.** `journal_day(date, mode)` carries a day's one
-mode — remote, office, or unclassified (no mode) — so a day can be planned or marked before it has notes
-and marking it never creates the page row a note would. There is no separate planned field: the date
-interprets the mode, future meaning planned and past-or-today meaning done. The fact and the forecast are
-computed once in core over calendar quarters: the fact counts written days up to today, the forecast the
-known days (written up to today plus future days with a mode, each date once); the journal strip, the
+**Remote work is a date-keyed mode, not a page column.** `journal_day(date, mode)` carries a day's saved
+mode — remote, office, or no saved mode — so a day can be planned or marked before it has notes and
+marking it never creates the page row a note would. The effective mode is office unless a saved remote mode
+exists: there is no unclassified bucket in any count. There is no separate planned field: the date
+interprets the saved mode, future meaning planned and past-or-today meaning done. The fact and the forecast
+are computed once in core over calendar quarters: the fact counts written days up to today (those with no
+saved mode count as office, so remote plus office is the written total), and the forecast counts the known
+days (written up to today, where the office count includes those written days with no saved mode as
+effective office, plus future days with a saved mode, each date once; its planned counts and remaining
+unmarked days stay future-only and explicit, and known is remote plus office); the journal strip, the
 statistics page, and Settings read the same snapshot values, with two decimals and no percentage when
 nothing was written. The manual mark stays outside app undo; an import's modes travel in the Markdown
 (`remote-work:: true`/`office`, with `planned` for a future day) and undo with the blocks.

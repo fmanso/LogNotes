@@ -989,32 +989,28 @@ ApplicationWindow {
         }
     }
 
-    // The cycle order lives here because the keyboard is its only traveller: unclassified, then
-    // remote, then office, then back to unclassified.
+    // The toggle lives here because the keyboard is its only traveller: a saved remote becomes
+    // explicit office, and no saved mode or a saved office becomes remote.
     function nextDayMode(current) {
-        if (current === "") {
-            return "remote"
-        }
-        return current === "remote" ? "office" : ""
+        return current === "remote" ? "office" : "remote"
     }
 
-    // The result of a cycle, announced where a refusal already speaks. A future date is planned, so
-    // it says so; a day with no text blocks does not count yet, so it says when it will.
+    // The result of a toggle, announced where a refusal already speaks. A future date is planned,
+    // so it says so; a day with no text blocks does not count yet, so it says when it will.
     function announceDayMode(date, mode, written) {
         let text = mode === "remote" ? qsTr("%1 remote").arg(date)
-                   : mode === "office" ? qsTr("%1 office").arg(date)
-                                       : qsTr("%1 unclassified").arg(date)
+                                     : qsTr("%1 office").arg(date)
         const today = Qt.formatDate(new Date(), "yyyy-MM-dd")
         if (date > today) {
             text += qsTr(" (planned)")
         }
-        if (!written && mode !== "") {
+        if (!written) {
             text += qsTr(" \u2014 will count once the day has notes")
         }
         journal.show_note(text)
     }
 
-    function cycleRemoteDay() {
+    function toggleRemoteDay() {
         if (root.modalDialogOpen() || !root.claimShortcutAction()) {
             return
         }
@@ -1175,7 +1171,7 @@ ApplicationWindow {
     Shortcut {
         sequences: ["Ctrl+Shift+R"]
         context: Shortcut.WindowShortcut
-        onActivated: root.cycleRemoteDay()
+        onActivated: root.toggleRemoteDay()
     }
 
     // Escape closes the statistics page from anywhere inside it. The page's own key handler only

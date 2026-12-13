@@ -108,9 +108,9 @@ Rectangle {
                 Label {
                     objectName: "remoteStatsCounts"
                     text: statsPage.current
-                          ? qsTr("%1 remote \u00b7 %2 office \u00b7 %3 unclassified \u00b7 %4 written days")
+                          ? qsTr("%1 remote \u00b7 %2 office \u00b7 %3 written days")
                             .arg(statsPage.current.remote).arg(statsPage.current.office)
-                            .arg(statsPage.current.unclassified).arg(statsPage.current.written)
+                            .arg(statsPage.current.written)
                           : ""
                     color: theme.textMuted
                     font.pixelSize: theme.scaled(13)
@@ -192,8 +192,8 @@ Rectangle {
                     objectName: "remoteForecastRemaining"
                     width: parent.width
                     text: statsPage.forecast
-                          ? qsTr("%1 unclassified days to quarter end, counted as calendar days")
-                            .arg(statsPage.forecast.unclassifiedRemaining)
+                          ? qsTr("%1 unmarked days to quarter end, counted as calendar days")
+                            .arg(statsPage.forecast.unmarkedRemaining)
                           : ""
                     color: theme.textMuted
                     font.pixelSize: theme.scaled(13)
@@ -297,9 +297,9 @@ Rectangle {
                                       + (modelData.percent ? modelData.percent + "%"
                                                            : qsTr("no written days"))
                                       + " \u00b7 "
-                                      + qsTr("%1 remote, %2 office, %3 unclassified of %4 written")
+                                      + qsTr("%1 remote, %2 office of %3 written")
                                         .arg(modelData.remote).arg(modelData.office)
-                                        .arg(modelData.unclassified).arg(modelData.written)
+                                        .arg(modelData.written)
                                 color: theme.text
                                 font.pixelSize: theme.scaled(12)
                                 elide: Text.ElideRight
