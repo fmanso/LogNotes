@@ -69,7 +69,6 @@ project-digest / Consolidation is validated and reports its result / Failure
 remote-work / A journal day carries a day mode / A named page is not a workday
 remote-work / The mode is set from the journal and the day page / From the journal heading
 remote-work / The keyboard toggles the day in view / From a board
-remote-work / The current quarter has a forecast / A future day without a mode is office by default but unmarked
 
 # whiteboard-canvas
 whiteboard-canvas / A board opens on its canvas / Offline canvas

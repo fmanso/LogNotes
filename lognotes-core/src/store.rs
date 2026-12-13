@@ -271,7 +271,7 @@ enum Action {
     },
     /// A journal day's mode. Only an import uses this action, so the modes it writes undo with the
     /// blocks it wrote; a manual mark goes through `Store::set_day_mode` and stays outside the history.
-    /// `None` is unclassified, carried by deleting the row — one spelling, so no row can disagree.
+    /// `None` is no saved mode, carried by deleting the row — one spelling, so no row can disagree.
     SetDayMode {
         date: String,
         mode: Option<DayMode>,
@@ -570,8 +570,9 @@ impl Store {
         ensure_journal_page_on(&self.conn, date)
     }
 
-    /// The mode a journal day carries, or `None` when it is unclassified — no row, or a row whose
-    /// mode is NULL (what the v7 migration leaves for an old unmarked row), both read the same.
+    /// The saved mode a journal day carries, or `None` when no mode is saved — no row, or a row whose
+    /// mode is NULL (what the v7 migration leaves for an old unmarked row), both read the same. The
+    /// day's effective mode is then office.
     pub fn day_mode(&self, date: &str) -> Result<Option<DayMode>> {
         ensure_date(date)?;
         let mode: Option<Option<String>> = self
@@ -585,9 +586,9 @@ impl Store {
         Ok(mode.flatten().and_then(|text| DayMode::parse(&text)))
     }
 
-    /// Set a journal day's mode, or clear it to unclassified with `None`. Outside the undo history,
-    /// like the star: a mode is metadata, and marking a day must not create the page row a note would.
-    /// Clearing deletes the row, so unclassified has one spelling however it was reached.
+    /// Set a journal day's saved mode, or clear it to no saved mode with `None`. Outside the undo
+    /// history, like the star: a mode is metadata, and marking a day must not create the page row a
+    /// note would. Clearing deletes the row, so no saved mode has one spelling however it was reached.
     pub fn set_day_mode(&mut self, date: &str, mode: Option<DayMode>) -> Result<()> {
         ensure_date(date)?;
         match mode {
@@ -645,10 +646,11 @@ impl Store {
             .collect())
     }
 
-    /// The fact: for every quarter with written days up to `today`, the remote, office, and
-    /// unclassified written counts beside the written total, newest first. A future day is planned,
-    /// not done, so blocks written ahead into it enter the fact only on its date — the string compare
-    /// is a calendar compare, dates being strict `YYYY-MM-DD`.
+    /// The fact: for every quarter with written days up to `today`, the remote and office written
+    /// counts beside the written total, newest first — a written day with no saved mode counts as
+    /// office, so remote plus office equals written. A future day is planned, not done, so blocks
+    /// written ahead into it enter the fact only on its date — the string compare is a calendar
+    /// compare, dates being strict `YYYY-MM-DD`.
     pub fn remote_quarters(&self, today: &str) -> Result<Vec<RemoteQuarter>> {
         ensure_date(today)?;
         let modes = self.journal_day_modes()?;
@@ -665,14 +667,13 @@ impl Store {
                 quarter,
                 remote: 0,
                 office: 0,
-                unclassified: 0,
                 written: 0,
             });
             entry.written += 1;
             match modes.get(&date) {
                 Some(DayMode::Remote) => entry.remote += 1,
                 Some(DayMode::Office) => entry.office += 1,
-                None => entry.unclassified += 1,
+                None => entry.office += 1,
             }
         }
 
@@ -682,11 +683,13 @@ impl Store {
     }
 
     /// The current quarter's forecast, as of `today`: the known days are the written days up to today
-    /// plus the future days in the quarter that carry a mode, keyed by date in one map so a day
+    /// plus the future days in the quarter that carry a saved mode, keyed by date in one map so a day
     /// written ahead of time is counted once, never once as written and again as planned. Today is in
-    /// the written half only, so it cannot be counted twice either. The remaining unclassified count
-    /// is calendar days from tomorrow to the quarter's end with the planned days taken out — every
-    /// calendar day counts, with no weekdays, weekends, or holidays assumed.
+    /// the written half only, so it cannot be counted twice either. Known office is the explicit known
+    /// office plus the written days up to today with no saved mode (effective office), so known equals
+    /// remote plus office; the planned counts stay future-only and explicit. The remaining unmarked
+    /// count is calendar days from tomorrow to the quarter's end with the planned days taken out —
+    /// every calendar day counts, with no weekdays, weekends, or holidays assumed.
     pub fn remote_forecast(&self, today: &str) -> Result<RemoteForecast> {
         let today_date = ensure_date(today)?;
         let (year, quarter) = quarter_of(today)?;
@@ -715,7 +718,9 @@ impl Store {
             match mode {
                 Some(DayMode::Remote) => remote += 1,
                 Some(DayMode::Office) => office += 1,
-                None => {}
+                // Only written days up to today can be in `known` with no saved mode (future days
+                // enter only through an explicit mode), and their effective mode is office.
+                None => office += 1,
             }
         }
         let calendar_days_left = (end - today_date).num_days().max(0) as usize;
@@ -728,7 +733,7 @@ impl Store {
             known: known.len(),
             planned_remote,
             planned_office,
-            unclassified_remaining: calendar_days_left - planned.min(calendar_days_left),
+            unmarked_remaining: calendar_days_left - planned.min(calendar_days_left),
         })
     }
 

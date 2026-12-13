@@ -39,8 +39,8 @@ pub(crate) struct ParsedPage {
     pub(crate) board: bool,
     /// The canvas read from `boards/<name>.excalidraw`, when the folder has one.
     pub(crate) document: Option<String>,
-    /// The journal day's mode as the file's first line carries it; `None` (unclassified) when the
-    /// file carries no `remote-work::` line.
+    /// The journal day's saved mode as the file's first line carries it; `None` (no saved mode) when
+    /// the file carries no `remote-work::` line.
     pub(crate) mode: Option<DayMode>,
 }
 
@@ -389,7 +389,7 @@ fn has_board_marker(text: &str) -> bool {
 /// The mode a journal file's first line carries. The reader is tolerant where the writer is exact:
 /// `true` (the legacy spelling) and `remote` both mean remote, and a trailing ` planned` — the writer's
 /// mark of a future day — is read and dropped, because the file's own date already says whether the
-/// day is planned or done. Anything else, including no line at all, is unclassified.
+/// day is planned or done. Anything else, including no line at all, is no saved mode.
 fn leading_day_mode(text: &str) -> Option<DayMode> {
     let line = text.lines().next()?.trim();
     let value = line.strip_prefix("remote-work::")?.trim().to_lowercase();
