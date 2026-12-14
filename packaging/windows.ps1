@@ -44,6 +44,17 @@ if (-not (Test-Path "$stage/translations/qtwebengine_locales/en-US.pak")) {
   throw "QtWebEngine en-US locale fallback missing from the package"
 }
 
+# The board's bridge: the canvas talks to the app through QtWebChannel — the block map, document
+# saves, block opens, and the theme all cross it — so the two DLLs the app links and the QML plugin
+# must ride in the zip, and their absence is a packaging failure, not a runtime surprise.
+$webChannelFiles = "Qt6WebChannel.dll", "Qt6WebChannelQuick.dll", `
+                   "qml/QtWebChannel/webchannelquickplugin.dll"
+foreach ($file in $webChannelFiles) {
+  if (-not (Test-Path "$stage/$file")) {
+    throw "QtWebChannel file missing from the package: $file"
+  }
+}
+
 $zip = "dist/LogNotes-$version-windows-x86_64.zip"
 Compress-Archive -Path "$stage/*" -DestinationPath $zip
 Write-Host "wrote $zip"
