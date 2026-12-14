@@ -4798,15 +4798,8 @@ pub fn run() -> ! {
     // The same track-right press, but the hand drifts 6 DIP right during it, so the release lands
     // past the switch's right edge, in the scrollbar lane: a release-activated switch would not
     // flip (measured on Windows), and the press must.
-    let switched_back = driver::click_named_at_drag(
-        &QString::from("dayModeSwitch"),
-        0,
-        0.97,
-        0.5,
-        6.0,
-        0.0,
-        60,
-    );
+    let switched_back =
+        driver::click_named_at_drag(&QString::from("dayModeSwitch"), 0, 0.97, 0.5, 6.0, 0.0, 60);
     wait_until(remote_today);
     driver::settle();
     driver::click_named(&QString::from("journalButton"), 0);
@@ -4817,15 +4810,8 @@ pub fn run() -> ! {
     // heading's switch, read the date it focused, then open that date's page: same name, same
     // checked state, same stored mode.
     // The journal heading gets the drifting press too: it is the surface Fernando clicks.
-    let journal_switch_clicked = driver::click_named_at_drag(
-        &QString::from("dayModeSwitch"),
-        0,
-        0.97,
-        0.5,
-        6.0,
-        0.0,
-        60,
-    );
+    let journal_switch_clicked =
+        driver::click_named_at_drag(&QString::from("dayModeSwitch"), 0, 0.97, 0.5, 6.0, 0.0, 60);
     driver::settle();
     let journal_switch_date = driver::focus_property(&QString::from("dayDate")).to_string();
     let journal_switch_checked = driver::focus_accessible(&QString::from("checked")).to_string();
