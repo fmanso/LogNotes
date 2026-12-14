@@ -37,12 +37,22 @@ mod ffi {
         fn lognotes_editor_text(index: i32) -> QString;
         #[rust_name = "click_named"]
         fn lognotes_click_named(name: &QString, index: i32) -> bool;
+        #[rust_name = "click_named_at"]
+        fn lognotes_click_named_at(name: &QString, index: i32, fx: f64, fy: f64) -> bool;
         #[rust_name = "named_text"]
         fn lognotes_named_text(name: &QString, index: i32) -> QString;
         #[rust_name = "note_font"]
         fn lognotes_note_font() -> QString;
         #[rust_name = "click_link"]
         fn lognotes_click_link(index: i32) -> bool;
+        #[rust_name = "hover_link"]
+        fn lognotes_hover_link(index: i32) -> bool;
+        #[rust_name = "capture_messages"]
+        fn lognotes_capture_messages();
+        #[rust_name = "message_count"]
+        fn lognotes_message_count() -> i32;
+        #[rust_name = "message_at"]
+        fn lognotes_message_at(index: i32) -> QString;
         #[rust_name = "visible"]
         fn lognotes_visible(name: &QString) -> bool;
         #[rust_name = "row_html"]

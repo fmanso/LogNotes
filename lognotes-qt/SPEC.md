@@ -381,8 +381,11 @@ the caret on the empty body line, because a fence is the only way the block can 
   through that factor (`root.scaled` / `root.dvalue`), multiplied constants only. The theme is read
   from the store, so the window fades in once the first snapshot arrives — `opacity`, not `visible`:
   a window hidden and then shown gets tiled by the compositor, which changes every layout assumption
-  in the app. The built-in palette is seeded into the model at `start`, so the error pane never draws
-  with the transparent fallback.
+  in the app. Window opacity is a QPA capability, so the fade is set only where the plugin implements
+  it (`xcb`, `windows`, `cocoa`); Wayland has no protocol for it and offscreen/minimal have none, so
+  there the window is opaque from the start rather than printing a warning on every reveal. The
+  built-in palette is seeded into the model at `start`, so the error pane never draws with the
+  transparent fallback.
 - **The bar and the sidebar are the shell.** The top bar holds the wordmark, sidebar toggle, and search;
   Windows also has its window controls. The sidebar pins Journal, Back, Forward, New board, Go to date,
   and Settings above the scrolling Favourites and Recent collections, with the theme control pinned at the
@@ -453,6 +456,11 @@ the caret on the empty body line, because a fence is the only way the block can 
 - **The list keeps no off-screen delegates.** `cacheBuffer: 0` on the column, because every save rebuilds
   the model and a cached delegate from before the rebuild lingers in the tree — invisible on screen,
   but findable by anything that walks it, which is how the live test first clicked a stale star.
+- **The column reserves its scrollbar's lane.** The vertical scrollbar overlays the list's right edge,
+  over the delegates, and a press in its strip never reaches the row under it — which covered the Remote
+  switch's right end, where the thumb rests while on, and made that end hard to press. A delegate's
+  width is therefore the list's width minus the scrollbar's implicit width, so no row content goes
+  under it.
 - **Search is one overlay over the whole graph.** `Ctrl+K` opens a modal with one field; typing asks core
   (120 ms after the last keystroke) and the answer lands in `hits`, which QML turns into a `ListModel` of
   page hits and then block hits, each with where it lives — `today`, a date, or a page name. QML prepends

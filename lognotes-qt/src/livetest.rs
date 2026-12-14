@@ -69,7 +69,74 @@ fn bridge_call(root: &std::path::Path, method: &str, params: Value) -> Result<Va
     }
 }
 
+/// Platform chatter the offscreen QPA has no way to avoid. Each entry names a capability the test
+/// environment does not have, not something the app can fix; the check ignores it by its opening
+/// words. Everything else that carries a QML location, and every binding failure, fails the run.
+const ALLOWED_DIAGNOSTICS: &[(&str, &str)] = &[
+    (
+        "This plugin does not support createPlatformVulkanInstance",
+        "the offscreen QPA creates no Vulkan surface",
+    ),
+    (
+        "QVulkanInstance: Failed to initialize Vulkan",
+        "the offscreen QPA creates no Vulkan surface",
+    ),
+    (
+        "GLX: No XCB Connection.",
+        "the offscreen QPA has no X11 display",
+    ),
+    (
+        "GPUInfo not initialized on GpuInfoUpdate",
+        "Qt WebEngine's GPU process has no surface offscreen",
+    ),
+];
+
+/// What the run printed that QML called a problem: a warning carrying a `qrc:///…qml:<line>:`
+/// location, or a binding that failed before it could be assigned. Platform noise is dropped by the
+/// allowlist; everything else is the failure the check reports, line by line.
+fn qml_diagnostics() -> Vec<String> {
+    let mut lines = Vec::new();
+    for index in 0..driver::message_count() {
+        let line = driver::message_at(index).to_string();
+        let line = line.trim();
+        if line.is_empty()
+            || ALLOWED_DIAGNOSTICS
+                .iter()
+                .any(|(prefix, _reason)| line.starts_with(prefix))
+        {
+            continue;
+        }
+        let located = line.contains("qrc:/") && line.contains(".qml:");
+        let binding_failure = line.contains("TypeError:")
+            || line.contains("ReferenceError:")
+            || line.contains("Cannot read property")
+            || line.contains("Cannot assign to non-existent property")
+            || line.contains("Unable to assign");
+        if located || binding_failure {
+            lines.push(line.to_string());
+        }
+    }
+    lines
+}
+
+/// The last check every driven run makes: a QML diagnostic means a binding silently did nothing, so
+/// the run does not pass while one appeared. The detail prints every offending line.
+fn check_qml_diagnostics(check: &mut impl FnMut(&str, bool, String)) {
+    let lines = qml_diagnostics();
+    let detail = if lines.is_empty() {
+        "none".to_string()
+    } else {
+        format!("{} line(s):\n{}", lines.len(), lines.join("\n"))
+    };
+    check(
+        "the run printed no QML diagnostics",
+        lines.is_empty(),
+        detail,
+    );
+}
+
 pub fn run() -> ! {
+    driver::capture_messages();
     let root = std::env::temp_dir().join("lognotes-livetest");
     let shots = root.join("shots");
     let _ = std::fs::remove_dir_all(&root);
@@ -1724,6 +1791,14 @@ pub fn run() -> ! {
     // view's own hit test and click it.
     driver::click_block(0);
     driver::wait_ms(400);
+    // Point at the link before clicking it: the pointer shape comes from a HoverHandler, and this is
+    // the path where the read-only view used to try to set a `cursorShape` it does not have.
+    check(
+        "a link in a block at rest takes the pointer",
+        driver::hover_link(1),
+        "moved the mouse over the link".to_string(),
+    );
+    driver::wait_ms(120);
     check(
         "a link in a block at rest can be clicked",
         driver::click_link(1),
@@ -4705,7 +4780,9 @@ pub fn run() -> ! {
     shot("35a3-switch-on-dark");
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
-    let switched_off = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    // Aim at the track's right end, where the thumb rests while on — not the centre: the centre
+    // landed even while the column's overlay scrollbar covered that end and ate the press there.
+    let switched_off = driver::click_named_at(&QString::from("dayModeSwitch"), 0, 0.97, 0.5);
     wait_until(|| today_mode().is_none());
     driver::settle();
     let switch_checked_cleared = driver::accessible(
@@ -6500,6 +6577,7 @@ pub fn run() -> ! {
         format!("{before_flush:?} -> {after_flush:?} editor={typed:?} focus={focus}"),
     );
 
+    check_qml_diagnostics(&mut check);
     println!(
         "{}",
         if failures == 0 {
@@ -6548,6 +6626,7 @@ fn row_with(needle: &str) -> i32 {
 /// Waits until `settled` holds, giving up after a few seconds. Every save rebuilds the model, so a read
 /// taken mid-rebuild can see a delegate that is not there yet.
 pub fn run_scroll() -> ! {
+    driver::capture_messages();
     let root = std::env::temp_dir().join("lognotes-livetest-scroll");
     let shots = root.join("shots");
     let _ = std::fs::remove_dir_all(&root);
@@ -6652,6 +6731,7 @@ pub fn run_scroll() -> ! {
         driver::row_count() > rows,
         format!("rows_before={rows} rows_after={}", driver::row_count()),
     );
+    check_qml_diagnostics(&mut check);
 
     std::process::exit(if failures == 0 { 0 } else { 1 });
 }
@@ -6781,6 +6861,7 @@ fn read_http_request(stream: &mut TcpStream) -> String {
 /// The other half of the contract: a database that will not open must show the error pane, not an
 /// empty journal.
 pub fn run_error() -> ! {
+    driver::capture_messages();
     let root = std::env::temp_dir().join("lognotes-livetest-error");
     let shots = root.join("shots");
     let _ = std::fs::remove_dir_all(&root);
@@ -6828,6 +6909,7 @@ pub fn run_error() -> ! {
         driver::row_count() == 0,
         format!("rows={}", driver::row_count()),
     );
+    check_qml_diagnostics(&mut check);
     println!(
         "{} (screenshot {})",
         if failures == 0 {
@@ -6842,6 +6924,7 @@ pub fn run_error() -> ! {
 /// A fresh window and store for the navigation-history scenarios: session back and forward, what counts
 /// as a step, the flush on leave, and the caret on return. Reached with `--livetest-navigation`.
 pub fn run_navigation() -> ! {
+    driver::capture_messages();
     let root = std::env::temp_dir().join("lognotes-livetest-navigation");
     let shots = root.join("shots");
     let _ = std::fs::remove_dir_all(&root);
@@ -7676,6 +7759,7 @@ pub fn run_navigation() -> ! {
         format!("recent={opened_first:?}, {opened_second:?}"),
     );
 
+    check_qml_diagnostics(&mut check);
     println!(
         "{}",
         if failures == 0 {

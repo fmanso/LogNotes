@@ -6,7 +6,11 @@ import QtQuick.Controls
 // system palette, which is not the app theme, and its stock chrome read as a different application.
 Dialog {
     id: control
-    property Theme theme
+    // Required, not merely declared: every dialog is given the window's palette at its call site, and
+    // a required property is set before any of the bindings below can read it. Declared without a
+    // default, the base's own padding and background bindings ran while `theme` was still null and
+    // printed a block of TypeErrors for every dialog created at startup.
+    required property Theme theme
     anchors.centerIn: Overlay.overlay
     modal: true
     topPadding: theme.dvalue(8)

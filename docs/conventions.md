@@ -32,6 +32,19 @@ Enforced by: cargo fmt · --check (in `make lint`, the pre-commit hook, and CI's
 
 Enforced by: rustup · rust-toolchain.toml
 
+## A run prints no QML diagnostics
+
+A driven window must print no warning that carries a `qrc:///…qml:<line>:` location — `TypeError`,
+`Cannot read property … of null/undefined`, `Cannot assign to non-existent property`, `Unable to
+assign`, `ReferenceError` — because each one is a binding that silently did nothing. The Qt platform
+lines the offscreen QPA cannot avoid are allowlisted with a reason in `lognotes-qt/src/livetest.rs`
+(`ALLOWED_DIAGNOSTICS`); anything else fails, and the failure prints every offending line.
+
+Enforced by: `make qml-diagnostics` (the main driven scenario, the PR gate: startup and the hover
+path) and `make qml-diagnostics-navigation` (the navigation scenario, on push to `main` and in the
+scheduled GUI workflow) · `the run printed no QML diagnostics` (the last check in every driven
+scenario: `--livetest`, `--livetest-navigation`, `--livetest-scroll`, and `--livetest-error`)
+
 ## Every spec scenario is cited by a test, or listed in the shrinking baseline
 
 A test that proves a scenario carries `// Scenario: <spec> / <requirement> / <scenario>`. A scenario with no test yet lives in `openspec/coverage-baseline.txt`; covering it means deleting its line, and a new scenario must be cited or baselined in the same change.

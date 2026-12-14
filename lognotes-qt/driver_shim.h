@@ -48,6 +48,10 @@ QString lognotes_editor_text(int index);
 // Clicks the centre of the index-th visible item with this objectName.
 bool lognotes_click_named(const QString& name, int index);
 
+// Clicks the index-th visible item at fractions (fx, fy) of its size — so a click can be aimed at a
+// control's track rather than its centre.
+bool lognotes_click_named_at(const QString& name, int index, double fx, double fy);
+
 // Sets a numeric property on the index-th item with this objectName. Used by the board scenario to
 // open an editor without a synthetic double-click.
 
@@ -61,6 +65,15 @@ QString lognotes_note_font();
 // Clicks a link inside the index-th block row at rest, found with the view's own hit test. False when
 // that row is being edited or holds no link.
 bool lognotes_click_link(int index);
+
+// Moves the pointer over a link inside the index-th block row at rest, without clicking it — the path
+// that used to print a cursorShape error. False when that row is being edited or holds no link.
+bool lognotes_hover_link(int index);
+
+// Captures Qt's messages (QML warnings included) so the harness can report what a run printed.
+void lognotes_capture_messages();
+int lognotes_message_count();
+QString lognotes_message_at(int index);
 
 // Whether any item with this objectName is on screen — how the sidebar's toggle is checked.
 bool lognotes_visible(const QString& name);
