@@ -70,6 +70,23 @@ ApplicationWindow {
         dayModeFocusTimeout.restart()
     }
 
+    // A Remote switch press flips on the press, and the write's snapshot then destroys the
+    // delegate the button is still held on. Until the press ages out, the column is not
+    // interactive, so the moves and release that follow the rebuild cannot be taken by the
+    // flickable or its scrollbar (which jumps the column to the pointer's height). The state
+    // lives here because the delegate that set it is gone by the time it matters.
+    property bool switchPressHeld: false
+    Timer {
+        id: switchPressTimeout
+        interval: 350
+        onTriggered: root.switchPressHeld = false
+    }
+
+    function holdSwitchPress() {
+        root.switchPressHeld = true
+        switchPressTimeout.restart()
+    }
+
     // Text typed but not yet written, keyed by row. The debounce would otherwise lose it when the
     // window closes: the process exits before the timer fires.
     property var unsaved: ({})
@@ -2196,6 +2213,7 @@ ApplicationWindow {
         // No off-screen delegate cache: every save rebuilds the model, and a cached delegate from before
         // the rebuild lingers in the tree — invisible on screen, visible to anything that walks it.
         cacheBuffer: 0
+        interactive: !root.switchPressHeld
         boundsBehavior: Flickable.StopAtBounds
         visible: journal.ready && journal.error === "" && journal.view !== "board"
 
@@ -2203,7 +2221,10 @@ ApplicationWindow {
         // its strip never reaches the row under it, which made the Remote switch's right end —
         // where the thumb rests when on — hard to hit. The delegate below therefore reserves the
         // scrollbar's own width, so no row content goes under it.
-        ScrollBar.vertical: ScrollBar { id: columnScrollBar }
+        ScrollBar.vertical: ScrollBar {
+            id: columnScrollBar
+            enabled: !root.switchPressHeld
+        }
 
         // Days load lazily backwards: reaching the end of what is loaded pulls in a chunk older.
         onAtYEndChanged: {

@@ -752,6 +752,54 @@ bool lognotes_open_named(const QString& name) {
     return QMetaObject::invokeMethod(matches.first(), "open");
 }
 
+namespace {
+void spin_ms(int ms) {
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+bool press_at(QQuickWindow* w, const QPointF& scene) {
+    const QPointF global = w->mapToGlobal(scene.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, scene, global, Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &press);
+    return true;
+}
+
+bool release_at(QQuickWindow* w, const QPointF& scene) {
+    const QPointF global = w->mapToGlobal(scene.toPoint());
+    QMouseEvent release(QEvent::MouseButtonRelease, scene, global, Qt::LeftButton, Qt::NoButton,
+                        Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &release);
+    return true;
+}
+} // namespace
+
+bool lognotes_click_named_at_drag(const QString& name, int index, double fx, double fy, double dx,
+                                  double dy, int holdMs) {
+    auto* w = window();
+    auto* item = visible_named(name, index);
+    if (!w || !item) {
+        return false;
+    }
+    const QPointF start =
+        item->mapToScene(QPointF(item->width() * fx, item->height() * fy));
+    press_at(w, start);
+    if (holdMs > 0) {
+        spin_ms(holdMs);
+    }
+    // Four small moves, as a hand settling on a small target makes them, then the release there.
+    for (int step = 1; step <= 4; ++step) {
+        const QPointF at(start.x() + dx * step / 4.0, start.y() + dy * step / 4.0);
+        const QPointF global = w->mapToGlobal(at.toPoint());
+        QMouseEvent move(QEvent::MouseMove, at, global, Qt::LeftButton, Qt::LeftButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(w, &move);
+    }
+    return release_at(w, QPointF(start.x() + dx, start.y() + dy));
+}
+
 int lognotes_row_count() {
     auto* model = journal_model();
     return model ? model->rowCount() : -1;
