@@ -344,6 +344,29 @@ bool lognotes_click_named(const QString& name, int index) {
     return true;
 }
 
+bool lognotes_click_named_at(const QString& name, int index, double fx, double fy) {
+    auto* w = window();
+    if (!w) {
+        return false;
+    }
+    QList<QQuickItem*> matches;
+    collect_named(w->contentItem(), name, matches);
+
+    if (index < 0 || index >= matches.size()) {
+        return false;
+    }
+    auto* item = matches.at(index);
+    const QPointF point =
+        item->mapToScene(QPointF(item->width() * fx, item->height() * fy));
+    const QPointF global = w->mapToGlobal(point.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, point, global, Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, point, global, Qt::LeftButton, Qt::NoButton,
+                        Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &release);
+    return true;
+}
 
 QString lognotes_named_text(const QString& name, int index) {
     auto* w = window();

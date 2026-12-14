@@ -37,6 +37,8 @@ mod ffi {
         fn lognotes_editor_text(index: i32) -> QString;
         #[rust_name = "click_named"]
         fn lognotes_click_named(name: &QString, index: i32) -> bool;
+        #[rust_name = "click_named_at"]
+        fn lognotes_click_named_at(name: &QString, index: i32, fx: f64, fy: f64) -> bool;
         #[rust_name = "named_text"]
         fn lognotes_named_text(name: &QString, index: i32) -> QString;
         #[rust_name = "note_font"]
