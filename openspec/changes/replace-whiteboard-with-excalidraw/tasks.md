@@ -46,7 +46,7 @@
 ## 7. Records and packaging
 
 - [x] 7.1 Update `architecture.md` and `goal-and-requirements.md`: replace the native board decision, reverse the no-webview line, and state the QtWebEngine, Excalidraw, and block-card rules.
-- [ ] 7.2 Update `README.md` and the packaging files for QtWebEngine, QtWebChannel, the web bundle, and the Windows `QtWebEngineProcess` deployment. Linux is verified; verify a Windows build opens a board. In progress, verification pending: the README and packaging are updated and the Linux gates pass; a real Windows build opening a board is still unverified, because the Windows machine is offline. PR #65 carries the work and is parked until that check runs.
+- [x] 7.2 Update `README.md` and the packaging files for QtWebEngine, QtWebChannel, the web bundle, and the Windows `QtWebEngineProcess` deployment. Linux is verified; verify a Windows build opens a board. Windows verified in PR #65 at 36b977e (fmanso/LogNotes#issuecomment-7714445549): the packaged zip opened a board, drew in Excalidraw offline, and clicked a card to its block; the first `windows.ps1` run had caught a Qt without WebEngine and passed once the modules were installed.
 
 ## 8. Verification
 
