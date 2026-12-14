@@ -461,6 +461,15 @@ the caret on the empty body line, because a fence is the only way the block can 
   switch's right end, where the thumb rests while on, and made that end hard to press. A delegate's
   width is therefore the list's width minus the scrollbar's implicit width, so no row content goes
   under it.
+- **A Remote switch press flips on the press, and the column rests while it is held.** Activating on
+  release lost the flip whenever a hand drifted a few DIP during the click: at the track's right end
+  the release landed past the switch, in the scrollbar lane (measured on Windows: 3 DIP rightward
+  already misses, while a press-and-release at one point always lands). The write's snapshot also
+  rebuilds the delegate under the still-held button, and the moves that followed it were taken by
+  the scrollbar, jumping the column by ~100 DIP. The switch therefore activates on the press, as the
+  remote-work spec's press rule says, and for 350 ms after a press the column is non-interactive and
+  its scrollbar disabled — state held on the window, because the delegate that pressed is rebuilt
+  away before the press ends.
 - **Search is one overlay over the whole graph.** `Ctrl+K` opens a modal with one field; typing asks core
   (120 ms after the last keystroke) and the answer lands in `hits`, which QML turns into a `ListModel` of
   page hits and then block hits, each with where it lives — `today`, a date, or a page name. QML prepends

@@ -178,10 +178,16 @@ Item {
         }
     }
 
+    // Activation is on the press, not the release: inside the flickable column, a hand that
+    // drifts a few DIP during the click releases outside this area (at the track's right end,
+    // into the scrollbar lane) or loses the grab to the flick, and a release-only switch then
+    // does nothing — measured on Windows, where 3 DIP rightward from the track's right end
+    // already misses. The spec's rule is that a press flips the day.
     MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
-        onClicked: {
+        onPressed: {
+            host.holdSwitchPress()
             control.forceActiveFocus()
             control.activate()
         }

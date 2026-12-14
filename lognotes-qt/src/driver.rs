@@ -95,6 +95,16 @@ mod ffi {
         fn lognotes_named_size(name: &QString) -> QString;
         #[rust_name = "named_bool"]
         fn lognotes_named_bool(name: &QString, property: &QString) -> bool;
+        #[rust_name = "click_named_at_drag"]
+        fn lognotes_click_named_at_drag(
+            name: &QString,
+            index: i32,
+            fx: f64,
+            fy: f64,
+            dx: f64,
+            dy: f64,
+            hold_ms: i32,
+        ) -> bool;
         #[rust_name = "focus_property"]
         fn lognotes_focus_property(property: &QString) -> QString;
         #[rust_name = "named_property"]

@@ -163,3 +163,9 @@ int lognotes_named_font_size(const QString& name, int index);
 // visual tree the way clicks are.
 QString lognotes_named_size(const QString& name);
 bool lognotes_named_bool(const QString& name, const QString& property);
+
+// Clicks the index-th named item at (fx, fy) while drifting by (dx, dy) between press and release,
+// holding the press for `holdMs` first — the small movement a hand makes during a real click, which a
+// press-and-release at one point never shows.
+bool lognotes_click_named_at_drag(const QString& name, int index, double fx, double fy, double dx,
+                                  double dy, int holdMs);
