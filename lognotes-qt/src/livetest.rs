@@ -4699,10 +4699,12 @@ pub fn run() -> ! {
     let focus_name_on = driver::focus_name().to_string();
     let focus_switch_on = driver::focus_accessible(&QString::from("name")).to_string();
     let switch_size_on = driver::named_size(&QString::from("dayModeSwitch")).to_string();
-    shot("35a2-switch-on-light");
+    shot("35a2-focus-ring-on-light");
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("35a3-switch-on-dark");
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
     let switched_off = driver::click_named(&QString::from("dayModeSwitch"), 0);
     wait_until(|| today_mode().is_none());
     driver::settle();
@@ -4714,9 +4716,8 @@ pub fn run() -> ! {
     .to_string();
     let focus_name_off = driver::focus_name().to_string();
     let focus_switch_off = driver::focus_accessible(&QString::from("name")).to_string();
-    shot("35a4-switch-off-dark");
-    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
-    driver::settle();
+    // The ring hugs the track, so the off state gets a light-theme shot of its own.
+    shot("35a4-focus-ring-off-light");
     let switched_back = driver::click_named(&QString::from("dayModeSwitch"), 0);
     wait_until(remote_today);
     driver::settle();

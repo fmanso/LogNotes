@@ -125,9 +125,10 @@ Item {
         Accessible.ignored: true
     }
 
-    // The focus ring sits outside the control's fixed box, so it never pushes the date aside.
+    // The focus ring hugs the track, `theme.dvalue(2)` outside it, so it marks the switch rather
+    // than the caption; drawing outside the track leaves the control's width, and the date, alone.
     Rectangle {
-        anchors.fill: parent
+        anchors.fill: track
         anchors.margins: -theme.dvalue(2)
         radius: theme.dvalue(11)
         color: "transparent"
