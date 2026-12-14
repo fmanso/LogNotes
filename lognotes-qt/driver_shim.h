@@ -52,6 +52,12 @@ bool lognotes_click_named(const QString& name, int index);
 // control's track rather than its centre.
 bool lognotes_click_named_at(const QString& name, int index, double fx, double fy);
 
+// Presses the index-th visible item at fractions (fx, fy) and leaves the button down; release it
+// with lognotes_release_pressed. Splitting a click lets a scenario read what the press did before
+// the button comes up.
+bool lognotes_press_named_at(const QString& name, int index, double fx, double fy);
+bool lognotes_release_pressed();
+
 // Sets a numeric property on the index-th item with this objectName. Used by the board scenario to
 // open an editor without a synthetic double-click.
 

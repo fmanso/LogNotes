@@ -2223,6 +2223,7 @@ ApplicationWindow {
         // scrollbar's own width, so no row content goes under it.
         ScrollBar.vertical: ScrollBar {
             id: columnScrollBar
+            objectName: "columnScrollBar"
             enabled: !root.switchPressHeld
         }
 

@@ -4760,9 +4760,69 @@ pub fn run() -> ! {
     let switch_size_off = driver::named_size(&QString::from("dayModeSwitch")).to_string();
     let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
     shot("35a-switch-off-light");
-    let switched_on = driver::click_named(&QString::from("dayModeSwitch"), 0);
-    wait_until(remote_today);
+    // A press on the Remote switch flips the day before the button comes up. Aim at the track's
+    // right end, hold the button down, and read the saved mode and the checked state before
+    // releasing: a switch that waits for the release is still off here.
+    let switch_pressed = driver::press_named_at(&QString::from("dayModeSwitch"), 0, 0.97, 0.5);
+    let switch_hold_engaged = driver::named_bool(
+        &QString::from("mainWindow"),
+        &QString::from("switchPressHeld"),
+    );
+    let column_rested_while_held =
+        !driver::named_bool(&QString::from("column"), &QString::from("interactive"));
+    let scrollbar_disabled_while_held =
+        !driver::named_bool(&QString::from("columnScrollBar"), &QString::from("enabled"));
+    wait_until(|| {
+        remote_today()
+            && driver::accessible(
+                &QString::from("dayModeSwitch"),
+                0,
+                &QString::from("checked"),
+            )
+            .to_string()
+                == "true"
+    });
+    let switch_checked_while_held = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    let switch_saved_while_held = remote_today();
+    let switch_released = driver::release_pressed();
     driver::settle();
+    let switched_on = switch_pressed && switch_released;
+    check(
+        "the Remote switch flips on the press while the button is still down",
+        switch_pressed
+            && switch_hold_engaged
+            && column_rested_while_held
+            && scrollbar_disabled_while_held
+            && switch_checked_while_held == "true"
+            && switch_saved_while_held
+            && switch_released,
+        format!(
+            "pressed={switch_pressed} released={switch_released} hold={switch_hold_engaged} column_rested={column_rested_while_held} scrollbar_disabled={scrollbar_disabled_while_held} checked_while_held={switch_checked_while_held:?} saved_while_held={switch_saved_while_held}"
+        ),
+    );
+    // The press rests the column for 350 ms so a hand that drifts during the write's rebuild cannot
+    // scroll it; once that window passes, the column and its scrollbar are interactive again.
+    driver::wait_ms(500);
+    let switch_hold_cleared = !driver::named_bool(
+        &QString::from("mainWindow"),
+        &QString::from("switchPressHeld"),
+    );
+    let column_interactive_after =
+        driver::named_bool(&QString::from("column"), &QString::from("interactive"));
+    let scrollbar_enabled_after =
+        driver::named_bool(&QString::from("columnScrollBar"), &QString::from("enabled"));
+    check(
+        "the journal column and its scrollbar recover after the Remote press window",
+        switch_hold_cleared && column_interactive_after && scrollbar_enabled_after,
+        format!(
+            "hold_cleared={switch_hold_cleared} interactive={column_interactive_after} scrollbar_enabled={scrollbar_enabled_after}"
+        ),
+    );
     let switch_name_on =
         driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("name")).to_string();
     let switch_checked_on = driver::accessible(
