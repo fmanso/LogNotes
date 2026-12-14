@@ -4639,26 +4639,112 @@ pub fn run() -> ! {
             .and_then(|store| store.day_mode(date).ok())
             .flatten()
     };
+    // The date in the words QML's `dddd, MMMM d, yyyy` prints: the switch's accessible name and
+    // its spoken flip both carry them.
+    let long_date = |date: &str| {
+        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .expect("an ISO date")
+            .format("%A, %B %-d, %Y")
+            .to_string()
+    };
+    let switch_name = |date: &str| format!("Remote, {}", long_date(date));
+    let planned_switch_name = |date: &str| format!("Remote, {}, planned", long_date(date));
 
     // Scenario: remote-work / A journal day carries a day mode / Mark a day
     // Scenario: remote-work / The mode is set from the journal and the day page / From the day page
     // Scenario: remote-work / The journal shows the current quarter / Current quarter
     // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
     // Scenario: remote-work / The journal shows the current quarter / Not on a page
-    // Mark today from its day page, where its day-mode control is the only one on screen: the
-    // journal column is left scrolled at the board card's day, so the first control visible
-    // there is not reliably today's. Office first, then Remote: one mode replaces the other.
+    // Today starts with no saved mode, so its one control is the Remote switch, drawn off. One
+    // press saves remote, the next clears the row rather than writing office, and the third leaves
+    // it remote for the strip and the export below. Its day page is where the switch is the only
+    // one on screen: the journal column's first control is not reliably today's.
     driver::call_journal(&QString::from("open_page"), &QString::from(&today));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
-    let marked_office = driver::click_named(&QString::from("dayModeOffice"), 0);
-    wait_until(|| today_mode() == Some(DayMode::Office));
-    let marked = marked_office && driver::click_named(&QString::from("dayModeRemote"), 0);
-    wait_until(remote_today);
-    let remote_pill_name =
-        driver::accessible(&QString::from("dayModeRemote"), 0, &QString::from("name")).to_string();
-    let office_pill_name =
-        driver::accessible(&QString::from("dayModeOffice"), 0, &QString::from("name")).to_string();
+    driver::settle();
+    let switch_role =
+        driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("role")).to_string();
+    let switch_name_off =
+        driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("name")).to_string();
+    let switch_checked_off = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    let office_gone = !driver::visible(&QString::from("dayModeOffice"))
+        && !driver::visible(&QString::from("dayModeRemote"));
     let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
+    shot("35a-switch-off-light");
+    let switched_on = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    wait_until(remote_today);
+    driver::settle();
+    let switch_name_on =
+        driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("name")).to_string();
+    let switch_checked_on = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    let focus_name_on = driver::focus_name().to_string();
+    let focus_switch_on = driver::focus_accessible(&QString::from("name")).to_string();
+    shot("35a2-switch-on-light");
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
+    driver::settle();
+    shot("35a3-switch-on-dark");
+    let switched_off = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    wait_until(|| today_mode().is_none());
+    driver::settle();
+    let switch_checked_cleared = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    let focus_name_off = driver::focus_name().to_string();
+    let focus_switch_off = driver::focus_accessible(&QString::from("name")).to_string();
+    shot("35a4-switch-off-dark");
+    driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
+    driver::settle();
+    let switched_back = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    wait_until(remote_today);
+    driver::settle();
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::settle();
+    // Both surfaces render the one saved mode. The column's first visible heading belongs to an
+    // earlier written day (today's own blocks fill the end of the viewport), so flip that
+    // heading's switch, read the date it focused, then open that date's page: same name, same
+    // checked state, same stored mode.
+    let journal_switch_clicked = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    driver::settle();
+    let journal_switch_date = driver::focus_property(&QString::from("dayDate")).to_string();
+    let journal_switch_checked = driver::focus_accessible(&QString::from("checked")).to_string();
+    let journal_switch_named = driver::focus_accessible(&QString::from("name")).to_string();
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from(&journal_switch_date),
+    );
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    driver::settle();
+    let page_switch_checked = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    let page_switch_named =
+        driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("name")).to_string();
+    let both_surfaces_agree = journal_switch_clicked
+        && !journal_switch_date.is_empty()
+        && journal_switch_named == switch_name(&journal_switch_date)
+        && journal_switch_named == page_switch_named
+        && journal_switch_checked == page_switch_checked
+        && match mode_on(&journal_switch_date) {
+            Some(DayMode::Remote) => page_switch_checked == "true",
+            _ => page_switch_checked == "false",
+        };
     driver::click_named(&QString::from("journalButton"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
     driver::settle();
@@ -4703,30 +4789,41 @@ pub fn run() -> ! {
     let strip_percent = driver::named_text(&QString::from("remoteStripPercent"), 0).to_string();
     let strip_counts = driver::named_text(&QString::from("remoteStripCounts"), 0).to_string();
     check(
-        "marking today stores the mode and the strip shows the quarter",
-        marked
+        "the Remote switch saves remote, clears it on a second press, and keeps one name",
+        both_surfaces_agree
+            && switched_on
+            && switched_off
+            && switched_back
+            && office_gone
             && strip_hidden_on_day_page
+            && switch_role == "135"
+            && switch_name_off == switch_name(&today)
+            && switch_name_on == switch_name(&today)
+            && switch_checked_off == "false"
+            && switch_checked_on == "true"
+            && switch_checked_cleared == "false"
+            && focus_name_on == "dayModeSwitch"
+            && focus_switch_on == switch_name(&today)
+            && focus_name_off == "dayModeSwitch"
+            && focus_switch_off == switch_name(&today)
             && remote_today()
-            && driver::visible(&QString::from("dayModeRemote"))
-            && remote_pill_name == format!("Remote selected for {today}")
-            && office_pill_name == format!("Office not selected for {today}")
+            && !driver::visible(&QString::from("dayModeRemote"))
             && !driver::visible(&QString::from("remoteStripPlanned"))
             && strip_label == quarter_label
             && strip_percent == expected_percent
             && strip_counts == expected_counts,
         format!(
-            "marked={marked} remote={} control={} pills={remote_pill_name:?}/{office_pill_name:?} planned={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?}/{expected_counts:?}",
+            "on={switched_on} off={switched_off} back={switched_back} pills_gone={office_gone} both_surfaces={both_surfaces_agree}/{journal_switch_date:?} role={switch_role} names={switch_name_off:?}/{switch_name_on:?} checked={switch_checked_off}/{switch_checked_on}/{switch_checked_cleared} focus={focus_name_on}/{focus_switch_on:?} off_focus={focus_name_off}/{focus_switch_off:?} remote={} planned={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?}/{expected_counts:?}",
             remote_today(),
-            driver::visible(&QString::from("dayModeRemote")),
-            driver::visible(&QString::from("remoteStripPlanned"))
+            driver::visible(&QString::from("remoteStripPlanned")),
         ),
     );
     shot("35a-remote-journal");
 
-    // The keyboard toggle, announced: remote to office and back to remote — the note line names
-    // the date and the mode each time, with no suffix on a written day and never an unclassified
-    // result. Done on today's day page, where the first block is today's: back in the column the
-    // first visible block belongs to whichever day the column was left scrolled at.
+    // The keyboard toggle, announced: remote to no saved mode and back to remote — the note line
+    // names the date and the mode each time, with no suffix on a written day and never an
+    // unclassified result. Done on today's day page, where the first block is today's: back in the
+    // column the first visible block belongs to whichever day the column was left scrolled at.
     // Scenario: remote-work / The keyboard toggles the day in view / Toggle announces the result
     // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
     driver::call_journal(&QString::from("open_page"), &QString::from(&today));
@@ -4736,9 +4833,16 @@ pub fn run() -> ! {
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
-    wait_until(|| today_mode() == Some(DayMode::Office));
+    wait_until(|| today_mode().is_none());
     driver::settle();
     let announced_office = note() == format!("{today} office");
+    let switch_off_after_shortcut = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string()
+        == "false";
     // Scenario: remote-work / A journal day carries a day mode / Toggle a day
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(remote_today);
@@ -4748,10 +4852,11 @@ pub fn run() -> ! {
         "ctrl+shift+r announces each step of the toggle in the note line",
         announced_office
             && announced_remote
+            && switch_off_after_shortcut
             && note() == format!("{today} remote")
             && !note().contains("unclassified"),
         format!(
-            "office={announced_office} remote={announced_remote} note={:?}",
+            "office={announced_office} remote={announced_remote} switch_off={switch_off_after_shortcut} note={:?}",
             note()
         ),
     );
@@ -5144,17 +5249,70 @@ pub fn run() -> ! {
     wait_until(|| mode_on(&today) == Some(DayMode::Office));
     driver::settle();
     let today_office_note = note();
+    let today_cell_office_name =
+        driver::accessible(&QString::from(&today_cell), 0, &QString::from("name")).to_string();
+
+    // The calendar pinned today office; the journal reads it as off, and switching it on and off
+    // leaves the day with no saved mode, so the cell goes plain. This is the whole of the two
+    // write rules: only the calendar creates explicit office, and the journal can take it away.
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    wait_until(|| !driver::visible(&QString::from("remoteStatsPage")));
+    driver::settle();
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
+    driver::settle();
+    let pinned_office_reads_off = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string()
+        == "false"
+        && driver::journal_property(&QString::from("page_day_mode")).to_string() == "office"
+        && driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("name"))
+            .to_string()
+            == switch_name(&today);
+    let pinned_turned_on = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    wait_until(remote_today);
+    driver::settle();
+    let pinned_cleared = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    wait_until(|| today_mode().is_none());
+    driver::settle();
+    let journal_unpinned = pinned_turned_on
+        && pinned_cleared
+        && today_mode().is_none()
+        && driver::journal_property(&QString::from("page_day_mode")).to_string() == ""
+        && driver::focus_accessible(&QString::from("name")).to_string() == switch_name(&today);
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::settle();
+    driver::click_named(&QString::from("remoteStripPercent"), 0);
+    wait_until(|| driver::visible(&QString::from("remoteStatsPage")));
+    wait_until(|| {
+        driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string() == quarter_label
+    });
+    driver::scroll_named(&QString::from("remoteStatsFlickable"), 250.0);
+    driver::settle();
+    let plain_cell_name =
+        driver::accessible(&QString::from(&today_cell), 0, &QString::from("name")).to_string();
+    let plain_cell_checked =
+        driver::accessible(&QString::from(&today_cell), 0, &QString::from("checked")).to_string();
+    let cell_plain = plain_cell_name.contains("office (default)") && plain_cell_checked == "false";
     let clicked_today_back = driver::click_named(&QString::from(&today_cell), 0);
     wait_until(|| mode_on(&today) == Some(DayMode::Remote));
     driver::settle();
     check(
         "clicking today toggles its done mode with no planned suffix",
         clicked_today
-            && clicked_today_back
+            && today_cell_office_name.contains(", office,")
             && today_office_note == format!("{today} office")
+            && pinned_office_reads_off
+            && journal_unpinned
+            && cell_plain
+            && clicked_today_back
             && note() == format!("{today} remote"),
         format!(
-            "office_note={today_office_note:?} remote_note={:?} written={}",
+            "office_note={today_office_note:?} cell_office={today_cell_office_name:?} pinned_off={pinned_office_reads_off} unpinned={journal_unpinned} plain={cell_plain}/{plain_cell_name:?}/{plain_cell_checked} remote_note={:?} written={}",
             note(),
             written_on(&today)
         ),
@@ -5538,7 +5696,7 @@ pub fn run() -> ! {
     let (flipped_date, toggled_back) = match flipped_day {
         Some((date, _)) => {
             let back = match mode_on(date) {
-                Some(DayMode::Remote) => Some(DayMode::Office),
+                Some(DayMode::Remote) => None,
                 _ => Some(DayMode::Remote),
             };
             (date.clone(), back)
@@ -5562,6 +5720,13 @@ pub fn run() -> ! {
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::settle();
+    let future_switch_fresh_off = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string()
+        == "false";
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     // Toggle the unwritten future day from its day page: the announcement carries both suffixes.
@@ -5595,31 +5760,53 @@ pub fn run() -> ! {
             note()
         ),
     );
-    // Office from the day page header, then the active Office pill again — already explicit, so a
-    // no-op — then Remote to leave it marked: the pills are the only control on this page.
-    driver::click_named(&QString::from("dayModeOffice"), 0);
-    wait_until(|| {
-        driver::journal_property(&QString::from("page_day_mode")).to_string() == "office"
-    });
-    // Scenario: remote-work / The mode is set from the journal and the day page / Clicking the active pill makes office explicit
-    let office_noop_click = driver::click_named(&QString::from("dayModeOffice"), 0);
+    // The future day's header says planned while its switch is on, in the switch's name too; a
+    // press turns it off, which clears the row and drops the word, and another turns it back on.
+    let planned_shown = driver::visible(&QString::from("dayPagePlanned"))
+        && driver::named_text(&QString::from("dayPagePlanned"), 0).to_string() == "planned";
+    let future_switch_name =
+        driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("name")).to_string();
+    let future_switch_checked = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    shot("35c-switch-future-planned");
+    let cleared = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    wait_until(|| driver::journal_property(&QString::from("page_day_mode")).to_string() == "");
     driver::settle();
-    check(
-        "clicking the active explicit office pill changes nothing",
-        office_noop_click
-            && driver::journal_property(&QString::from("page_day_mode")).to_string() == "office"
-            && mode_on("2027-01-01") == Some(DayMode::Office),
-        format!(
-            "page_day_mode={} stored={:?} click={office_noop_click}",
-            driver::journal_property(&QString::from("page_day_mode")),
-            mode_on("2027-01-01")
-        ),
-    );
-    driver::click_named(&QString::from("dayModeRemote"), 0);
+    let cleared_store = mode_on("2027-01-01").is_none();
+    let planned_gone = !driver::visible(&QString::from("dayPagePlanned"));
+    let cleared_switch_checked = driver::accessible(
+        &QString::from("dayModeSwitch"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    let turned_back_on = driver::click_named(&QString::from("dayModeSwitch"), 0);
     wait_until(|| {
         driver::journal_property(&QString::from("page_day_mode")).to_string() == "remote"
     });
     driver::settle();
+    check(
+        "a future day page shows planned while on, and its switch clears and saves the day",
+        future_switch_fresh_off
+            && planned_shown
+            && future_switch_name == planned_switch_name("2027-01-01")
+            && future_switch_checked == "true"
+            && cleared
+            && cleared_store
+            && planned_gone
+            && cleared_switch_checked == "false"
+            && turned_back_on
+            && mode_on("2027-01-01") == Some(DayMode::Remote)
+            && driver::visible(&QString::from("dayPagePlanned")),
+        format!(
+            "fresh_off={future_switch_fresh_off} planned={planned_shown} name={future_switch_name:?} checked={future_switch_checked} cleared={cleared}/{cleared_store}/{planned_gone}/{cleared_switch_checked} back_on={turned_back_on} stored={:?}",
+            mode_on("2027-01-01")
+        ),
+    );
     driver::click_named(&QString::from("journalButton"), 0);
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
     driver::settle();
@@ -5653,11 +5840,11 @@ pub fn run() -> ! {
     // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
     // Scenario: remote-work / The keyboard toggles the day in view / From a day page
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
-    wait_until(|| today_mode() == Some(DayMode::Office));
+    wait_until(|| today_mode().is_none());
     driver::settle();
     check(
-        "Ctrl+Shift+R toggles the day of the focused block to office",
-        today_mode() == Some(DayMode::Office) && note() == format!("{today} office"),
+        "Ctrl+Shift+R clears the day of the focused block",
+        today_mode().is_none() && note() == format!("{today} office"),
         format!("mode={:?} note={:?}", today_mode(), note()),
     );
     shot("35c-remote-shortcut-office");
