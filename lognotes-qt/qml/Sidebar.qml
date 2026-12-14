@@ -124,6 +124,7 @@ Rectangle {
         }
 
         QuietButton {
+            id: settingsButton
             objectName: "settingsButton"
             width: parent.width
             height: 28
@@ -437,6 +438,7 @@ Rectangle {
         }
 
         QuietButton {
+            id: themeButton
             objectName: "themeButton"
             anchors.left: parent.left
             anchors.leftMargin: 10

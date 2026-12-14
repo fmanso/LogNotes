@@ -1243,6 +1243,7 @@ function saveEditor() {
 ThemedDialogBase {
     id: themeDiscardDialog
     objectName: "themeDiscardDialog"
+    theme: settingsPage.theme
     width: 408
     title: qsTr("Discard changes?")
 

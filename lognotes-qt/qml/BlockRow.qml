@@ -8,6 +8,32 @@ Item {
     property Theme theme
     property real rowWidth
 
+    // One row's model roles, each with its own type as its fallback. A ListView can hold a delegate
+    // for a turn while the model is reset, and a role read then answers undefined; assigning that to
+    // a typed property is where "Unable to assign [undefined]" came from. Reading through this object
+    // gives every role one place to say what absent means, and keeps the delegate quiet while it is
+    // being torn down.
+    readonly property QtObject rowData: QtObject {
+        readonly property string kind: model.kind ?? ""
+        readonly property string text: model.text ?? ""
+        readonly property int depth: model.depth ?? 0
+        readonly property string date: model.date ?? ""
+        readonly property int blockId: model.blockId ?? -1
+        readonly property bool placeholder: model.placeholder ?? false
+        readonly property string marker: model.marker ?? ""
+        readonly property string scheduled: model.scheduled ?? ""
+        readonly property string source: model.source ?? ""
+        readonly property bool overdue: model.overdue ?? false
+        readonly property string html: model.html ?? ""
+        readonly property string diagram: model.diagram ?? ""
+        readonly property string diagramError: model.diagramError ?? ""
+        readonly property bool collapsed: model.collapsed ?? false
+        readonly property bool foldable: model.foldable ?? false
+        readonly property int children: model.children ?? 0
+        readonly property string dayMode: model.dayMode ?? ""
+        readonly property bool written: model.written ?? false
+    }
+
     component QuietButton: QuietButtonBase {
         host: rowItem.host
         theme: rowItem.theme
@@ -16,7 +42,7 @@ Item {
     objectName: "blockRow"
     width: rowWidth
     height: rowItem.isCollapsedMention
-            || (host.namedPageHeaderVisible && kind === "page-header" && model.date === "")
+            || (host.namedPageHeaderVisible && kind === "page-header" && rowData.date === "")
             ? 0
             : (rowItem.isHeading
                ? sectionHeading.implicitHeight + 22
@@ -24,16 +50,16 @@ Item {
 
     property alias blockEditor: editor
     property bool isBlock: kind === "block" || kind === "placeholder"
-    property int rowDepth: model.depth
-    property string rowDate: model.date
-    property string rowDayMode: model.dayMode
-    property bool rowWritten: model.written
-    property bool rowFoldable: model.foldable
-    property bool rowCollapsed: model.collapsed
-    property bool rowPlaceholder: model.placeholder
-    property string rowText: model.text
+    property int rowDepth: rowData.depth
+    property string rowDate: rowData.date
+    property string rowDayMode: rowData.dayMode
+    property bool rowWritten: rowData.written
+    property bool rowFoldable: rowData.foldable
+    property bool rowCollapsed: rowData.collapsed
+    property bool rowPlaceholder: rowData.placeholder
+    property string rowText: rowData.text
     // The stable id the history entry stores; a row index moves, a block id does not.
-    property int rowBlockId: model.blockId
+    property int rowBlockId: rowData.blockId
 
     // The window-level fold flushes through here: the debounce belongs to the editor, and
     // a fold that left it running would save stale text over the folded snapshot.
@@ -71,46 +97,46 @@ Item {
     Item {
         id: sectionHeading
         visible: rowItem.isHeading
-                 && !(host.namedPageHeaderVisible && model.kind === "page-header"
-                      && model.date === "")
+                 && !(host.namedPageHeaderVisible && rowData.kind === "page-header"
+                      && rowData.date === "")
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 4
-        anchors.right: host.offersDayMode(model.kind, model.date)
+        anchors.right: host.offersDayMode(rowData.kind, rowData.date)
                        ? dayModeControl.left : parent.right
-        anchors.rightMargin: host.offersDayMode(model.kind, model.date) ? 8 : 0
+        anchors.rightMargin: host.offersDayMode(rowData.kind, rowData.date) ? 8 : 0
         implicitHeight: headingLabel.implicitHeight
         height: implicitHeight
         // The column ends at today, so a future day is only ever on its own page: there the date
         // says that its remote mark is a plan.
-        readonly property bool plannedDay: model.kind === "page-header" && model.date !== ""
-                                          && model.dayMode === "remote"
-                                          && model.date > host.isoToday()
+        readonly property bool plannedDay: rowData.kind === "page-header" && rowData.date !== ""
+                                          && rowData.dayMode === "remote"
+                                          && rowData.date > host.isoToday()
 
         Label {
             id: headingLabel
-            objectName: model.kind === "page-header" && model.date !== "" ? "pageHeading"
-                       : (model.kind === "unlinked-header" ? "unlinkedToggle" : "")
+            objectName: rowData.kind === "page-header" && rowData.date !== "" ? "pageHeading"
+                       : (rowData.kind === "unlinked-header" ? "unlinkedToggle" : "")
             anchors.left: parent.left
             anchors.top: parent.top
             width: sectionHeading.plannedDay ? implicitWidth : sectionHeading.width
             height: sectionHeading.height
-            text: (model.kind === "heading"
-                   || (model.kind === "page-header" && model.date !== ""))
-                  ? Qt.formatDate(new Date(model.date + "T12:00:00"), "dddd, MMMM d, yyyy")
-                  : (model.kind === "unlinked-header"
-                     ? (host.unlinkedExpanded ? "▾ " : "▸ ") + model.text
-                     : model.text)
-            color: model.kind === "page-header" ? theme.text : theme.textMuted
+            text: (rowData.kind === "heading"
+                   || (rowData.kind === "page-header" && rowData.date !== ""))
+                  ? Qt.formatDate(new Date(rowData.date + "T12:00:00"), "dddd, MMMM d, yyyy")
+                  : (rowData.kind === "unlinked-header"
+                     ? (host.unlinkedExpanded ? "▾ " : "▸ ") + rowData.text
+                     : rowData.text)
+            color: rowData.kind === "page-header" ? theme.text : theme.textMuted
             font.family: host.noteFont
-            font.pixelSize: theme.scaled(model.kind === "heading" ? 15
-                                         : (model.kind === "page-header" ? 22 : 12))
+            font.pixelSize: theme.scaled(rowData.kind === "heading" ? 15
+                                         : (rowData.kind === "page-header" ? 22 : 12))
             font.bold: true
-            font.capitalization: (model.kind === "heading" || model.kind === "page-header")
+            font.capitalization: (rowData.kind === "heading" || rowData.kind === "page-header")
                                  ? Font.MixedCase : Font.AllUppercase
-            Accessible.role: model.kind === "unlinked-header"
+            Accessible.role: rowData.kind === "unlinked-header"
                              ? Accessible.Button : Accessible.StaticText
-            Accessible.name: model.kind === "unlinked-header"
+            Accessible.name: rowData.kind === "unlinked-header"
                              ? (host.unlinkedExpanded
                                 ? qsTr("Collapse unlinked mentions")
                                 : qsTr("Expand unlinked mentions"))
@@ -122,8 +148,8 @@ Item {
                 anchors.fill: parent
                 anchors.topMargin: -4
                 anchors.bottomMargin: -4
-                enabled: model.kind === "unlinked-header"
-                cursorShape: model.kind === "unlinked-header"
+                enabled: rowData.kind === "unlinked-header"
+                cursorShape: rowData.kind === "unlinked-header"
                              ? Qt.PointingHandCursor : Qt.ArrowCursor
                 onClicked: host.unlinkedExpanded = !host.unlinkedExpanded
             }
@@ -165,9 +191,9 @@ Item {
         host: rowItem.host
         journal: rowItem.journal
         theme: rowItem.theme
-        visible: host.offersDayMode(model.kind, model.date)
-        dayDate: model.date
-        mode: model.dayMode
+        visible: host.offersDayMode(rowData.kind, rowData.date)
+        dayDate: rowData.date
+        mode: rowData.dayMode
         anchors.right: parent.right
         anchors.verticalCenter: sectionHeading.verticalCenter
     }
@@ -183,7 +209,7 @@ Item {
 
         Item {
             id: indentSpacer
-            width: 24 + model.depth * 24
+            width: 24 + rowData.depth * 24
             height: 1
         }
 
@@ -202,20 +228,20 @@ Item {
         Item {
             id: foldButton
             objectName: "foldButton"
-            visible: rowItem.isBlock && model.foldable
+            visible: rowItem.isBlock && rowData.foldable
             // A 24x24 target centred on the chevron (14x20 before, centred at depth*24+7):
             // the Item grows into the guide gutter on the left, the chevron does not move.
-            x: model.depth * 24 - 5
+            x: rowData.depth * 24 - 5
             width: 24
             height: 24
             anchors.verticalCenter: parent.verticalCenter
 
             Accessible.role: Accessible.Button
-            Accessible.name: model.collapsed ? qsTr("Unfold block") : qsTr("Fold block")
+            Accessible.name: rowData.collapsed ? qsTr("Unfold block") : qsTr("Fold block")
 
             Label {
                 anchors.centerIn: parent
-                text: model.collapsed ? "▸" : "▾"
+                text: rowData.collapsed ? "▸" : "▾"
                 color: theme.textGhost
                 font.pixelSize: theme.scaled(12)
             }
@@ -223,18 +249,18 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: host.toggleFold(index, model.depth, model.collapsed)
+                onClicked: host.toggleFold(index, rowData.depth, rowData.collapsed)
             }
         }
 
         Rectangle {
-            visible: rowItem.isBlock && model.marker === "" && !rowItem.hovered && !editor.activeFocus
+            visible: rowItem.isBlock && rowData.marker === "" && !rowItem.hovered && !editor.activeFocus
             x: indentSpacer.width + 8.5
             width: 5
             height: 5
             radius: theme.dvalue(2.5)
             anchors.verticalCenter: parent.verticalCenter
-            color: model.collapsed ? theme.accent : theme.textGhost
+            color: rowData.collapsed ? theme.accent : theme.textGhost
         }
 
         // The marker box is both the affordance and the state.
@@ -242,28 +268,28 @@ Item {
             id: markerBox
             objectName: rowItem.isAgenda ? "agendaCheck" : "blockCheck"
             // Only worth drawing when it says something, or when the pointer is near it.
-            visible: model.marker !== "" || rowItem.hovered || editor.activeFocus
+            visible: rowData.marker !== "" || rowItem.hovered || editor.activeFocus
             x: indentSpacer.width + 4
             width: 14
             height: 14
             radius: theme.dvalue(3)
             anchors.verticalCenter: parent.verticalCenter
-            color: model.marker === "" ? "transparent" : host.markerColour(model.marker)
-            border.color: host.markerColour(model.marker)
+            color: rowData.marker === "" ? "transparent" : host.markerColour(rowData.marker)
+            border.color: host.markerColour(rowData.marker)
             border.width: 1
 
             Accessible.role: rowItem.isAgenda ? Accessible.CheckBox : Accessible.Button
             Accessible.name: rowItem.isAgenda
-                             ? (model.marker === "DONE" ? qsTr("Done") : qsTr("Mark done"))
-                             : (model.marker === ""
+                             ? (rowData.marker === "DONE" ? qsTr("Done") : qsTr("Mark done"))
+                             : (rowData.marker === ""
                                 ? qsTr("Set block marker")
-                                : qsTr("Block marker: %1").arg(model.marker))
+                                : qsTr("Block marker: %1").arg(rowData.marker))
             Accessible.checkable: rowItem.isAgenda
-            Accessible.checked: rowItem.isAgenda && model.marker === "DONE"
+            Accessible.checked: rowItem.isAgenda && rowData.marker === "DONE"
 
             Label {
                 anchors.centerIn: parent
-                visible: model.marker === "DONE"
+                visible: rowData.marker === "DONE"
                 text: "\u2713"
                 color: theme.page
                 font.pixelSize: theme.scaled(10)
@@ -292,21 +318,21 @@ Item {
 
         Rectangle {
             id: markerBadge
-            visible: model.marker !== ""
+            visible: rowData.marker !== ""
             x: markerBox.x + markerBox.width + 5
             width: markerLabel.implicitWidth + 10
             height: 18
             radius: theme.dvalue(4)
             anchors.verticalCenter: parent.verticalCenter
-            color: model.marker === "TODO"
+            color: rowData.marker === "TODO"
                    ? theme.warningBg
-                   : (model.marker === "DOING" ? theme.accentBg : theme.successBg)
+                   : (rowData.marker === "DOING" ? theme.accentBg : theme.successBg)
 
             Label {
                 id: markerLabel
                 anchors.centerIn: parent
-                text: model.marker
-                color: host.markerColour(model.marker)
+                text: rowData.marker
+                color: host.markerColour(rowData.marker)
                 font.pixelSize: theme.scaled(10)
                 font.bold: true
             }
@@ -314,19 +340,19 @@ Item {
 
         Rectangle {
             id: scheduledChipBox
-            visible: !rowItem.isAgenda && model.scheduled !== ""
+            visible: !rowItem.isAgenda && rowData.scheduled !== ""
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             width: scheduledChip.implicitWidth + 12
             height: 20
             radius: theme.dvalue(4)
-            color: model.overdue ? theme.dangerBg : theme.chipBg
+            color: rowData.overdue ? theme.dangerBg : theme.chipBg
 
             Label {
                 id: scheduledChip
                 anchors.centerIn: parent
-                text: host.formatDay(model.scheduled)
-                color: model.overdue ? theme.danger : theme.textFaint
+                text: host.formatDay(rowData.scheduled)
+                color: rowData.overdue ? theme.danger : theme.textFaint
                 font.pixelSize: theme.scaled(11)
             }
         }
@@ -334,17 +360,17 @@ Item {
         TextEdit {
             id: editor
             objectName: "blockEditor"
-            visible: rowItem.isBlock && (rowItem.editing || model.text === "")
+            visible: rowItem.isBlock && (rowItem.editing || rowData.text === "")
             anchors.left: markerBadge.visible ? markerBadge.right : markerBox.right
             anchors.leftMargin: 8
             anchors.right: scheduledChipBox.visible ? scheduledChipBox.left : parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            text: model.text
-            color: model.marker === "DONE" ? theme.textFaint : theme.text
+            text: rowData.text
+            color: rowData.marker === "DONE" ? theme.textFaint : theme.text
             font.family: host.noteFont
             font.pixelSize: theme.scaled(journal.note_size)
-            font.strikeout: model.marker === "DONE"
+            font.strikeout: rowData.marker === "DONE"
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             activeFocusOnPress: true
@@ -397,7 +423,7 @@ Item {
                 const token = host.slashTokenAt(editor.text, editor.cursorPosition)
                 if (token !== null && host.slashMatches(token.query).length > 0) {
                     debounce.stop()
-                    host.openSlash(index, token, editor.text, model.text,
+                    host.openSlash(index, token, editor.text, rowData.text,
                                    host.caretAnchor(editor))
                     return
                 }
@@ -407,13 +433,13 @@ Item {
                 // Only text that differs from the stored one needs saving: a caret that merely
                 // moved inside a block would otherwise queue a save, rebuild the model and put
                 // the caret back where it was.
-                if (!editor.inputMethodComposing && editor.text !== model.text) {
+                if (!editor.inputMethodComposing && editor.text !== rowData.text) {
                     debounce.restart()
                 }
             }
 
             onTextChanged: {
-                if (host.rebuilding || (!activeFocus && editor.text === model.text)) {
+                if (host.rebuilding || (!activeFocus && editor.text === rowData.text)) {
                     return
                 }
                 host.focusRow = index
@@ -594,7 +620,7 @@ Item {
                 } else if (event.key === Qt.Key_R
                            && (event.modifiers & Qt.ControlModifier)
                            && (event.modifiers & Qt.ShiftModifier)) {
-                    host.cycleRemoteDay()
+                    host.toggleRemoteDay()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Period
                            && (event.modifiers & Qt.ControlModifier)) {
@@ -618,7 +644,7 @@ Item {
                     // Backspace on an empty block removes it; on a day's first block the
                     // core refuses to merge across days, so nothing is lost.
                     debounce.stop()
-                    if (!model.placeholder) {
+                    if (!rowData.placeholder) {
                         host.rebuilding = true
                         journal.remove(index)
                     }
@@ -628,7 +654,7 @@ Item {
                     // nothing about block creation, indentation, or other days.
                     debounce.stop()
                     host.rebuilding = true
-                    if (text !== model.text) {
+                    if (text !== rowData.text) {
                         journal.edit(index, text)
                     }
                     if (event.modifiers & Qt.ShiftModifier) {
@@ -654,9 +680,9 @@ Item {
         TextEdit {
             id: rendered
             objectName: "blockRendered"
-            visible: rowItem.isBlock && !rowItem.editing && model.text !== ""
+            visible: rowItem.isBlock && !rowItem.editing && rowData.text !== ""
             textFormat: TextEdit.RichText
-            text: model.html
+            text: rowData.html
             readOnly: true
             selectByMouse: false
             anchors.left: markerBadge.visible ? markerBadge.right : markerBox.right
@@ -664,15 +690,20 @@ Item {
             anchors.right: scheduledChipBox.visible ? scheduledChipBox.left : parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            color: model.marker === "DONE" ? theme.textFaint : theme.text
+            color: rowData.marker === "DONE" ? theme.textFaint : theme.text
             font.family: host.noteFont
             font.pixelSize: theme.scaled(journal.note_size)
-            font.strikeout: model.marker === "DONE"
+            font.strikeout: rowData.marker === "DONE"
             wrapMode: TextEdit.Wrap
 
-            // The pointer turns into a hand over a link and stays an I-beam elsewhere.
-            onLinkHovered: (link) => rendered.cursorShape =
-                            link === "" ? Qt.IBeamCursor : Qt.PointingHandCursor
+            // The pointer turns into a hand over a link and stays an I-beam elsewhere. A TextEdit has
+            // no `cursorShape` of its own, so the handler that owns the pointer asks the same hit test
+            // the tap below uses, on every move.
+            HoverHandler {
+                objectName: "linkPointer"
+                cursorShape: rendered.linkAt(point.position.x, point.position.y) === ""
+                             ? Qt.IBeamCursor : Qt.PointingHandCursor
+            }
 
             // A click on a link follows it; a click anywhere else starts editing there. The tap
             // handler takes the press, so the read-only view never gets to emit `linkActivated`
@@ -685,7 +716,7 @@ Item {
                         return
                     }
                     const shown = rendered.positionAt(event.position.x, event.position.y)
-                    host.beginEdit(index, journal.raw_position(model.text, shown))
+                    host.beginEdit(index, journal.raw_position(rowData.text, shown))
                 }
             }
         }
@@ -705,15 +736,15 @@ Item {
             clip: true
             // Summary rows are not edited, so they show the finished text: marks dropped and
             // links live.
-            text: model.html === "" ? qsTr("(empty block)") : model.html
+            text: rowData.html === "" ? qsTr("(empty block)") : rowData.html
             textFormat: Text.RichText
             onLinkActivated: (link) => host.openLink(link)
-            color: model.overdue ? theme.danger : theme.text
+            color: rowData.overdue ? theme.danger : theme.text
             font.family: host.noteFont
             font.pixelSize: theme.scaled(journal.note_size)
             elide: Text.ElideRight
             Accessible.role: rowItem.isResultPage ? Accessible.ListItem : Accessible.StaticText
-            Accessible.name: model.text
+            Accessible.name: rowData.text
         }
 
         // A page found by name opens with one click: this row is a result, not an editor.
@@ -721,7 +752,7 @@ Item {
             anchors.fill: agendaText
             enabled: rowItem.isResultPage
             cursorShape: Qt.PointingHandCursor
-            onClicked: host.openPage(model.text)
+            onClicked: host.openPage(rowData.text)
         }
 
         Label {
@@ -736,24 +767,24 @@ Item {
             bottomPadding: theme.dvalue(2)
             background: Rectangle {
                 radius: theme.dvalue(4)
-                color: model.overdue ? theme.dangerBg : theme.chipBg
+                color: rowData.overdue ? theme.dangerBg : theme.chipBg
             }
             text: {
                 if (rowItem.isReference) {
-                    const isDate = /^\d{4}-\d{2}-\d{2}$/.test(model.source)
-                    return isDate ? "from " + host.formatDay(model.source) : "from " + model.source
+                    const isDate = /^\d{4}-\d{2}-\d{2}$/.test(rowData.source)
+                    return isDate ? "from " + host.formatDay(rowData.source) : "from " + rowData.source
                 }
                 if (!rowItem.isAgenda) {
                     return ""
                 }
-                const day = host.formatDay(model.scheduled)
-                const isDate = /^\d{4}-\d{2}-\d{2}$/.test(model.source)
-                if (model.source === "" || model.source === model.scheduled) {
+                const day = host.formatDay(rowData.scheduled)
+                const isDate = /^\d{4}-\d{2}-\d{2}$/.test(rowData.source)
+                if (rowData.source === "" || rowData.source === rowData.scheduled) {
                     return day
                 }
-                return day + " · from " + (isDate ? host.formatDay(model.source) : model.source)
+                return day + " · from " + (isDate ? host.formatDay(rowData.source) : rowData.source)
             }
-            color: model.overdue ? theme.danger : theme.textFaint
+            color: rowData.overdue ? theme.danger : theme.textFaint
             font.pixelSize: theme.scaled(11)
             Accessible.role: rowItem.isReference ? Accessible.Button : Accessible.StaticText
             Accessible.name: rowItem.isReference
@@ -768,7 +799,7 @@ Item {
             anchors.margins: -4
             enabled: rowItem.isReference
             cursorShape: Qt.PointingHandCursor
-            onClicked: host.openSource(model.blockId, model.source)
+            onClicked: host.openSource(rowData.blockId, rowData.source)
         }
     }
 
@@ -776,7 +807,7 @@ Item {
     // the fence as code and says why in one quiet line.
     Column {
         id: diagramArea
-        visible: (model.diagram !== "" || model.diagramError !== "")
+        visible: (rowData.diagram !== "" || rowData.diagramError !== "")
                  && !rowItem.isHeading && !rowItem.isCollapsedMention
         anchors.top: blockRow.bottom
         anchors.topMargin: 8
@@ -787,7 +818,7 @@ Item {
         spacing: theme.dvalue(6)
 
         Rectangle {
-            visible: model.diagram !== ""
+            visible: rowData.diagram !== ""
             width: Math.min(diagramImg.implicitWidth + 16, diagramArea.width)
             height: diagramImg.height + 16
             color: theme.panel
@@ -797,9 +828,9 @@ Item {
             Image {
                 id: diagramImg
                 objectName: "diagram"
-                visible: model.diagram !== ""
+                visible: rowData.diagram !== ""
                 anchors.centerIn: parent
-                source: model.diagram
+                source: rowData.diagram
                 width: Math.min(implicitWidth, Math.max(0, diagramArea.width - 16))
                 height: implicitWidth > 0
                         ? Math.min(width * implicitHeight / implicitWidth, 420)
@@ -811,8 +842,8 @@ Item {
 
         Label {
             objectName: "diagramError"
-            visible: model.diagramError !== ""
-            text: model.diagramError
+            visible: rowData.diagramError !== ""
+            text: rowData.diagramError
             color: theme.danger
             font.pixelSize: theme.scaled(12)
             width: parent.width
