@@ -12,10 +12,12 @@
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMutex>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QQuickTextDocument>
+#include <QStringList>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextDocument>
@@ -24,6 +26,8 @@
 #include <QWheelEvent>
 #include <QPointingDevice>
 #include <QMouseEvent>
+
+#include <cstdio>
 
 namespace {
 QObject* g_root = nullptr;
@@ -39,6 +43,58 @@ QAbstractItemModel* journal_model() {
     }
     const auto models = g_root->findChildren<QAbstractItemModel*>();
     return models.isEmpty() ? nullptr : models.first();
+}
+
+// Every message Qt's own handler would have printed, kept in the order it arrived. The QML check
+// reads this instead of parsing the terminal, so it sees a warning whether or not stderr is a tty.
+QMutex g_messageMutex;
+QStringList g_messages;
+QtMessageHandler g_previousHandler = nullptr;
+
+void capture_message(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+    {
+        QMutexLocker locker(&g_messageMutex);
+        g_messages.append(message);
+    }
+    if (g_previousHandler) {
+        g_previousHandler(type, context, message);
+    } else if (type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg) {
+        // Keep a human's terminal readable while the harness is running: the default handler prints
+        // through a tty only, and there is none here.
+        std::fprintf(stderr, "%s\n", message.toLocal8Bit().constData());
+    }
+}
+
+void collect_named(QQuickItem* item, const QString& name, QList<QQuickItem*>& out);
+QList<QQuickItem*> block_rows();
+
+// The link inside `index`'s rendered row, as a point in that item. A row being edited draws no
+// anchors; a row at rest with no link answers false.
+bool link_point(int index, QQuickItem** item, QPointF* point) {
+    const auto rows = block_rows();
+    if (index < 0 || index >= rows.size()) {
+        return false;
+    }
+    QList<QQuickItem*> rendered;
+    collect_named(rows.at(index), QStringLiteral("blockRendered"), rendered);
+    if (rendered.isEmpty()) {
+        return false;
+    }
+    auto* surface = rendered.first();
+    for (qreal y = 2; y < surface->height(); y += 4) {
+        for (qreal x = 2; x < surface->width(); x += 8) {
+            QString link;
+            if (!QMetaObject::invokeMethod(surface, "linkAt", Q_RETURN_ARG(QString, link),
+                                           Q_ARG(double, x), Q_ARG(double, y))
+                || link.isEmpty()) {
+                continue;
+            }
+            *item = surface;
+            *point = QPointF(x, y);
+            return true;
+        }
+    }
+    return false;
 }
 } // namespace
 
@@ -318,45 +374,64 @@ QString lognotes_note_font() {
     return editor ? editor->property("font").value<QFont>().family() : QString();
 }
 
+namespace {
+void move_pointer(QQuickWindow* w, const QPointF& scene) {
+    QMouseEvent move(QEvent::MouseMove, scene, w->mapToGlobal(scene.toPoint()), Qt::NoButton,
+                     Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &move);
+}
+} // namespace
+
 bool lognotes_click_link(int index) {
     auto* w = window();
-    if (!w) {
+    QQuickItem* item = nullptr;
+    QPointF point;
+    if (!w || !link_point(index, &item, &point)) {
         return false;
     }
-    const auto rows = block_rows();
-    if (index < 0 || index >= rows.size()) {
-        return false;
-    }
+    const QPointF scene = item->mapToScene(point);
+    const QPointF global = w->mapToGlobal(scene.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, scene, global, Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, scene, global, Qt::LeftButton, Qt::NoButton,
+                        Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &release);
+    // A click does not move the pointer, so a mouse left standing over the link would hover whatever
+    // opens there later — the slash menu's rows select themselves on hover. Move it out of the column.
+    move_pointer(w, QPointF(2, 2));
+    return true;
+}
 
-    // Only a row at rest draws anchors; the editor needs Ctrl+click.
-    QList<QQuickItem*> rendered;
-    collect_named(rows.at(index), QStringLiteral("blockRendered"), rendered);
-    if (rendered.isEmpty()) {
+bool lognotes_hover_link(int index) {
+    auto* w = window();
+    QQuickItem* item = nullptr;
+    QPointF point;
+    if (!w || !link_point(index, &item, &point)) {
         return false;
     }
-    auto* item = rendered.first();
+    move_pointer(w, item->mapToScene(point));
+    return true;
+}
 
-    // Walk the rendered text until the item's own hit test says there is a link under the point.
-    for (qreal y = 2; y < item->height(); y += 4) {
-        for (qreal x = 2; x < item->width(); x += 8) {
-            QString link;
-            if (!QMetaObject::invokeMethod(item, "linkAt", Q_RETURN_ARG(QString, link),
-                                           Q_ARG(double, x), Q_ARG(double, y))
-                || link.isEmpty()) {
-                continue;
-            }
-            const QPointF scene = item->mapToScene(QPointF(x, y));
-            const QPointF global = w->mapToGlobal(scene.toPoint());
-            QMouseEvent press(QEvent::MouseButtonPress, scene, global, Qt::LeftButton,
-                              Qt::LeftButton, Qt::NoModifier);
-            QCoreApplication::sendEvent(w, &press);
-            QMouseEvent release(QEvent::MouseButtonRelease, scene, global, Qt::LeftButton,
-                                Qt::NoButton, Qt::NoModifier);
-            QCoreApplication::sendEvent(w, &release);
-            return true;
-        }
+void lognotes_capture_messages() {
+    if (g_previousHandler) {
+        return;
     }
-    return false;
+    g_previousHandler = qInstallMessageHandler(capture_message);
+}
+
+int lognotes_message_count() {
+    QMutexLocker locker(&g_messageMutex);
+    return g_messages.size();
+}
+
+QString lognotes_message_at(int index) {
+    QMutexLocker locker(&g_messageMutex);
+    if (index < 0 || index >= g_messages.size()) {
+        return {};
+    }
+    return g_messages.at(index);
 }
 
 bool lognotes_visible(const QString& name) {

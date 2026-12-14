@@ -12,6 +12,7 @@
 - `make test` — every unit test.
 - `make livetest` — the real window, driven by a scripted scenario; use the `verify-lognotes` skill for
   anything a user can see.
+- `make qml-diagnostics` — the same scenarios offscreen, failing on any QML warning a run prints.
 
 ## Conventions
 

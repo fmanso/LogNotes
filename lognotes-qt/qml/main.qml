@@ -16,7 +16,14 @@ ApplicationWindow {
     // true — a window that is created hidden and then shown gets tiled by the compositor, and one that is
     // never shown at all is a window nobody can use.
     visible: true
-    opacity: root.revealed ? 1 : 0
+    // Window opacity is a QPA capability, and not every plugin has it: Wayland has no protocol for it
+    // (the compositor printed "This plugin does not support setting window opacity" and ignored the
+    // value), and offscreen/minimal, which the tests run on, have none either. The fade is cosmetic,
+    // so it is set only on the plugins known to implement it; everywhere else the window is opaque
+    // from the start, which is what it looked like there anyway. The list is an allowlist on purpose:
+    // a new platform starts with no fade rather than a warning on every reveal.
+    readonly property bool windowOpacitySupported: ["xcb", "windows", "cocoa"].includes(Qt.platform.pluginName)
+    opacity: root.windowOpacitySupported && !root.revealed ? 0 : 1
     title: qsTr("LogNotes")
     color: theme.page
 
@@ -1180,7 +1187,7 @@ ApplicationWindow {
 
     Shortcut {
         sequences: ["Ctrl+K"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: {
             if (!root.modalDialogOpen() && root.claimShortcutAction()) {
                 root.focusSearch()
@@ -1190,7 +1197,7 @@ ApplicationWindow {
 
     Shortcut {
         sequences: ["Ctrl+B"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: {
             if (!root.modalDialogOpen() && root.claimShortcutAction()) {
                 root.sidebarOpen = !root.sidebarOpen
@@ -1200,19 +1207,19 @@ ApplicationWindow {
 
     Shortcut {
         sequences: ["Alt+Left"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: root.navigateBack()
     }
 
     Shortcut {
         sequences: ["Alt+Right"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: root.navigateForward()
     }
 
     Shortcut {
         sequences: ["Ctrl+Shift+R"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: root.toggleRemoteDay()
     }
 
@@ -1221,7 +1228,7 @@ ApplicationWindow {
     // route there, so the window shortcut carries it instead.
     Shortcut {
         sequences: ["Escape"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         enabled: root.remoteStatsOpen
         onActivated: {
             if (!root.modalDialogOpen()) {
@@ -1232,7 +1239,7 @@ ApplicationWindow {
 
     Shortcut {
         sequences: ["Ctrl+Shift+T"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: {
             if (root.claimShortcutAction()) {
                 root.toggleThemePicker()
@@ -1242,19 +1249,19 @@ ApplicationWindow {
 
     Shortcut {
         sequences: ["Ctrl+Shift+S"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: root.scheduleCurrentBlock()
     }
 
     Shortcut {
         sequences: ["Ctrl+."]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: root.foldCurrentBlock()
     }
 
     Shortcut {
         sequences: ["Ctrl+/"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         onActivated: root.openShortcutsHelp()
     }
 
@@ -2346,7 +2353,7 @@ ApplicationWindow {
     // here, after every field it names, so the enabled binding reads items that already exist.
     Shortcut {
         sequences: ["?", "Shift+?", "Shift+/"]
-        context: Shortcut.WindowShortcut
+        context: Qt.WindowShortcut
         enabled: !searchField.activeFocus && !fontDialog.fieldFocused
                  && !renamePageDialog.fieldFocused && !newBoardDialog.fieldFocused
                  && !blockPicker.fieldFocused && !dumpDialog.fieldFocused

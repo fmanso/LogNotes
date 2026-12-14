@@ -62,6 +62,15 @@ QString lognotes_note_font();
 // that row is being edited or holds no link.
 bool lognotes_click_link(int index);
 
+// Moves the pointer over a link inside the index-th block row at rest, without clicking it — the path
+// that used to print a cursorShape error. False when that row is being edited or holds no link.
+bool lognotes_hover_link(int index);
+
+// Captures Qt's messages (QML warnings included) so the harness can report what a run printed.
+void lognotes_capture_messages();
+int lognotes_message_count();
+QString lognotes_message_at(int index);
+
 // Whether any item with this objectName is on screen — how the sidebar's toggle is checked.
 bool lognotes_visible(const QString& name);
 

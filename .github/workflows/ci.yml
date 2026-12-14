@@ -64,6 +64,12 @@ jobs:
       - name: Unit tests
         run: cargo test --workspace --jobs 2
 
+      # The window's own diagnostics: a binding that warns is a binding that did nothing. The two
+      # driven scenarios start the real QML offscreen and fail on the first warning that carries a
+      # QML location.
+      - name: QML diagnostics
+        run: make qml-diagnostics
+
       - name: Package
         run: make dist
 

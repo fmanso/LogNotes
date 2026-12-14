@@ -43,6 +43,14 @@ mod ffi {
         fn lognotes_note_font() -> QString;
         #[rust_name = "click_link"]
         fn lognotes_click_link(index: i32) -> bool;
+        #[rust_name = "hover_link"]
+        fn lognotes_hover_link(index: i32) -> bool;
+        #[rust_name = "capture_messages"]
+        fn lognotes_capture_messages();
+        #[rust_name = "message_count"]
+        fn lognotes_message_count() -> i32;
+        #[rust_name = "message_at"]
+        fn lognotes_message_at(index: i32) -> QString;
         #[rust_name = "visible"]
         fn lognotes_visible(name: &QString) -> bool;
         #[rust_name = "row_html"]

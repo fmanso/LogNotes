@@ -41,6 +41,7 @@ Popup {
         }
 
         QuietButton {
+            id: renamePageMenuItem
             objectName: "renamePageMenuItem"
             width: parent.width
             text: qsTr("Rename")

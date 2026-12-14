@@ -1007,6 +1007,25 @@ struct OpenDump {
     proposal: Option<ai::DumpProposal>,
 }
 
+/// The value a role answers with when there is no row to read it from.
+///
+/// A delegate can ask for an index the model has just dropped — during a snapshot reset the view still
+/// holds the old items for a turn. An invalid `QVariant` reaches QML as `undefined`, which warns on every
+/// typed property it is assigned to (a block's `rowDepth`, its text, its diagram URL). Answering with the
+/// role's own type keeps a delegate that is about to disappear quiet, and keeps the role contract true:
+/// a bool role is always a bool.
+fn role_default(role: Role) -> QVariant {
+    match role {
+        Role::Depth | Role::Children => QVariant::from(&0i32),
+        // A row that is gone is not an editable block; -1 is the placeholder's "no block" id.
+        Role::BlockId => QVariant::from(&(-1i64)),
+        Role::Placeholder | Role::Overdue | Role::Collapsed | Role::Foldable | Role::Written => {
+            QVariant::from(&false)
+        }
+        _ => QVariant::from(&QString::from("")),
+    }
+}
+
 impl qobject::Journal {
     fn row_count(&self, _parent: &QModelIndex) -> i32 {
         self.rows.len() as i32
@@ -1015,7 +1034,7 @@ impl qobject::Journal {
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
         let role = Role { repr: role };
         let Some(row) = self.rows.get(index.row() as usize) else {
-            return QVariant::default();
+            return role_default(role);
         };
         match role {
             Role::Kind => {
@@ -4044,6 +4063,25 @@ mod tests {
             collapsed: false,
             child_count: 0,
         }
+    }
+
+    #[test]
+    fn a_role_asked_for_a_row_the_model_dropped_answers_with_its_type() {
+        assert_eq!(role_default(Role::Depth).value::<i32>(), Some(0));
+        assert_eq!(role_default(Role::BlockId).value::<i64>(), Some(-1));
+        assert_eq!(role_default(Role::Written).value::<bool>(), Some(false));
+        assert_eq!(
+            role_default(Role::Text)
+                .value::<QString>()
+                .map(|text| text.to_string()),
+            Some(String::new())
+        );
+        assert_eq!(
+            role_default(Role::Date)
+                .value::<QString>()
+                .map(|date| date.to_string()),
+            Some(String::new())
+        );
     }
 
     #[test]

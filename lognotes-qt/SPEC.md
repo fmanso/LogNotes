@@ -381,8 +381,11 @@ the caret on the empty body line, because a fence is the only way the block can 
   through that factor (`root.scaled` / `root.dvalue`), multiplied constants only. The theme is read
   from the store, so the window fades in once the first snapshot arrives — `opacity`, not `visible`:
   a window hidden and then shown gets tiled by the compositor, which changes every layout assumption
-  in the app. The built-in palette is seeded into the model at `start`, so the error pane never draws
-  with the transparent fallback.
+  in the app. Window opacity is a QPA capability, so the fade is set only where the plugin implements
+  it (`xcb`, `windows`, `cocoa`); Wayland has no protocol for it and offscreen/minimal have none, so
+  there the window is opaque from the start rather than printing a warning on every reveal. The
+  built-in palette is seeded into the model at `start`, so the error pane never draws with the
+  transparent fallback.
 - **The bar and the sidebar are the shell.** The top bar holds the wordmark, sidebar toggle, and search;
   Windows also has its window controls. The sidebar pins Journal, Back, Forward, New board, Go to date,
   and Settings above the scrolling Favourites and Recent collections, with the theme control pinned at the

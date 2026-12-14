@@ -237,7 +237,7 @@ ThemedDialogBase {
 
                         Label {
                             anchors.centerIn: parent
-                            visible: host.dumpChecked[index]
+                            visible: host.dumpChecked[index] === true
                             text: "\u2713"
                             color: theme.page
                             font.pixelSize: theme.scaled(11)
