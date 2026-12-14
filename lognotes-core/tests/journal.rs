@@ -548,8 +548,8 @@ fn quarter_at(store: &Store, year: i32, quarter: u8, today: &str) -> Option<Remo
         .find(|entry| entry.year == year && entry.quarter == quarter)
 }
 
-// Scenario: remote-work / A journal day carries a day mode / Mark a day
-// Scenario: remote-work / A journal day carries a day mode / Mark a day office
+// Scenario: remote-work / A journal day carries a day mode / Mark a day remote
+// Scenario: remote-work / A journal day carries a day mode / Turn a day back to office
 // Scenario: remote-work / A journal day carries a day mode / Toggle a day
 #[test]
 fn marking_a_day_stays_outside_undo_and_writes_no_page() {

@@ -4654,7 +4654,7 @@ pub fn run() -> ! {
     let switch_name = |date: &str| format!("Remote, {}", long_date(date));
     let planned_switch_name = |date: &str| format!("Remote, {}, planned", long_date(date));
 
-    // Scenario: remote-work / A journal day carries a day mode / Mark a day
+    // Scenario: remote-work / A journal day carries a day mode / Mark a day remote
     // Scenario: remote-work / The mode is set from the journal and the day page / From the day page
     // Scenario: remote-work / The journal shows the current quarter / Current quarter
     // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
@@ -4681,6 +4681,7 @@ pub fn run() -> ! {
     .to_string();
     let office_gone = !driver::visible(&QString::from("dayModeOffice"))
         && !driver::visible(&QString::from("dayModeRemote"));
+    // Scenario: remote-work / The mode is set from the journal and the day page / No Office control is offered in the journal
     let switch_size_off = driver::named_size(&QString::from("dayModeSwitch")).to_string();
     let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
     shot("35a-switch-off-light");
@@ -4797,6 +4798,8 @@ pub fn run() -> ! {
     let strip_label = driver::named_text(&QString::from("remoteStripLabel"), 0).to_string();
     let strip_percent = driver::named_text(&QString::from("remoteStripPercent"), 0).to_string();
     let strip_counts = driver::named_text(&QString::from("remoteStripCounts"), 0).to_string();
+    // Scenario: remote-work / The mode is set from the journal and the day page / The switch never moves
+    // Scenario: remote-work / The mode is set from the journal and the day page / One press flips the day
     check(
         "the Remote switch saves remote, clears it on a second press, and keeps one name",
         both_surfaces_agree
@@ -4836,6 +4839,7 @@ pub fn run() -> ! {
     // unclassified result. Done on today's day page, where the first block is today's: back in the
     // column the first visible block belongs to whichever day the column was left scrolled at.
     // Scenario: remote-work / The keyboard toggles the day in view / Toggle announces the result
+    // Scenario: remote-work / The keyboard toggles the day in view / Turning a remote day off clears it
     // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
     driver::call_journal(&QString::from("open_page"), &QString::from(&today));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
@@ -5266,6 +5270,9 @@ pub fn run() -> ! {
     // The calendar pinned today office; the journal reads it as off, and switching it on and off
     // leaves the day with no saved mode, so the cell goes plain. This is the whole of the two
     // write rules: only the calendar creates explicit office, and the journal can take it away.
+    // Scenario: remote-work / The mode is set from the journal and the day page / A day saved as office before reads as off
+    // Scenario: remote-work / Two day-mode write rules, each deliberate / The calendar pins office
+    // Scenario: remote-work / Two day-mode write rules, each deliberate / The journal unpins office
     driver::press_key(key::ESCAPE, modifier::NONE);
     wait_until(|| !driver::visible(&QString::from("remoteStatsPage")));
     driver::settle();
@@ -5496,6 +5503,7 @@ pub fn run() -> ! {
     driver::settle();
     let r_result = mode_on(&expected_pd);
     // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Ctrl+Shift+R toggles the focused calendar cell
+    // Scenario: remote-work / Two day-mode write rules, each deliberate / The shortcut keeps the calendar's rule on the calendar
     check(
         "ctrl+shift+r toggles the focused calendar cell with the same announcement",
         r_result == flipped(before_r)
@@ -5773,6 +5781,7 @@ pub fn run() -> ! {
     );
     // The future day's header says planned while its switch is on, in the switch's name too; a
     // press turns it off, which clears the row and drops the word, and another turns it back on.
+    // Scenario: remote-work / The mode is set from the journal and the day page / A future day page says planned
     let planned_shown = driver::visible(&QString::from("dayPagePlanned"))
         && driver::named_text(&QString::from("dayPagePlanned"), 0).to_string() == "planned";
     let future_switch_name =

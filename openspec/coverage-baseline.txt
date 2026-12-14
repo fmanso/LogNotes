@@ -66,9 +66,11 @@ project-digest / The digest separates a living brief from a timeline / Existing 
 project-digest / Consolidation is validated and reports its result / Failure
 
 # remote-work
+# The switch's flip is announced through Accessible.announce, which the driver cannot observe; the
+# livetest proves the focus half only.
+remote-work / The mode is set from the journal and the day page / A flip is spoken and focus stays
 remote-work / A journal day carries a day mode / A named page is not a workday
 remote-work / The mode is set from the journal and the day page / From the journal heading
-remote-work / The mode is set from the journal and the day page / Clicking the active pill makes office explicit
 remote-work / The keyboard toggles the day in view / From a board
 
 # whiteboard-canvas
