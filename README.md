@@ -77,24 +77,33 @@ host: it exists only while the app runs, and it writes through the app.
 
 [v0.4.0](https://github.com/fmanso/LogNotes/releases) — a Linux tarball (both binaries, `.desktop`
 entry, icon) and a Windows zip that carries its Qt libraries and both executables, with
-`SHA256SUMS.txt` beside them. Pushing a `v*` tag is what publishes a release: CI builds both
-platforms and attaches them. Every push to main also builds both packages and keeps them as that
-run's artifacts, named with the commit SHA; nothing is published until a tag is pushed.
+`SHA256SUMS.txt` beside them. Boards postdate that release: from the next tag on, both packages also
+carry the board's Excalidraw bundle as `web/` beside the executable, and the Windows zip carries the
+WebEngine that draws it — `QtWebEngineProcess`, its resource files, and the locale fallback — which
+grows the zip to about 150 MB: a Chromium rides along for the board. Pushing a `v*` tag is what
+publishes a release: CI builds both platforms and attaches them. Every push to main also builds both
+packages and keeps them as that run's artifacts, named with the commit SHA; nothing is published
+until a tag is pushed.
 
 ## Installing
 
 On Linux, unpack the tarball and install the files it carries (the version in the names depends on the
-release):
+release; the `web/` folder appears in the first release with boards — v0.4.0 predates them):
 
 ```bash
 tar -xzf lognotes-0.4.0-linux-x86_64.tar.gz
 install -Dm755 lognotes-0.4.0/lognotes-qt ~/.local/bin/lognotes-qt
 install -Dm755 lognotes-0.4.0/lognotes-mcp ~/.local/bin/lognotes-mcp
+cp -r lognotes-0.4.0/web/. ~/.local/bin/web/
 install -Dm644 lognotes-0.4.0/lognotes.desktop ~/.local/share/applications/lognotes.desktop
 install -Dm644 lognotes-0.4.0/lognotes.svg ~/.local/share/icons/hicolor/scalable/apps/lognotes.svg
 install -Dm644 lognotes-0.4.0/README.md ~/.local/share/doc/lognotes/README.md
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```
+
+The `web/` line is the board's Excalidraw bundle: the app loads the canvas from `web/` beside its
+executable, so it follows `lognotes-qt` into `~/.local/bin`, and the Windows zip already puts it beside
+`LogNotes.exe`.
 
 `~/.local/bin` has to be on `PATH` for the desktop entry's `lognotes-qt` and the agent client's
 `lognotes-mcp`. On Windows, unpack the zip and run `LogNotes.exe`; it is portable, so there is nothing to
@@ -107,8 +116,9 @@ because an unsigned one adds no trust over the zip.
 Requires the Rust version pinned in `rust-toolchain.toml`, Qt 6.10 or newer with development headers —
 including Qt WebEngine and Qt WebChannel for the board — and a C++ toolchain (cxx-qt builds the bridge). The
 Linux tarball produced by `make dist` is linked against whatever Qt it was built with, so it needs that
-version or newer on the machine that runs it; the Windows zip carries its Qt libraries, including
-`QtWebEngineProcess`.
+version or newer on the machine that runs it, WebEngine included — on Debian-family systems that runtime
+is the `qt6-webengine` package; the Windows zip carries its Qt libraries, including `QtWebEngineProcess`,
+its resource files, and the locale fallback.
 
 The board's Excalidraw bundle is prebuilt in `lognotes-qt/web/dist`, so running the app needs no Node. To
 rebuild it after changing the page, `make web` (Node 20+ and npm, build time only).
