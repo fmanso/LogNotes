@@ -68,10 +68,8 @@ Item {
         color: theme.rule
     }
 
-    Label {
+    Item {
         id: sectionHeading
-        objectName: model.kind === "page-header" && model.date !== "" ? "pageHeading"
-                   : (model.kind === "unlinked-header" ? "unlinkedToggle" : "")
         visible: rowItem.isHeading
                  && !(host.namedPageHeaderVisible && model.kind === "page-header"
                       && model.date === "")
@@ -81,33 +79,84 @@ Item {
         anchors.right: host.offersDayMode(model.kind, model.date)
                        ? dayModeControl.left : parent.right
         anchors.rightMargin: host.offersDayMode(model.kind, model.date) ? 8 : 0
-        text: (model.kind === "heading" || (model.kind === "page-header" && model.date !== ""))
-              ? Qt.formatDate(new Date(model.date + "T12:00:00"), "dddd, MMMM d, yyyy")
-              : (model.kind === "unlinked-header"
-                 ? (host.unlinkedExpanded ? "▾ " : "▸ ") + model.text
-                 : model.text)
-        color: model.kind === "page-header" ? theme.text : theme.textMuted
-        font.family: host.noteFont
-        font.pixelSize: theme.scaled(model.kind === "heading" ? 15 : (model.kind === "page-header" ? 22 : 12))
-        font.bold: true
-        font.capitalization: (model.kind === "heading" || model.kind === "page-header")
-                             ? Font.MixedCase : Font.AllUppercase
-        Accessible.role: model.kind === "unlinked-header"
-                         ? Accessible.Button : Accessible.StaticText
-        Accessible.name: model.kind === "unlinked-header"
-                         ? (host.unlinkedExpanded
-                            ? qsTr("Collapse unlinked mentions")
-                            : qsTr("Expand unlinked mentions"))
-                         : sectionHeading.text
+        implicitHeight: headingLabel.implicitHeight
+        height: implicitHeight
+        // The column ends at today, so a future day is only ever on its own page: there the date
+        // says that its remote mark is a plan.
+        readonly property bool plannedDay: model.kind === "page-header" && model.date !== ""
+                                          && model.dayMode === "remote"
+                                          && model.date > host.isoToday()
 
-        // The mentions group is the one heading you can click.
-        MouseArea {
-            anchors.fill: parent
-            anchors.topMargin: -4
-            anchors.bottomMargin: -4
-            enabled: model.kind === "unlinked-header"
-            cursorShape: model.kind === "unlinked-header" ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: host.unlinkedExpanded = !host.unlinkedExpanded
+        Label {
+            id: headingLabel
+            objectName: model.kind === "page-header" && model.date !== "" ? "pageHeading"
+                       : (model.kind === "unlinked-header" ? "unlinkedToggle" : "")
+            anchors.left: parent.left
+            anchors.top: parent.top
+            width: sectionHeading.plannedDay ? implicitWidth : sectionHeading.width
+            height: sectionHeading.height
+            text: (model.kind === "heading"
+                   || (model.kind === "page-header" && model.date !== ""))
+                  ? Qt.formatDate(new Date(model.date + "T12:00:00"), "dddd, MMMM d, yyyy")
+                  : (model.kind === "unlinked-header"
+                     ? (host.unlinkedExpanded ? "▾ " : "▸ ") + model.text
+                     : model.text)
+            color: model.kind === "page-header" ? theme.text : theme.textMuted
+            font.family: host.noteFont
+            font.pixelSize: theme.scaled(model.kind === "heading" ? 15
+                                         : (model.kind === "page-header" ? 22 : 12))
+            font.bold: true
+            font.capitalization: (model.kind === "heading" || model.kind === "page-header")
+                                 ? Font.MixedCase : Font.AllUppercase
+            Accessible.role: model.kind === "unlinked-header"
+                             ? Accessible.Button : Accessible.StaticText
+            Accessible.name: model.kind === "unlinked-header"
+                             ? (host.unlinkedExpanded
+                                ? qsTr("Collapse unlinked mentions")
+                                : qsTr("Expand unlinked mentions"))
+                             : (sectionHeading.plannedDay
+                                ? headingLabel.text + qsTr(", planned") : headingLabel.text)
+
+            // The mentions group is the one heading you can click.
+            MouseArea {
+                anchors.fill: parent
+                anchors.topMargin: -4
+                anchors.bottomMargin: -4
+                enabled: model.kind === "unlinked-header"
+                cursorShape: model.kind === "unlinked-header"
+                             ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: host.unlinkedExpanded = !host.unlinkedExpanded
+            }
+        }
+
+        Label {
+            id: plannedDot
+            objectName: "dayPagePlannedDot"
+            visible: sectionHeading.plannedDay
+            anchors.left: headingLabel.right
+            anchors.leftMargin: theme.dvalue(6)
+            anchors.baseline: headingLabel.baseline
+            text: "\u00b7"
+            color: theme.textGhost
+            font.family: host.noteFont
+            font.pixelSize: theme.scaled(12)
+            // A decorative mark: the date and the word beside it already say what it separates.
+            Accessible.ignored: true
+        }
+
+        Label {
+            id: plannedWord
+            objectName: "dayPagePlanned"
+            visible: sectionHeading.plannedDay
+            anchors.left: plannedDot.right
+            anchors.leftMargin: theme.dvalue(4)
+            anchors.baseline: headingLabel.baseline
+            text: qsTr("planned")
+            color: theme.textMuted
+            font.family: host.noteFont
+            font.pixelSize: theme.scaled(12)
+            // The heading's own name ends in ", planned"; read once, not as a second node.
+            Accessible.ignored: true
         }
     }
 
@@ -120,8 +169,7 @@ Item {
         dayDate: model.date
         mode: model.dayMode
         anchors.right: parent.right
-        anchors.bottom: sectionHeading.bottom
-        anchors.bottomMargin: -4
+        anchors.verticalCenter: sectionHeading.verticalCenter
     }
 
     // Anchored layout rather than a Row: an editor whose width is computed from its own
