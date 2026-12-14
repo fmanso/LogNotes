@@ -2199,7 +2199,11 @@ ApplicationWindow {
         boundsBehavior: Flickable.StopAtBounds
         visible: journal.ready && journal.error === "" && journal.view !== "board"
 
-        ScrollBar.vertical: ScrollBar {}
+        // The column's scrollbar overlays the list's right edge, over the delegates: a press in
+        // its strip never reaches the row under it, which made the Remote switch's right end —
+        // where the thumb rests when on — hard to hit. The delegate below therefore reserves the
+        // scrollbar's own width, so no row content goes under it.
+        ScrollBar.vertical: ScrollBar { id: columnScrollBar }
 
         // Days load lazily backwards: reaching the end of what is loaded pulls in a chunk older.
         onAtYEndChanged: {
@@ -2209,7 +2213,7 @@ ApplicationWindow {
         }
 
         delegate: BlockRow {
-            rowWidth: list.width
+            rowWidth: list.width - columnScrollBar.implicitWidth
             host: root
             theme: appTheme
             journal: appJournal

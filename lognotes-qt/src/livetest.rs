@@ -4780,7 +4780,9 @@ pub fn run() -> ! {
     shot("35a3-switch-on-dark");
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
-    let switched_off = driver::click_named(&QString::from("dayModeSwitch"), 0);
+    // Aim at the track's right end, where the thumb rests while on — not the centre: the centre
+    // landed even while the column's overlay scrollbar covered that end and ate the press there.
+    let switched_off = driver::click_named_at(&QString::from("dayModeSwitch"), 0, 0.97, 0.5);
     wait_until(|| today_mode().is_none());
     driver::settle();
     let switch_checked_cleared = driver::accessible(

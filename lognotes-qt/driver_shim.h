@@ -48,6 +48,10 @@ QString lognotes_editor_text(int index);
 // Clicks the centre of the index-th visible item with this objectName.
 bool lognotes_click_named(const QString& name, int index);
 
+// Clicks the index-th visible item at fractions (fx, fy) of its size — so a click can be aimed at a
+// control's track rather than its centre.
+bool lognotes_click_named_at(const QString& name, int index, double fx, double fy);
+
 // Sets a numeric property on the index-th item with this objectName. Used by the board scenario to
 // open an editor without a synthetic double-click.
 

@@ -456,6 +456,11 @@ the caret on the empty body line, because a fence is the only way the block can 
 - **The list keeps no off-screen delegates.** `cacheBuffer: 0` on the column, because every save rebuilds
   the model and a cached delegate from before the rebuild lingers in the tree — invisible on screen,
   but findable by anything that walks it, which is how the live test first clicked a stale star.
+- **The column reserves its scrollbar's lane.** The vertical scrollbar overlays the list's right edge,
+  over the delegates, and a press in its strip never reaches the row under it — which covered the Remote
+  switch's right end, where the thumb rests while on, and made that end hard to press. A delegate's
+  width is therefore the list's width minus the scrollbar's implicit width, so no row content goes
+  under it.
 - **Search is one overlay over the whole graph.** `Ctrl+K` opens a modal with one field; typing asks core
   (120 ms after the last keystroke) and the answer lands in `hits`, which QML turns into a `ListModel` of
   page hits and then block hits, each with where it lives — `today`, a date, or a page name. QML prepends
