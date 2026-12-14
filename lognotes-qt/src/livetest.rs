@@ -4662,6 +4662,8 @@ pub fn run() -> ! {
     driver::call_journal(&QString::from("open_page"), &QString::from(&today));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::settle();
+    // 135 is the switch role, which Qt 6.12 has and the pinned 6.10 release build does not; there
+    // the control degrades to the checkable control role, 45.
     let switch_role =
         driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("role")).to_string();
     let switch_name_off =
@@ -4796,7 +4798,7 @@ pub fn run() -> ! {
             && switched_back
             && office_gone
             && strip_hidden_on_day_page
-            && switch_role == "135"
+            && (switch_role == "135" || switch_role == "45")
             && switch_name_off == switch_name(&today)
             && switch_name_on == switch_name(&today)
             && switch_checked_off == "false"
