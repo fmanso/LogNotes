@@ -58,7 +58,7 @@ entry point do not change, so the driver still grabs the one root window.
 | `Sidebar.qml` | pinned destinations, Back/Forward, Favourites, Recent and the theme toggle |
 | `PageHeader.qml` | the page title, star, page menu trigger and, on a board, Block + |
 | `RemoteStrip.qml` | the quarter label, share, written-day counts, fact mini-bar and planned segment; clicking it opens the statistics page |
-| `DayModeControl.qml` | the segmented Remote \| Office control, shared by day headings and day pages |
+| `DayModeControl.qml` | the Remote switch for a day, shared by day headings and day pages |
 | `RemoteStatsPage.qml` | the Remote work statistics page: fact hero, forecast, the quarter calendar, quarters table and cumulative total |
 | `RemoteCalendar.qml` | the clickable quarter calendar: the echoed quarter's three months, its counts summary and legend, day toggles by click and keys, and one Tab station with date-held focus |
 | `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
@@ -66,7 +66,8 @@ entry point do not change, so the driver still grabs the one root window.
 
 The root owns the state that must survive a delegate rebuild or that several surfaces share: the theme
 choice, note font and font families, `focusRow`/`focusCursor`/`wantsFocus`/`rebuilding`/`focusRetries`,
-`editingRow`, `focusTerm`/`pendingTerm`, the unsaved map, the slash and link menus' state, search state, the
+`dayModeFocusDate`/`dayModeFocusPending`, `editingRow`, `focusTerm`/`pendingTerm`, the unsaved map, the
+slash and link menus' state, search state, the
 sidebar collections, the history stacks, the settings and pending import/export/restore values, the dump
 state, and the one-turn shortcut claim. Every window-level `Shortcut` stays on the root, because it sees keys
 outside a focused editor.
@@ -532,20 +533,32 @@ agenda. The Journal button returns to the column with the same days loaded.
 
 ## Remote work
 
-A journal day carries a saved mode — **Remote**, **Office**, or no saved mode (effective office: the
-Office pill is active unless the saved mode is remote, and that default is announced as selected) — set
-from its heading in the column or its day page's header through the segmented `DayModeControl`: two
-fixed-width pills, the inactive one muted text with no box until hover or focus, the active one
-accent-filled with a check whose space is always reserved, so a pill never grows on activation. Clicking
-an inactive pill selects it; clicking the active Remote pill sets explicit office, clicking the active
-Office pill with no saved mode makes office explicit, and clicking it with a saved office is a no-op.
+A journal day carries a saved mode — **Remote**, **Office**, or no saved mode (effective office: a day
+is office unless a remote mode is saved) — set from its heading in the column or its day page's header
+through one `DayModeControl`, a Remote switch. Office is assumed and has no control: the switch is off
+when the saved mode is not remote, turning it off clears the saved mode rather than writing office (the
+day stores nothing), and turning it on saves remote. A press always flips the day; there is no no-op.
+The control is captioned `Remote` in every state, with a fixed-size track and thumb: on is the accent
+fill, the thumb at the right and a bold caption; off is an outlined track with the thumb at the left
+and a muted caption, so the two states differ without colour alone. Hover tints only the off track, the
+2 DIP accent focus ring sits outside the control, and nothing animates, so the date beside it never
+reflows. It is one checkable control with the role of a switch, the name `Remote, <long date>` plus
+`, planned` on a future day, and the state in its checked flag; a flip is announced to assistive
+technology as `<long date> remote` or `<long date> office`, with `, planned` when it plans a future
+day, and focus returns to that date's switch after the write rebuilds the column. The control says
+nothing about whether the day has notes.
 Both surfaces write the same date-keyed saved mode, outside app undo; an import's modes undo with its
-blocks. `Ctrl+Shift+R` is a window shortcut: it toggles the day of the block that holds the caret (the
+blocks. The journal writes only remote or no saved mode; explicit office is written only by the
+statistics page's calendar, and by data saved before this control, which is what keeps a planned office
+day reachable and the strip's `+N office planned` and the forecast's `plannedOffice` honest. A future
+day's page header shows `· planned` after the date while its switch is on, since the column ends at
+today and a future day is only ever on its own page.
+`Ctrl+Shift+R` is a window shortcut: it toggles the day of the block that holds the caret (the
 delegate exposes `rowDate`/`rowDayMode`/`rowWritten`), the open date on a day page through
 `page_day_mode`, the focused calendar cell on the statistics page through the calendar (the host holds
 its date, written flag and effective mode, so the toggle follows the date across a quarter change), or
 — with no editor focused — the day of the current block row in the journal, between
-remote and office over the saved mode (remote → explicit office; no saved mode or office → remote). A
+remote and office over the saved mode (remote → no saved mode; no saved mode or office → remote). A
 successful toggle announces itself in the note line
 (`<date> remote`, with ` (planned)` for a future date judged against the calendar payload's echoed
 today on the calendar, and ` — will count once the day has notes` for a

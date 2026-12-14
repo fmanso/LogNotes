@@ -44,6 +44,25 @@ ApplicationWindow {
     property bool rebuilding: false
     property int focusRetries: 0
 
+    // The date whose Remote switch last held key focus, and whether the write it made should give
+    // the focus back. Every write rebuilds the column, so the switch that was focused is gone by
+    // then; the delegate that replaces it takes the focus back, as the calendar keeps its date.
+    property string dayModeFocusDate: ""
+    property bool dayModeFocusPending: false
+    // The restore is one frame's work; this bounds the pending state when the delegate that
+    // should take the focus never comes back.
+    Timer {
+        id: dayModeFocusTimeout
+        interval: 2000
+        onTriggered: root.dayModeFocusPending = false
+    }
+
+    function holdDayModeFocus(date) {
+        root.dayModeFocusDate = date
+        root.dayModeFocusPending = true
+        dayModeFocusTimeout.restart()
+    }
+
     // Text typed but not yet written, keyed by row. The debounce would otherwise lose it when the
     // window closes: the process exits before the timer fires.
     property var unsaved: ({})
@@ -1000,10 +1019,15 @@ ApplicationWindow {
         }
     }
 
-    // The toggle lives here because the keyboard is its only traveller: a saved remote becomes
-    // explicit office, and no saved mode or a saved office becomes remote.
+    // The toggle lives here because the keyboard is its only traveller: a saved remote becomes no
+    // saved mode, and no saved mode or a saved office becomes remote. The journal never writes
+    // office; only the statistics calendar pins an office day.
     function nextDayMode(current) {
-        return current === "remote" ? "office" : "remote"
+        return current === "remote" ? "" : "remote"
+    }
+
+    function isoToday() {
+        return Qt.formatDate(new Date(), "yyyy-MM-dd")
     }
 
     // The result of a toggle, announced where a refusal already speaks. A future date is planned,

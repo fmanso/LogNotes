@@ -1,13 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 
-// The segmented Remote | Office control one day gets — in a journal heading and on a day page.
-// Two pills for a binary toggle over the
-// saved mode: the effective mode is office unless the saved mode is remote, so the Office pill is
-// active by default when no mode is saved. Clicking the active Remote pill sets explicit office;
-// clicking the active Office pill makes office explicit when no mode is saved, and is a no-op when
-// office is already saved. A pill's width is fixed and its check has space reserved whether it
-// shows or not, so becoming active (bold text included) never grows it.
+// The one Remote switch a day gets, in a journal heading and on a day page. Office is what a day
+// already is unless it is saved remote, so only remote has a control: off means "no saved mode",
+// on means remote. Every press flips the day, and the flip is spoken, because the note line that
+// carries the keyboard toggle's result is a plain Label and is never announced. The track and the
+// thumb keep their geometry in both states, so the date beside them never reflows.
 Item {
     id: control
     property var host
@@ -17,118 +15,158 @@ Item {
     property string dayDate: ""
     property string mode: ""
     // The one effective-mode rule: office unless a saved remote mode exists.
-    readonly property string effectiveMode: mode === "remote" ? "remote" : "office"
-    property string remoteName: "dayModeRemote"
-    property string officeName: "dayModeOffice"
+    readonly property bool remote: mode === "remote"
+    readonly property string longDate: Qt.formatDate(new Date(dayDate + "T12:00:00"),
+                                                    "dddd, MMMM d, yyyy")
+    // A future day's remote mark is a plan, not a done day; the journal column ends at today.
+    readonly property bool planned: remote && dayDate > host.isoToday()
+    property int focusRetries: 0
 
-    implicitWidth: remotePill.width + officePill.width + theme.dvalue(6)
+    objectName: "dayModeSwitch"
+    implicitWidth: caption.implicitWidth + theme.dvalue(6) + track.width
     implicitHeight: theme.dvalue(24)
+    activeFocusOnTab: true
+    onActiveFocusChanged: {
+        if (activeFocus) {
+            host.shellFocusTaken()
+            host.dayModeFocusDate = control.dayDate
+            if (host.dayModeFocusPending) {
+                host.dayModeFocusPending = false
+            }
+        }
+    }
 
-    component DayPill: Item {
-        property string pillMode: ""
-        property string pillName: ""
-        property string pillText: ""
-        property bool pillActive: false
+    Accessible.role: Accessible.Switch
+    Accessible.checkable: true
+    Accessible.checked: control.remote
+    Accessible.name: control.planned
+                     ? qsTr("Remote, %1, planned").arg(control.longDate)
+                     : qsTr("Remote, %1").arg(control.longDate)
 
-        objectName: pillName
-        width: pillMode === "remote" ? theme.dvalue(98) : theme.dvalue(90)
-        height: theme.dvalue(24)
-        activeFocusOnTab: true
-        onActiveFocusChanged: if (activeFocus) host.shellFocusTaken()
-
-        Accessible.role: Accessible.Button
-        Accessible.checkable: true
-        Accessible.checked: pillActive
-        Accessible.name: pillActive
-                         ? (pillMode === "remote"
-                            ? qsTr("Remote selected for %1").arg(control.dayDate)
-                            : control.mode === ""
-                              ? qsTr("Office selected (default) for %1").arg(control.dayDate)
-                              : qsTr("Office selected for %1").arg(control.dayDate))
-                         : (pillMode === "remote"
-                            ? qsTr("Remote not selected for %1").arg(control.dayDate)
-                            : qsTr("Office not selected for %1").arg(control.dayDate))
-
-        function activate() {
-            const target = pillActive && pillMode === "remote" ? "office" : pillMode
-            if (target === control.mode) {
+    // The write rebuilds the column, so the switch that held the focus is gone by the time the new
+    // one appears. The window remembers this control's date and the new delegate takes the focus
+    // back — the same way the calendar remembers its focused date. A bounded retry leaves the
+    // restore alone if the rebuild never comes.
+    Timer {
+        id: focusRestore
+        interval: 50
+        repeat: true
+        onTriggered: {
+            if (!control.visible || !host.dayModeFocusPending
+                    || host.dayModeFocusDate !== control.dayDate) {
+                stop()
                 return
             }
-            host.rebuilding = true
-            journal.set_day_mode(control.dayDate, target)
-        }
-
-        Keys.onPressed: (event) => {
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                    || event.key === Qt.Key_Space) {
-                activate()
-                event.accepted = true
+            control.forceActiveFocus()
+            if (control.activeFocus) {
+                stop()
+                return
+            }
+            control.focusRetries -= 1
+            if (control.focusRetries <= 0) {
+                host.dayModeFocusPending = false
+                stop()
             }
         }
+    }
 
-        HoverHandler {
-            id: pillHover
+    Component.onCompleted: {
+        if (host.dayModeFocusPending && host.dayModeFocusDate === control.dayDate
+                && control.visible) {
+            control.focusRetries = 20
+            focusRestore.start()
         }
+    }
+
+    // The target, not the state bound above: the write lands in a snapshot from the worker, so the
+    // control still reads its old mode when the result is announced.
+    function announce(target) {
+        let text = target === "remote" ? qsTr("%1 remote").arg(control.longDate)
+                                       : qsTr("%1 office").arg(control.longDate)
+        if (target === "remote" && control.dayDate > host.isoToday()) {
+            text += qsTr(", planned")
+        }
+        Accessible.announce(text)
+    }
+
+    function activate() {
+        const target = control.remote ? "" : "remote"
+        host.holdDayModeFocus(control.dayDate)
+        host.rebuilding = true
+        journal.set_day_mode(control.dayDate, target)
+        control.announce(target)
+    }
+
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                || event.key === Qt.Key_Space) {
+            control.activate()
+            event.accepted = true
+        }
+    }
+
+    HoverHandler {
+        id: switchHover
+    }
+
+    // The focus ring sits outside the control's fixed box, so it never pushes the date aside.
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -theme.dvalue(2)
+        radius: theme.dvalue(11)
+        color: "transparent"
+        border.color: theme.accent
+        border.width: theme.dvalue(2)
+        visible: control.activeFocus
+    }
+
+    Label {
+        id: caption
+        objectName: "dayModeSwitchCaption"
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        text: qsTr("Remote")
+        color: control.remote || switchHover.hovered || control.activeFocus
+               ? theme.text : theme.textMuted
+        font.pixelSize: theme.scaled(12)
+        font.bold: control.remote
+        Accessible.ignored: true
+    }
+
+    Rectangle {
+        id: track
+        objectName: "dayModeSwitchTrack"
+        width: theme.dvalue(34)
+        height: theme.dvalue(18)
+        radius: theme.dvalue(9)
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        color: control.remote ? theme.accent
+                              : (switchHover.hovered ? theme.hover : "transparent")
+        border.color: control.remote ? theme.accent : theme.border
+        border.width: theme.dvalue(1)
 
         Rectangle {
-            anchors.fill: parent
-            radius: theme.dvalue(12)
-            color: pillActive ? theme.accentBg
-                              : (pillHover.hovered ? theme.hover : "transparent")
-            border.color: pillActive || activeFocus ? theme.accent
-                          : (pillHover.hovered ? theme.border : "transparent")
-            border.width: activeFocus ? 2 : 1
-        }
-
-        Row {
-            anchors.centerIn: parent
-            spacing: theme.dvalue(2)
-
-            Label {
-                width: theme.dvalue(14)
-                text: "\u2713"
-                opacity: pillActive ? 1 : 0
-                color: theme.accent
-                font.pixelSize: theme.scaled(12)
-                font.bold: true
-                horizontalAlignment: Text.AlignHCenter
-                anchors.verticalCenter: parent.verticalCenter
-            }
-
-            Label {
-                text: pillText
-                color: pillActive ? theme.text
-                       : (pillHover.hovered || activeFocus ? theme.text : theme.textMuted)
-                font.pixelSize: theme.scaled(12)
-                font.bold: pillActive
-                anchors.verticalCenter: parent.verticalCenter
-            }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                parent.forceActiveFocus()
-                parent.activate()
-            }
+            id: thumb
+            objectName: "dayModeSwitchThumb"
+            width: theme.dvalue(12)
+            height: theme.dvalue(12)
+            radius: theme.dvalue(6)
+            y: theme.dvalue(3)
+            // 3 inset each side, 16 travelled: the track's 34 minus two 3-DIP insets and the thumb.
+            x: control.remote ? theme.dvalue(19) : theme.dvalue(3)
+            // A knockout: theme.page, not theme.onMarker, which is white in every built-in theme
+            // and would vanish on the Dark accent.
+            color: control.remote ? theme.page : theme.textFaint
         }
     }
 
-    DayPill {
-        id: remotePill
-        pillMode: "remote"
-        pillName: control.remoteName
-        pillText: qsTr("Remote")
-        pillActive: control.effectiveMode === pillMode
-    }
-
-    DayPill {
-        id: officePill
-        x: remotePill.width + theme.dvalue(6)
-        pillMode: "office"
-        pillName: control.officeName
-        pillText: qsTr("Office")
-        pillActive: control.effectiveMode === pillMode
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: {
+            control.forceActiveFocus()
+            control.activate()
+        }
     }
 }
