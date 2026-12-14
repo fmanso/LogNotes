@@ -390,7 +390,7 @@ the caret on the empty body line, because a fence is the only way the block can 
   picker. `Ctrl+Shift+T` in a block editor opens the same picker. Typing in the search field opens results
   below it, and `Ctrl+K` focuses it. Named pages share a fixed header with the title, star, and page menu;
   on a board it also carries Block +, with no view switch. Journal days keep their in-column date headings
-  and segmented day-mode controls.
+  and their Remote switch.
 - **On Windows the app draws the frame the OS would have drawn.** The window sets `Qt.ExpandedClientAreaHint
   | Qt.NoTitleBarBackgroundHint | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint`, so the client area
   covers the title bar while DWM keeps the shadow, the rounded corners, the resize borders, and the drag,

@@ -23,7 +23,10 @@ Item {
     property int focusRetries: 0
 
     objectName: "dayModeSwitch"
-    implicitWidth: caption.implicitWidth + theme.dvalue(6) + track.width
+    // The caption goes bold when on, and bold is wider; measuring the bold word keeps the fixed
+    // width — and so the date — the same in both states.
+    implicitWidth: Math.max(caption.implicitWidth, boldCaption.implicitWidth)
+                   + theme.dvalue(6) + track.width
     implicitHeight: theme.dvalue(24)
     activeFocusOnTab: true
     onActiveFocusChanged: {
@@ -109,6 +112,17 @@ Item {
 
     HoverHandler {
         id: switchHover
+    }
+
+    // The measuring twin of the caption at its bold weight: invisible, never in the a11y tree,
+    // and the same Label type so its metrics match the caption's exactly.
+    Label {
+        id: boldCaption
+        visible: false
+        text: qsTr("Remote")
+        font.pixelSize: theme.scaled(12)
+        font.bold: true
+        Accessible.ignored: true
     }
 
     // The focus ring sits outside the control's fixed box, so it never pushes the date aside.

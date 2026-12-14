@@ -3867,6 +3867,10 @@ pub fn run() -> ! {
     });
     let dump_role =
         driver::accessible(&QString::from("dumpCheck"), 0, &QString::from("role")).to_string();
+    // The role a plain Accessible.CheckBox reports on this build (44). The day switch falls back to
+    // this number where QAccessible has no Switch role (pinned Qt 6.10), so the test reads the
+    // expected fallback from a control the same build already asserts rather than hardcoding it.
+    let checkable_role = dump_role.clone();
     let dump_checked =
         driver::accessible(&QString::from("dumpCheck"), 0, &QString::from("checked")).to_string();
     // Scenario: accessibility / Every custom target is at least 24 DIP / The dump selection icon
@@ -4663,7 +4667,8 @@ pub fn run() -> ! {
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::settle();
     // 135 is the switch role, which Qt 6.12 has and the pinned 6.10 release build does not; there
-    // the control degrades to the checkable control role, 45.
+    // the control falls back to the checkable role this same build reports for `dumpCheck` (44 on
+    // Qt 6.10, CheckBox = 0x2C; RadioButton is 0x2D = 45 and is not what the fallback names).
     let switch_role =
         driver::accessible(&QString::from("dayModeSwitch"), 0, &QString::from("role")).to_string();
     let switch_name_off =
@@ -4676,6 +4681,7 @@ pub fn run() -> ! {
     .to_string();
     let office_gone = !driver::visible(&QString::from("dayModeOffice"))
         && !driver::visible(&QString::from("dayModeRemote"));
+    let switch_size_off = driver::named_size(&QString::from("dayModeSwitch")).to_string();
     let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
     shot("35a-switch-off-light");
     let switched_on = driver::click_named(&QString::from("dayModeSwitch"), 0);
@@ -4691,6 +4697,7 @@ pub fn run() -> ! {
     .to_string();
     let focus_name_on = driver::focus_name().to_string();
     let focus_switch_on = driver::focus_accessible(&QString::from("name")).to_string();
+    let switch_size_on = driver::named_size(&QString::from("dayModeSwitch")).to_string();
     shot("35a2-switch-on-light");
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
@@ -4798,7 +4805,7 @@ pub fn run() -> ! {
             && switched_back
             && office_gone
             && strip_hidden_on_day_page
-            && (switch_role == "135" || switch_role == "45")
+            && (switch_role == "135" || switch_role == checkable_role)
             && switch_name_off == switch_name(&today)
             && switch_name_on == switch_name(&today)
             && switch_checked_off == "false"
@@ -4808,6 +4815,8 @@ pub fn run() -> ! {
             && focus_switch_on == switch_name(&today)
             && focus_name_off == "dayModeSwitch"
             && focus_switch_off == switch_name(&today)
+            && !switch_size_off.is_empty()
+            && switch_size_off == switch_size_on
             && remote_today()
             && !driver::visible(&QString::from("dayModeRemote"))
             && !driver::visible(&QString::from("remoteStripPlanned"))
@@ -4815,7 +4824,7 @@ pub fn run() -> ! {
             && strip_percent == expected_percent
             && strip_counts == expected_counts,
         format!(
-            "on={switched_on} off={switched_off} back={switched_back} pills_gone={office_gone} both_surfaces={both_surfaces_agree}/{journal_switch_date:?} role={switch_role} names={switch_name_off:?}/{switch_name_on:?} checked={switch_checked_off}/{switch_checked_on}/{switch_checked_cleared} focus={focus_name_on}/{focus_switch_on:?} off_focus={focus_name_off}/{focus_switch_off:?} remote={} planned={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?}/{expected_counts:?}",
+            "on={switched_on} off={switched_off} back={switched_back} pills_gone={office_gone} both_surfaces={both_surfaces_agree}/{journal_switch_date:?} role={switch_role} checkable={checkable_role} size={switch_size_off}/{switch_size_on} names={switch_name_off:?}/{switch_name_on:?} checked={switch_checked_off}/{switch_checked_on}/{switch_checked_cleared} focus={focus_name_on}/{focus_switch_on:?} off_focus={focus_name_off}/{focus_switch_off:?} remote={} planned={} label={strip_label:?} percent={strip_percent:?} counts={strip_counts:?} expected={expected_percent:?}/{expected_counts:?}",
             remote_today(),
             driver::visible(&QString::from("remoteStripPlanned")),
         ),

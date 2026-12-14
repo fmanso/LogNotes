@@ -140,6 +140,8 @@ Item {
             color: theme.textGhost
             font.family: host.noteFont
             font.pixelSize: theme.scaled(12)
+            // A decorative mark: the date and the word beside it already say what it separates.
+            Accessible.ignored: true
         }
 
         Label {
@@ -153,6 +155,8 @@ Item {
             color: theme.textMuted
             font.family: host.noteFont
             font.pixelSize: theme.scaled(12)
+            // The heading's own name ends in ", planned"; read once, not as a second node.
+            Accessible.ignored: true
         }
     }
 
