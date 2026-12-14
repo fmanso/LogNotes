@@ -105,6 +105,10 @@ mod ffi {
             dy: f64,
             hold_ms: i32,
         ) -> bool;
+        #[rust_name = "press_named_at"]
+        fn lognotes_press_named_at(name: &QString, index: i32, fx: f64, fy: f64) -> bool;
+        #[rust_name = "release_pressed"]
+        fn lognotes_release_pressed() -> bool;
         #[rust_name = "focus_property"]
         fn lognotes_focus_property(property: &QString) -> QString;
         #[rust_name = "named_property"]

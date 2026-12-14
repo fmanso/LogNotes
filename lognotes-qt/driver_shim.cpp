@@ -753,6 +753,9 @@ bool lognotes_open_named(const QString& name) {
 }
 
 namespace {
+QPointF g_press_scene;
+bool g_press_down = false;
+
 void spin_ms(int ms) {
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
@@ -775,6 +778,26 @@ bool release_at(QQuickWindow* w, const QPointF& scene) {
     return true;
 }
 } // namespace
+
+bool lognotes_press_named_at(const QString& name, int index, double fx, double fy) {
+    auto* w = window();
+    auto* item = visible_named(name, index);
+    if (!w || !item) {
+        return false;
+    }
+    g_press_scene = item->mapToScene(QPointF(item->width() * fx, item->height() * fy));
+    g_press_down = press_at(w, g_press_scene);
+    return g_press_down;
+}
+
+bool lognotes_release_pressed() {
+    auto* w = window();
+    if (!w || !g_press_down) {
+        return false;
+    }
+    g_press_down = false;
+    return release_at(w, g_press_scene);
+}
 
 bool lognotes_click_named_at_drag(const QString& name, int index, double fx, double fy, double dx,
                                   double dy, int holdMs) {
