@@ -135,6 +135,11 @@ fn check_qml_diagnostics(check: &mut impl FnMut(&str, bool, String)) {
     );
 }
 
+/// The status line the window is showing under the column, as the checks read it.
+fn note() -> String {
+    driver::journal_property(&QString::from("note")).to_string()
+}
+
 pub fn run() -> ! {
     driver::capture_messages();
     let root = std::env::temp_dir().join("lognotes-livetest");
@@ -178,6 +183,38 @@ pub fn run() -> ! {
         );
     };
 
+    run_open_and_blocks(&root, &mut check, &shot);
+    run_sidebar_and_shell(&root, &mut check, &shot);
+    run_markdown_and_search(&root, &mut check, &shot);
+    run_page_actions(&root, &mut check, &shot);
+    run_slash_commands(&root, &mut check, &shot);
+    run_settings_and_themes(&root, &mut check, &shot);
+    run_backup_export_import_and_restore(&root, &mut check, &shot);
+    run_completion_code_and_dump(&root, &mut check, &shot, &dump_stub);
+    run_board(&root, &mut check, &shot);
+    let today = run_remote_work(&root, &mut check, &shot);
+    run_completion_and_close(&root, &mut check, &shot, today);
+
+    check_qml_diagnostics(&mut check);
+    println!(
+        "{}",
+        if failures == 0 {
+            format!("all steps passed — screenshots in {}", shots.display())
+        } else {
+            format!(
+                "{failures} step(s) failed — screenshots in {}",
+                shots.display()
+            )
+        }
+    );
+    std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+
+fn run_open_and_blocks(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     shot("01-open");
     // A window nobody can see still screenshots, so its visibility is asserted rather than assumed.
     check(
@@ -708,7 +745,13 @@ pub fn run() -> ! {
         driver::visible(&QString::from("favouriteStar")) && page_open > 2,
         format!("rows={page_open}"),
     );
+}
 
+fn run_sidebar_and_shell(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     // ---- the sidebar and the theme ---------------------------------------------------------
     // Opening the page put it in the sidebar's Recent list.
     let sidebar = driver::journal_property(&QString::from("sidebar")).to_string();
@@ -1443,7 +1486,13 @@ pub fn run() -> ! {
             driver::named_string(&QString::from("journalButton"), &QString::from("variant"),)
         ),
     );
+}
 
+fn run_markdown_and_search(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     // ---- markdown -------------------------------------------------------------------------
     // The stored text stays markdown; what changes is how the editor draws it, so every check here
     // reads the *formats* a character ended up with, not just the picture.
@@ -1827,7 +1876,13 @@ pub fn run() -> ! {
             driver::focus_name()
         ),
     );
+}
 
+fn run_page_actions(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     // ---- page actions ---------------------------------------------------------------------
     // The link that led here names My Project, so a rename must follow it in the journal too.
     let action_note = || driver::journal_property(&QString::from("note")).to_string();
@@ -2073,7 +2128,13 @@ pub fn run() -> ! {
     );
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
+}
 
+fn run_slash_commands(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     // ---- slash commands at block level --------------------------------------------------------
     // Back in the journal column: the search steps above left the window on a page, and a slash command
     // belongs to whatever block the caret is in, so start from the column the rest of the run is about.
@@ -2503,7 +2564,13 @@ pub fn run() -> ! {
         shown == heading && !driver::visible(&QString::from("favouriteStar")),
         format!("heading={shown:?} expected {heading:?}"),
     );
+}
 
+fn run_settings_and_themes(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     // ---- the settings page: what it shows, and the three things it does ----------------------
     // Scenario: sidebar-navigation / Primary destinations sit above the collections / Settings from the sidebar
     driver::click_named(&QString::from("settingsButton"), 0);
@@ -3337,7 +3404,13 @@ pub fn run() -> ! {
             driver::journal_property(&QString::from("theme"))
         ),
     );
+}
 
+fn run_backup_export_import_and_restore(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     // The day's copy was written as the store opened; "Back up now" adds one beside it.
     let count_backups = || {
         driver::journal_property(&QString::from("backups"))
@@ -3362,7 +3435,6 @@ pub fn run() -> ! {
     // The folder picker cannot be driven headlessly, so the invokable it calls once it returns is
     // driven directly: everything after the dialog is the real path.
     let export_dir = root.join("exported");
-    let note = || driver::journal_property(&QString::from("note")).to_string();
     driver::call_journal(
         &QString::from("export_to"),
         &QString::from(export_dir.to_string_lossy().as_ref()),
@@ -3724,7 +3796,14 @@ pub fn run() -> ! {
             .collect(),
     );
     shot("33-restored");
+}
 
+fn run_completion_code_and_dump(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+    dump_stub: &DumpStub,
+) {
     // Settings is a view over the column, not a transparent overlay: close it before typing in the
     // restored journal.
     driver::close_settings();
@@ -4047,6 +4126,13 @@ pub fn run() -> ! {
     );
 
     // ---- a board: document, block map, export, import, and the theme -------------------------
+}
+
+fn run_board(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
     // Scenario: whiteboard-canvas / A board is its own page / Create a board
     // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
     // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
@@ -4690,7 +4776,13 @@ pub fn run() -> ! {
 
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
+}
 
+fn run_remote_work(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) -> String {
     // ---- remote work: mark today, the strip, Settings, export/import, the shortcut ---------------
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let (year, quarter) = lognotes_core::quarter_of(&today).expect("today's quarter");
@@ -6027,6 +6119,15 @@ pub fn run() -> ! {
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::settle();
 
+    today
+}
+
+fn run_completion_and_close(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+    today: String,
+) {
     // ---- `[[` and `#` completion: core-ranked candidates, tags, and the limit ------------------
     // Pages for the steps below, created the way a person creates them: typed links and tags, saved.
     driver::press_key(key::END, modifier::CTRL);
@@ -6636,20 +6737,6 @@ pub fn run() -> ! {
             && after_flush[0] == format!("{} now", before_flush[0]),
         format!("{before_flush:?} -> {after_flush:?} editor={typed:?} focus={focus}"),
     );
-
-    check_qml_diagnostics(&mut check);
-    println!(
-        "{}",
-        if failures == 0 {
-            format!("all steps passed — screenshots in {}", shots.display())
-        } else {
-            format!(
-                "{failures} step(s) failed — screenshots in {}",
-                shots.display()
-            )
-        }
-    );
-    std::process::exit(if failures == 0 { 0 } else { 1 });
 }
 
 /// A deterministic diagnostics path for the pull-request gate: boot the real window, exercise the
