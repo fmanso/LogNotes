@@ -555,9 +555,10 @@ is office unless a remote mode is saved) — set from its heading in the column 
 through one `DayModeControl`, a Remote switch. Office is assumed and has no control: the switch is off
 when the saved mode is not remote, turning it off clears the saved mode rather than writing office (the
 day stores nothing), and turning it on saves remote. A press always flips the day; there is no no-op.
-For 350 ms after a press on a day's Remote switch, the journal column is non-interactive and its
-scrollbar disabled, so a hand that drifts during the write's rebuild cannot scroll the column; the
-column recovers by itself once the window passes.
+For 350 ms after a press on a day's Remote switch, whether on a journal heading or on a day page
+header, the journal column is non-interactive and its scrollbar disabled, so a hand that drifts
+during the write's rebuild cannot scroll the journal column or the day page; the column recovers by
+itself once the window passes.
 The control is captioned `Remote` in every state, with a fixed-size track and thumb: on is the accent
 fill, the thumb at the right and a bold caption; off is an outlined track with the thumb at the left
 and a muted caption, so the two states differ without colour alone. Hover tints only the off track, the
