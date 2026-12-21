@@ -11,7 +11,13 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  QT_VERSION: '6.10.3'
+  QT_VERSION: '6.12.1'
+  # Qt 6.12 versions WebEngine as a separate extension; keep its version in the Qt cache keys so a
+  # WebEngine bump invalidates them.
+  QT_WEBENGINE_VERSION: '6.140.1'
+  # aqtinstall's latest PyPI release (3.3.0) cannot read Qt 6.11+ layouts or versioned extensions.
+  # The fix is on master (reports 3.3.1.dev180); pin that commit until a release carries it.
+  AQTINSTALL_SPEC: 'git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4'
 
 jobs:
   # Gate split: pull_request runs the fast gate (fmt, spec coverage, clippy without the driver pass
@@ -32,29 +38,30 @@ jobs:
 
       # Qt comes from the Qt project rather than the distribution: both jobs then build against the same
       # version, and neither depends on what a distro happens to ship. The aqtinstall tree is cached by
-      # QT_VERSION, platform/arch and modules (no sha or date): an exact hit skips the install below,
-      # and the save runs only on a miss.
+      # QT_VERSION, WebEngine extension version, platform/arch and modules (no sha or date): an exact
+      # hit skips the install below, and the save runs only on a miss.
       - name: Restore Qt cache
         id: qt-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/Qt
-          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtwebengine-qtwebchannel-qtpositioning-v1
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtwebengine-${{ env.QT_WEBENGINE_VERSION }}-qtwebchannel-qtpositioning-v1
 
       - name: Qt (install)
         if: steps.qt-cache.outputs.cache-hit != 'true'
         run: |
-          python3 -m pip install --user aqtinstall
+          python3 -m pip install --user "$AQTINSTALL_SPEC"
+          python3 -m aqt version
           # The board's canvas needs Qt WebEngine and Qt WebChannel; the base package carries the rest.
           python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 \
-            -m qtwebengine qtwebchannel qtpositioning -O "$HOME/Qt"
+            -m "qtwebengine@$QT_WEBENGINE_VERSION" qtwebchannel qtpositioning -O "$HOME/Qt"
 
       - name: Save Qt cache
         if: steps.qt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/Qt
-          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtwebengine-qtwebchannel-qtpositioning-v1
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtwebengine-${{ env.QT_WEBENGINE_VERSION }}-qtwebchannel-qtpositioning-v1
 
       - name: Qt environment
         run: |
@@ -150,29 +157,31 @@ jobs:
           toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
           rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
 
-      # Same Qt cache as the Linux job, keyed by QT_VERSION, platform/arch and modules: an exact hit
-      # skips the install below, and the save runs only on a miss.
+      # Same Qt cache as the Linux job, keyed by QT_VERSION, WebEngine extension version,
+      # platform/arch and modules: an exact hit skips the install below, and the save runs only on a
+      # miss.
       - name: Restore Qt cache
         id: qt-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/Qt
-          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtwebengine-qtwebchannel-qtpositioning-v1
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtwebengine-${{ env.QT_WEBENGINE_VERSION }}-qtwebchannel-qtpositioning-v1
 
       - name: Qt (install)
         if: steps.qt-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          python -m pip install aqtinstall
+          python -m pip install "$env:AQTINSTALL_SPEC"
+          python -m aqt version
           python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 `
-            -m qtwebengine qtwebchannel qtpositioning -O "$env:RUNNER_TEMP\Qt"
+            -m "qtwebengine@$env:QT_WEBENGINE_VERSION" qtwebchannel qtpositioning -O "$env:RUNNER_TEMP\Qt"
 
       - name: Save Qt cache
         if: steps.qt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/Qt
-          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtwebengine-qtwebchannel-qtpositioning-v1
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtwebengine-${{ env.QT_WEBENGINE_VERSION }}-qtwebchannel-qtpositioning-v1
 
       - name: Qt environment
         shell: pwsh
