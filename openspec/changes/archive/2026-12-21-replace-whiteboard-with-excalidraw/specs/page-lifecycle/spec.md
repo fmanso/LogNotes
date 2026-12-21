@@ -4,9 +4,10 @@
 
 ### Requirement: A board page is renamed and deleted like a named page
 
-A board SHALL be a named page. Renaming it SHALL rewrite the `[[links]]` and `#tags` that resolve to it and
-SHALL keep its document. Deleting it SHALL remove the page and its document as one undoable action, and
-SHALL be refused while another block links to the page.
+A board SHALL be a named page. Its header on the canvas SHALL offer rename and delete as a page's
+header does. Renaming it SHALL rewrite the `[[links]]` and `#tags` that resolve to it and SHALL keep
+its document. Deleting it SHALL remove the page and its document as one undoable action, and SHALL be
+refused while another block links to the page.
 
 #### Scenario: Rename a board
 
@@ -24,10 +25,10 @@ SHALL be refused while another block links to the page.
 - **WHEN** a block still contains `[[Auth flow]]` and the user tries to delete the board
 - **THEN** the deletion is refused and the message names the remaining references
 
-#### Scenario: Cards on another board
+#### Scenario: Cards are not page links
 
-- **WHEN** a board page is deleted while another board has a block card for one of its blocks
-- **THEN** the deletion is allowed, the other board keeps its card, and the card shows `Missing block`
+- **WHEN** a board is deleted while another board's document holds a card to a block on a plain page
+- **THEN** the deletion is allowed, the other board keeps its card, and the card still reads its block
 
 #### Scenario: Journal day
 
