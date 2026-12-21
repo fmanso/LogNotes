@@ -192,22 +192,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # PR gate: debug tests and build only. Full CI (push to main, workflow_dispatch, workflow_call)
-      # keeps the release tests, release build and packaging.
-      - name: Unit tests (debug, PR gate)
-        if: github.event_name == 'pull_request'
-        run: cargo test --workspace
-
+      # The PR gate and full CI run the same release tests and build. Rust-cache is populated by pushes
+      # to main, which only build the release profile: a debug build on a pull request restores that
+      # cache and then recompiles every dependency, including cxx-qt-lib's C++ bridges, from scratch
+      # (about six minutes on windows-latest). Release on pull requests reuses main's cached build.
       - name: Unit tests
-        if: github.event_name != 'pull_request'
         run: cargo test --workspace --release
 
-      - name: Build (debug, PR gate)
-        if: github.event_name == 'pull_request'
-        run: cargo build -p lognotes-qt -p lognotes-mcp
-
       - name: Build
-        if: github.event_name != 'pull_request'
         run: cargo build --release -p lognotes-qt -p lognotes-mcp
 
       - name: Package
