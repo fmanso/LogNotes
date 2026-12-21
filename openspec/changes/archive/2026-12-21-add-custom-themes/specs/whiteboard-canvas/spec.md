@@ -1,4 +1,4 @@
-# whiteboard-canvas Specification — Delta
+# Spec Delta
 
 ## MODIFIED Requirements
 
@@ -8,7 +8,7 @@ The canvas SHALL receive the active theme as a palette object plus `isDark`, wit
 light/dark enum derived from `isDark`. New block cards SHALL take their stroke and background from
 the palette; elements already saved in a document SHALL keep their colour. While the canvas has
 focus its own keyboard SHALL apply; the app SHALL keep a way to leave the canvas and return to the
-outline or journal. A block card SHALL be reachable and SHALL open its block.
+journal or another destination. A block card SHALL be reachable and SHALL open its block.
 
 #### Scenario: Light and dark
 
@@ -24,7 +24,8 @@ outline or journal. A block card SHALL be reachable and SHALL open its block.
 #### Scenario: Keyboard reach
 
 - **WHEN** the user presses the canvas keys
-- **THEN** the canvas handles them, a block card is reachable, and the app's shortcut for leaving the canvas still works
+- **THEN** the canvas handles them, a block card is reachable, and the app's shortcut for leaving the canvas
+  still works
 
 #### Scenario: No pointer path
 

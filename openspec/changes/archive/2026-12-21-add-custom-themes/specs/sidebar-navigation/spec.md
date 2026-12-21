@@ -1,4 +1,4 @@
-# sidebar-navigation Specification — Delta
+# Spec Delta
 
 ## MODIFIED Requirements
 

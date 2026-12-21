@@ -4,9 +4,9 @@
 
 ### Requirement: A card's text comes from a block
 
-A card SHALL show text from a block. It SHALL NOT store its own copy of the text. A card SHALL be read-only on
-the canvas; editing the block on its page SHALL update every card that references it. Links, tags, markers,
-schedules, search, and the Markdown export stay current because the text is the block.
+A card SHALL show text from a block. It SHALL NOT store its own copy of the text. A card SHALL be read-only
+on the canvas; editing the block on its page SHALL update every card that references it. Links, tags,
+markers, schedules, search, and the Markdown export stay current because the text is the block.
 
 #### Scenario: Edit on the canvas
 
