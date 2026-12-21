@@ -131,6 +131,16 @@ make livetest     # drive the real window through a scripted scenario, with scre
 make web          # rebuild the local Excalidraw bundle (needs Node and npm)
 ```
 
+On Linux under Wayland the compositor does not activate the harness window, so the window-shortcut
+steps never receive their keys. When XWayland is present (`DISPLAY` is set), `make livetest` selects Qt's
+`xcb` plugin by default, which does activate the window and lets the full scenario pass; override it with
+`LIVETEST_PLATFORM=wayland` (or `LIVETEST_PLATFORM=` to leave Qt's default). On a Wayland session without
+XWayland, run the scenario under Xvfb (`xvfb-run`, package `xvfb`):
+`xvfb-run -a --server-args="-screen 0 1600x1200x24" make livetest`. The offscreen `make qml-diagnostics`
+gate needs no active window and is unaffected. On native Wayland the non-shortcut steps pass, but the
+window-shortcut steps and the menus, calendar and keyboard routes they open are not applicable because Qt
+never delivers `WindowShortcut`s to an inactive window; with XWayland or Xvfb nothing is N/A.
+
 Without `make`:
 
 ```bash

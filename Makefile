@@ -34,8 +34,17 @@ PY = python3
 PATH_PREFIX =
 endif
 export CARGO_BUILD_JOBS = 6
-LIVETEST = QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver -- --livetest
-LIVETEST_NAVIGATION = QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver -- --livetest-navigation
+# A Wayland compositor does not activate the harness's unmanaged test window, so Qt never delivers
+# its window shortcuts. When XWayland is present (a Wayland session with DISPLAY set), the xcb
+# plugin does activate it: drive the visible harness through xcb by default. Override the choice
+# with `make livetest LIVETEST_PLATFORM=wayland` (or `LIVETEST_PLATFORM=` to leave Qt's default).
+# The software Quick backend and basic render loop match the scheduled GUI workflow.
+ifneq ($(OS),Windows_NT)
+LIVETEST_PLATFORM ?= $(if $(filter wayland,$(XDG_SESSION_TYPE)),$(if $(DISPLAY),xcb))
+endif
+LIVETEST_PLATFORM_ENV = $(if $(LIVETEST_PLATFORM),QT_QPA_PLATFORM=$(LIVETEST_PLATFORM))
+LIVETEST = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver -- --livetest
+LIVETEST_NAVIGATION = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver -- --livetest-navigation
 QML_DIAGNOSTICS = QT_QPA_PLATFORM=offscreen QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver --
 
 # Recursive, not `:=`: only `dist` needs them, and evaluating up front would run sed/uname on

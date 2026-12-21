@@ -54,6 +54,18 @@ provide; on Windows run the visible-window `make livetest` instead. The rest of 
 Windows as `make test`, `make lint` (fmt + clippy + `make spec-coverage`) and `make livetest`;
 `make dist` is Linux-only and is replaced by `make release` plus `packaging/windows.ps1`.
 
+## The visible window harness needs an active window
+
+The visible `make livetest` scenario presses window shortcuts and expects Qt to deliver them as
+`WindowShortcut`s to the active window. A Wayland compositor does not activate the harness's unmanaged
+window, so on native Wayland typing, clicks, screenshots and checks that do not need window activation
+pass, while any window-shortcut step is not applicable and cannot run. When a Wayland session has
+XWayland (`DISPLAY` set), the `livetest` recipe selects `QT_QPA_PLATFORM=xcb` by default: under XWayland
+the window activates and the full scenario passes, and nothing is N/A. Override with
+`LIVETEST_PLATFORM=wayland` (or `LIVETEST_PLATFORM=` for Qt's own choice). Without XWayland, run the
+scenario under Xvfb (`xvfb-run`, package `xvfb`); the scheduled GUI workflow does that and is unchanged.
+The offscreen `make qml-diagnostics` gate needs no active window and is unaffected.
+
 ## Every spec scenario is cited by a test, or listed in the shrinking baseline
 
 A test that proves a scenario carries `// Scenario: <spec> / <requirement> / <scenario>`. A scenario with no test yet lives in `openspec/coverage-baseline.txt`; covering it means deleting its line, and a new scenario must be cited or baselined in the same change.
