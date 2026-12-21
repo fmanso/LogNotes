@@ -70,12 +70,14 @@ jobs:
           # The test binaries link against Qt at runtime, not only at build time.
           echo "LD_LIBRARY_PATH=$HOME/Qt/$QT_VERSION/gcc_64/lib" >> "$GITHUB_ENV"
 
-      - name: A C++ toolchain and the GL headers Qt Quick links against
+      - name: A C++ toolchain, the GL headers Qt Quick links against, and Xvfb
         run: |
           sudo apt-get update
           # The WebEngine runtime libraries, so the test binaries can start even though they only
-          # link the module.
+          # link the module. Xvfb and the xcb plugin dependencies mirror the scheduled GUI workflow
+          # so the full scenarios on push drive an active window.
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libgl1-mesa-dev \
+            xvfb libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
             libqt6webenginecore6
 
       - uses: Swatinem/rust-cache@v2
@@ -119,18 +121,28 @@ jobs:
 
       # The window's own diagnostics: a binding that warns is a binding that did nothing. The PR gate
       # runs the deterministic startup-and-hover path, with no keyboard input, so an offscreen window
-      # that misses activation cannot fail it. The full main scenario and the navigation scenario keep
-      # their checks on pushes to main and in the scheduled GUI workflow.
+      # that misses activation cannot fail it. The full main scenario and the navigation scenario type
+      # and use window shortcuts, so full CI (push to main, workflow_dispatch, workflow_call) runs
+      # them under Xvfb with the xcb plugin; the scheduled GUI workflow drives the same scenarios the
+      # same way.
       - name: QML diagnostics
         run: make qml-diagnostics
 
       - name: QML diagnostics (full)
-        if: github.event_name == 'push'
-        run: make qml-diagnostics-full
+        if: github.event_name != 'pull_request'
+        env:
+          QT_QPA_PLATFORM: xcb
+          QT_QUICK_BACKEND: software
+          QSG_RENDER_LOOP: basic
+        run: xvfb-run -a --server-args="-screen 0 1600x1200x24" make qml-diagnostics-full
 
       - name: QML diagnostics (navigation)
-        if: github.event_name == 'push'
-        run: make qml-diagnostics-navigation
+        if: github.event_name != 'pull_request'
+        env:
+          QT_QPA_PLATFORM: xcb
+          QT_QUICK_BACKEND: software
+          QSG_RENDER_LOOP: basic
+        run: xvfb-run -a --server-args="-screen 0 1600x1200x24" make qml-diagnostics-navigation
 
       # Packaging and artifacts are full-CI only (push to main, workflow_dispatch, workflow_call).
       - name: Package

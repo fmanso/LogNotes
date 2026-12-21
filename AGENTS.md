@@ -14,7 +14,7 @@
   anything a user can see.
 - `make qml-diagnostics` — the PR gate's offscreen startup-and-hover diagnostics check, failing on any
   QML warning a run prints; `make qml-diagnostics-full` and `make qml-diagnostics-navigation` run the full
-  scenarios offscreen.
+  scenarios against an active window (CI drives them under Xvfb with `QT_QPA_PLATFORM=xcb`).
 
 ## Conventions
 
