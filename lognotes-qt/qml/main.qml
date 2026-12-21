@@ -1350,13 +1350,6 @@ ApplicationWindow {
         onTriggered: root.focusBlock(root.focusRow)
     }
 
-    function markerColour(marker) {
-        if (marker === "TODO") return theme.warning
-        if (marker === "DOING") return theme.accent
-        if (marker === "DONE") return theme.success
-        return theme.markerIdle
-    }
-
     function formatDay(iso) {
         if (!iso) return ""
         return Qt.formatDate(new Date(iso + "T12:00:00"), "MMM d")
@@ -1455,10 +1448,9 @@ ApplicationWindow {
     // Every block command. `match` is what typing after the "/" filters on, so "/sch" and "/due" both
     // find Scheduled while the name stays short.
     readonly property var blockCommands: [
-        { name: "TODO", description: qsTr("Mark this block as a task"), match: "todo task", action: "todo" },
-        { name: "DOING", description: qsTr("Mark this block as in progress"), match: "doing", action: "doing" },
-        { name: "DONE", description: qsTr("Mark this block as done"), match: "done complete", action: "done" },
-        { name: "Remove status", description: qsTr("Take the task marker off"), match: "remove status clear marker", action: "no-status" },
+        { name: "Task", description: qsTr("Mark this block as a task"), match: "todo task", action: "task" },
+        { name: "Done", description: qsTr("Mark this block as done"), match: "done complete", action: "done" },
+        { name: "Remove task", description: qsTr("Clear the task state"), match: "remove status clear marker remove task", action: "remove-task" },
         { name: "Scheduled", description: qsTr("Pick the date this block is due"), match: "scheduled schedule due", action: "scheduled" },
         { name: "Clear date", description: qsTr("Take the scheduled date off"), match: "clear date scheduled", action: "no-scheduled" },
         { name: "Today", description: qsTr("Link to today's journal day"), match: "today", action: "today" },
@@ -1890,7 +1882,7 @@ ApplicationWindow {
         root.focusCursor = caret
         root.wantsFocus = true
         root.rebuilding = true
-        const status = { "todo": "TODO", "doing": "DOING", "done": "DONE", "no-status": "" }[action]
+        const status = { "task": "TODO", "done": "DONE", "remove-task": "" }[action]
         if (action === "dump") {
             journal.edit(row, rewritten)
             root.dumpRow = row

@@ -393,15 +393,16 @@ fn run_open_and_blocks(
         fold_name == "Fold block" && fold_role == "43",
         format!("name={fold_name:?} role={fold_role}"),
     );
-    // Scenario: accessibility / Every custom target is at least 24 DIP / The marker box
-    let marker_hit = driver::named_size(&QString::from("blockCheckHit")).to_string();
-    let marker_ok = marker_hit.split_once('x').is_some_and(|(w, h)| {
-        w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
-    });
+    // A plain block has no task control in its gutter: just its bullet.
     check(
-        "the marker box target is at least 24x24 DIP",
-        marker_ok,
-        format!("blockCheckHit {marker_hit}"),
+        "plain blocks show bullets and no task box",
+        driver::visible(&QString::from("blockBullet"))
+            && !driver::visible(&QString::from("blockCheck")),
+        format!(
+            "bullet={} box={}",
+            driver::visible(&QString::from("blockBullet")),
+            driver::visible(&QString::from("blockCheck"))
+        ),
     );
 
     // Scenario: block-arrangement / Folding by keyboard and slash / Fold and unfold by keyboard
@@ -598,15 +599,87 @@ fn run_open_and_blocks(
 
     // ---- markers, scheduling and the agenda ------------------------------------------------
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let yesterday_date = chrono::Local::now().date_naive() - chrono::Days::new(1);
+    let yesterday = yesterday_date.format("%Y-%m-%d").to_string();
+    let yesterday_label = yesterday_date.format("%b %-d").to_string();
 
-    // Ctrl+Enter marks the focused block.
+    // A plain block keeps its bullet while hovered and while edited; hover or editing never turns
+    // it into a checkbox.
+    let hovered = driver::hover_block(0);
+    driver::wait_ms(120);
+    let hovered_plain = hovered
+        && driver::visible(&QString::from("blockBullet"))
+        && !driver::visible(&QString::from("blockCheck"));
+    driver::clear_pointer();
+    driver::click_block_at(row_with("hello world"), 0.25);
+    driver::settle();
+    check(
+        "a plain block keeps its bullet while hovered and edited, with no task box",
+        hovered_plain
+            && driver::visible(&QString::from("blockBullet"))
+            && !driver::visible(&QString::from("blockCheck")),
+        format!(
+            "hover={hovered} bullet={} box={}",
+            driver::visible(&QString::from("blockBullet")),
+            driver::visible(&QString::from("blockCheck"))
+        ),
+    );
+
+    // Ctrl+Enter makes a plain block an open task, and its box is the one accessible CheckBox.
     driver::press_key(key::RETURN, modifier::CTRL);
     driver::settle();
     shot("10-todo");
+    let task_box_role =
+        driver::accessible(&QString::from("blockCheck"), 0, &QString::from("role")).to_string();
+    let task_box_name =
+        driver::accessible(&QString::from("blockCheck"), 0, &QString::from("name")).to_string();
+    let task_box_checked =
+        driver::accessible(&QString::from("blockCheck"), 0, &QString::from("checked")).to_string();
     check(
-        "ctrl+enter marks the block TODO",
-        markers(&root) == [Some(lognotes_core::Marker::Todo), None],
-        format!("markers={:?}", markers(&root)),
+        "ctrl+enter makes a plain block an open task with a CheckBox named Task: <text>",
+        markers(&root) == [Some(lognotes_core::Marker::Todo), None]
+            && task_box_role == "44"
+            && task_box_name == "Task: hello world!"
+            && task_box_checked == "false"
+            && driver::visible(&QString::from("blockBullet")),
+        format!(
+            "markers={:?} role={task_box_role} name={task_box_name:?} checked={task_box_checked} bullet={}",
+            markers(&root),
+            driver::visible(&QString::from("blockBullet"))
+        ),
+    );
+    // Scenario: accessibility / Every custom target is at least 24 DIP / The marker box
+    let box_hit = driver::named_size(&QString::from("blockCheckHit")).to_string();
+    let box_hit_ok = box_hit.split_once('x').is_some_and(|(w, h)| {
+        w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
+    });
+    check(
+        "the task box target is at least 24x24 DIP",
+        box_hit_ok,
+        format!("blockCheckHit {box_hit}"),
+    );
+
+    // Ctrl+Enter closes an open task and reopens a done one; it never returns a task to plain.
+    driver::press_key(key::RETURN, modifier::CTRL);
+    driver::settle();
+    shot("10a-task-done");
+    let done_checked =
+        driver::accessible(&QString::from("blockCheck"), 0, &QString::from("checked")).to_string();
+    let closed = markers(&root) == [Some(lognotes_core::Marker::Done), None]
+        && done_checked == "true"
+        && driver::visible(&QString::from("blockCheck"));
+    driver::press_key(key::RETURN, modifier::CTRL);
+    driver::settle();
+    let reopened = markers(&root) == [Some(lognotes_core::Marker::Todo), None]
+        && driver::visible(&QString::from("blockCheck"));
+    check(
+        "ctrl+enter marks an open task done and reopens a done task, never plain",
+        closed && reopened,
+        format!(
+            "markers={:?} done_checked={done_checked} box={}",
+            markers(&root),
+            driver::visible(&QString::from("blockCheck"))
+        ),
     );
 
     // Ctrl+Shift+S, then Enter accepts today's date.
@@ -694,6 +767,199 @@ fn run_open_and_blocks(
         "the completed row left the agenda",
         driver::row_count() < rows_with_agenda,
         format!("rows {} -> {}", rows_with_agenda, driver::row_count()),
+    );
+
+    // Scheduling a plain block makes it an open task; its overdue chip reads on the block row and
+    // the agenda row alike, and the agenda row's checkbox is the same named control.
+    let second_row = row_with("second");
+    driver::click_block(second_row);
+    driver::settle();
+    driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
+    driver::wait_ms(400);
+    driver::press_key(key::LEFT, modifier::NONE);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    shot("13a-task-overdue");
+    let block_chip = driver::named_text(&QString::from("scheduledChip"), 1).to_string();
+    let agenda_chip = driver::named_text(&QString::from("sourceLabel"), 0).to_string();
+    let agenda_role =
+        driver::accessible(&QString::from("agendaCheck"), 0, &QString::from("role")).to_string();
+    let agenda_name =
+        driver::accessible(&QString::from("agendaCheck"), 0, &QString::from("name")).to_string();
+    let agenda_checked =
+        driver::accessible(&QString::from("agendaCheck"), 0, &QString::from("checked")).to_string();
+    check(
+        "scheduling a plain block makes an open task, overdue on its block and agenda rows",
+        markers(&root)
+            == [
+                Some(lognotes_core::Marker::Done),
+                Some(lognotes_core::Marker::Todo),
+            ]
+            && scheduled(&root) == [Some(today.clone()), Some(yesterday.clone())]
+            && block_chip.starts_with("Overdue · ")
+            && block_chip.contains(&yesterday_label)
+            && driver::visible(&QString::from("agendaCheck"))
+            && agenda_name == "Task: second"
+            && agenda_role == "44"
+            && agenda_checked == "false"
+            && agenda_chip.starts_with("Overdue · ")
+            && agenda_chip.contains(&yesterday_label),
+        format!(
+            "markers={:?} scheduled={:?} block_chip={block_chip:?} agenda_chip={agenda_chip:?} name={agenda_name:?} role={agenda_role} checked={agenda_checked}",
+            markers(&root),
+            scheduled(&root)
+        ),
+    );
+
+    // Checking it off from the agenda marks it done, the row leaves and a done task never reads
+    // overdue even with a past date.
+    let checked = driver::click_named(&QString::from("agendaCheck"), 0);
+    driver::settle();
+    shot("13b-task-done-neutral");
+    let done_chip = driver::named_text(&QString::from("scheduledChip"), 1).to_string();
+    check(
+        "checking an agenda row marks the task done and a done task is never overdue",
+        checked
+            && markers(&root)
+                == [
+                    Some(lognotes_core::Marker::Done),
+                    Some(lognotes_core::Marker::Done),
+                ]
+            && scheduled(&root)[1].as_deref() == Some(yesterday.as_str())
+            && !driver::visible(&QString::from("agendaCheck"))
+            && done_chip.contains(&yesterday_label)
+            && !done_chip.contains("Overdue"),
+        format!(
+            "markers={:?} scheduled={:?} chip={done_chip:?} agenda={}",
+            markers(&root),
+            scheduled(&root),
+            driver::visible(&QString::from("agendaCheck"))
+        ),
+    );
+
+    // The box on the block toggles done/open; reopening brings the task back to the agenda while its
+    // date is still due.
+    let reopen_click = driver::click_named(&QString::from("blockCheck"), 1);
+    driver::settle();
+    shot("13c-task-reopened");
+    let reopened_opened = reopen_click
+        && markers(&root)[1] == Some(lognotes_core::Marker::Todo)
+        && scheduled(&root)[1].as_deref() == Some(yesterday.as_str())
+        && driver::visible(&QString::from("agendaCheck"))
+        && driver::named_text(&QString::from("scheduledChip"), 1)
+            .to_string()
+            .starts_with("Overdue · ");
+    driver::click_named(&QString::from("blockCheck"), 1);
+    driver::settle();
+    let toggled_done = markers(&root)[1] == Some(lognotes_core::Marker::Done)
+        && !driver::visible(&QString::from("agendaCheck"));
+    driver::click_named(&QString::from("blockCheck"), 1);
+    driver::settle();
+    let toggled_open = markers(&root)[1] == Some(lognotes_core::Marker::Todo)
+        && driver::visible(&QString::from("agendaCheck"));
+    check(
+        "the task box toggles done and open, and reopening puts the task back in the agenda",
+        reopened_opened && toggled_done && toggled_open,
+        format!(
+            "reopened={reopened_opened} done={toggled_done} open={toggled_open} markers={:?}",
+            markers(&root)
+        ),
+    );
+
+    // Clearing a task's date leaves its task state and box unchanged.
+    driver::click_block(second_row);
+    driver::settle();
+    driver::press_key(key::HOME, modifier::NONE);
+    driver::type_text(&QString::from("/date"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let date_cleared = scheduled(&root)[1].is_none()
+        && markers(&root)[1] == Some(lognotes_core::Marker::Todo)
+        && blocks(&root)[1].trim() == "second"
+        && !driver::visible(&QString::from("agendaCheck"))
+        && driver::visible(&QString::from("blockCheck"))
+        && driver::named_text(&QString::from("scheduledChip"), 1).is_empty();
+    check(
+        "clearing a task's date keeps the task, its box and leaves the agenda",
+        date_cleared,
+        format!(
+            "markers={:?} scheduled={:?} blocks={:?} agenda={} box={}",
+            markers(&root),
+            scheduled(&root),
+            blocks(&root),
+            driver::visible(&QString::from("agendaCheck")),
+            driver::visible(&QString::from("blockCheck"))
+        ),
+    );
+
+    // The slash Done command closes the task; Ctrl+Enter reopens it.
+    driver::click_block(second_row);
+    driver::settle();
+    driver::press_key(key::HOME, modifier::NONE);
+    driver::type_text(&QString::from("/done"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let slash_done = markers(&root)[1] == Some(lognotes_core::Marker::Done)
+        && scheduled(&root)[1].is_none()
+        && blocks(&root)[1].trim() == "second";
+    driver::press_key(key::RETURN, modifier::CTRL);
+    driver::settle();
+    let slash_reopened = markers(&root)[1] == Some(lognotes_core::Marker::Todo);
+    check(
+        "the slash Done command marks the block done and Ctrl+Enter reopens it",
+        slash_done && slash_reopened,
+        format!(
+            "done={slash_done} reopened={slash_reopened} markers={:?}",
+            markers(&root)
+        ),
+    );
+
+    // Reschedule it, then Remove task clears marker and date in one undo step.
+    driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
+    driver::wait_ms(400);
+    driver::press_key(key::LEFT, modifier::NONE);
+    driver::wait_ms(100);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let rescheduled = markers(&root)[1] == Some(lognotes_core::Marker::Todo)
+        && scheduled(&root)[1].as_deref() == Some(yesterday.as_str())
+        && driver::visible(&QString::from("agendaCheck"));
+    driver::click_block(second_row);
+    driver::settle();
+    driver::press_key(key::HOME, modifier::NONE);
+    driver::type_text(&QString::from("/remove"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    shot("13d-task-removed");
+    let removed = markers(&root) == [Some(lognotes_core::Marker::Done), None]
+        && scheduled(&root)[1].is_none()
+        && blocks(&root)[1].trim() == "second"
+        && !driver::visible(&QString::from("agendaCheck"))
+        && driver::accessible(&QString::from("blockCheck"), 1, &QString::from("name")).to_string()
+            == "<no item>"
+        && driver::visible(&QString::from("blockBullet"));
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    let restored = markers(&root)[1] == Some(lognotes_core::Marker::Todo)
+        && scheduled(&root)[1].as_deref() == Some(yesterday.as_str())
+        && driver::visible(&QString::from("agendaCheck"));
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    driver::settle();
+    let plain_again = markers(&root)[1].is_none()
+        && scheduled(&root)[1].is_none()
+        && blocks(&root)[1].trim() == "second";
+    check(
+        "Remove task returns the block to plain, clearing marker and date in one undo step",
+        rescheduled && removed && restored && plain_again,
+        format!(
+            "rescheduled={rescheduled} removed={removed} restored={restored} plain={plain_again} markers={:?} scheduled={:?}",
+            markers(&root),
+            scheduled(&root)
+        ),
     );
 
     // ---- links, pages and references -------------------------------------------------------
@@ -1142,6 +1408,8 @@ fn run_sidebar_and_shell(
     let activate_key = driver::named_text(&QString::from("shortcutsKey"), 8).to_string();
     let schedule_key = driver::named_text(&QString::from("shortcutsKey"), 12).to_string();
     let schedule_text = driver::named_text(&QString::from("shortcutsText"), 12).to_string();
+    let task_key = driver::named_text(&QString::from("shortcutsKey"), 11).to_string();
+    let task_text = driver::named_text(&QString::from("shortcutsText"), 11).to_string();
     let fold_key = driver::named_text(&QString::from("shortcutsKey"), 18).to_string();
     let search_key = driver::named_text(&QString::from("shortcutsKey"), 19).to_string();
     let slash_key = driver::named_text(&QString::from("shortcutsKey"), 20).to_string();
@@ -1165,6 +1433,8 @@ fn run_sidebar_and_shell(
             && activate_key == "Enter / Space"
             && schedule_key == "Ctrl+Shift+S"
             && schedule_text.contains("current block")
+            && task_key == "Ctrl+Enter"
+            && task_text == "Make the block a task, or mark it done"
             && fold_key == "Ctrl+."
             && search_key == "Ctrl+Enter in the search field"
             && slash_key == "/"
@@ -1174,7 +1444,7 @@ fn run_sidebar_and_shell(
             && delete_menu_key == "/delete"
             && indent_menu_key == "/indent /outdent",
         format!(
-            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} fold={fold_key:?} search={search_key:?} menus={slash_key:?}/{link_key:?}/{tag_key:?}/{fold_menu_key:?}/{delete_menu_key:?}/{indent_menu_key:?}",
+            "focus={} groups={group_first:?}/{group_second:?}/{group_third:?}/{group_fourth:?} first={first_key:?} schedule={schedule_key:?} text={schedule_text:?} task={task_key:?}/{task_text:?} fold={fold_key:?} search={search_key:?} menus={slash_key:?}/{link_key:?}/{tag_key:?}/{fold_menu_key:?}/{delete_menu_key:?}/{indent_menu_key:?}",
             driver::focus_name()
         ),
     );
@@ -2196,7 +2466,7 @@ fn run_slash_commands(
     // Typing after the "/" narrows the list; Down moves the highlight to today's date command, which
     // writes a link to the journal day instead of setting anything on the block.
     let today_link = format!("[[{today}]]");
-    driver::type_text(&QString::from("/t"));
+    driver::type_text(&QString::from("/to"));
     driver::settle();
     shot("32-slash-filtered");
     check(
@@ -2997,6 +3267,16 @@ fn run_settings_and_themes(
             && driver::visible(&QString::from("settingsPage")),
         "the editor replaced the settings list".to_string(),
     );
+    check(
+        "the theme preview draws open and done task boxes instead of marker chips",
+        driver::visible(&QString::from("themePreviewOpenTask"))
+            && driver::visible(&QString::from("themePreviewDoneTask")),
+        format!(
+            "open={} done={}",
+            driver::visible(&QString::from("themePreviewOpenTask")),
+            driver::visible(&QString::from("themePreviewDoneTask"))
+        ),
+    );
     set_name("Livetest Theme");
 
     // Token rows, in group order: Surfaces 0..6, Text 7..10, States 11..21 (accent is 11),
@@ -3478,12 +3758,18 @@ fn run_backup_export_import_and_restore(
         .iter()
         .any(|path| std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("- ")));
     let day_file = wrote_a_day.then(|| days[0].clone());
+    let export_no_doing = ["journals", "pages"].iter().all(|folder| {
+        markdown_in(folder)
+            .iter()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .all(|text| !text.contains("DOING"))
+    });
     shot("31-exported");
     check(
-        "export writes bullets into journals/ and a file per page",
-        day_file.is_some() && !markdown_in("pages").is_empty(),
+        "export writes bullets into journals/ and a file per page, never DOING",
+        day_file.is_some() && !markdown_in("pages").is_empty() && export_no_doing,
         format!(
-            "note={:?} days={} pages={}",
+            "note={:?} days={} pages={} no_doing={export_no_doing}",
             note(),
             days.len(),
             markdown_in("pages").len()
@@ -3690,6 +3976,28 @@ fn run_backup_export_import_and_restore(
         format!("context={after_apply}"),
     );
     shot("31h-agent-digest");
+    let agent_day = bridge_call(&root, "get_day", json!({"date": today})).expect("the day reads");
+    let agent_block = agent_day["blocks"].as_array().and_then(|blocks| {
+        blocks.iter().find(|block| {
+            block["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("Review the agent digest"))
+        })
+    });
+    let agenda_after_agent = bridge_call(&root, "get_agenda", json!({})).expect("the agenda reads");
+    check(
+        "an agent task is an undated open task outside the agenda",
+        agent_block
+            .is_some_and(|block| block["marker"] == "TODO" && block["scheduled_date"].is_null())
+            && agenda_after_agent["rows"].as_array().is_some_and(|rows| {
+                rows.iter().all(|row| {
+                    !row["block"]["content"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("Review the agent digest"))
+                })
+            }),
+        format!("block={agent_block:?} agenda={agenda_after_agent}"),
+    );
 
     // Scenario: agent-bridge / An agent write is one undoable action / Undo a consolidation
     driver::set_agent_busy(false);
@@ -3721,7 +4029,7 @@ fn run_backup_export_import_and_restore(
     std::fs::create_dir_all(logseq.join("journals")).expect("the import folder");
     std::fs::write(
         logseq.join("journals").join("2026_11_05.md"),
-        "- TODO imported from logseq\n  SCHEDULED: <2026-11-09>\n  id:: 65f01234\n  - a child\n",
+        "- TODO imported from logseq\n  SCHEDULED: <2026-11-09>\n  id:: 65f01234\n  - a child\n- DOING imported open\n- DONE imported done\n- SCHEDULED: <2026-11-10> imported dated\n",
     )
     .expect("an imported day");
     driver::call_journal(
@@ -3735,12 +4043,19 @@ fn run_backup_export_import_and_restore(
         .expect("the imported day")
         .blocks;
     check(
-        "import brings a logseq day in, with its marker, schedule and child",
-        imported.len() == 2
+        "import maps Logseq markers to open/done and a dated unmarked bullet to an open task",
+        imported.len() == 5
             && imported[0].content == "imported from logseq"
             && imported[0].marker == Some(lognotes_core::Marker::Todo)
             && imported[0].scheduled_date.as_deref() == Some("2026-11-09")
-            && imported[1].depth == 1,
+            && imported[1].depth == 1
+            && imported[2].content == "imported open"
+            && imported[2].marker == Some(lognotes_core::Marker::Todo)
+            && imported[3].content == "imported done"
+            && imported[3].marker == Some(lognotes_core::Marker::Done)
+            && imported[4].content == "imported dated"
+            && imported[4].marker == Some(lognotes_core::Marker::Todo)
+            && imported[4].scheduled_date.as_deref() == Some("2026-11-10"),
         format!("{imported:?}"),
     );
     shot("32-imported");

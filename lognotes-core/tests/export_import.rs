@@ -704,3 +704,104 @@ fn one_undo_restores_the_modes_and_blocks_together() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn import_maps_every_logseq_marker_and_a_dated_unmarked_bullet_to_a_task() {
+    let dir = folder(
+        "lognotes-marker-map",
+        &[(
+            "Markers",
+            "- TODO one\n- LATER two\n- WAITING three\n- DOING four\n- NOW five\n- DONE six\n- CANCELED seven\n- CANCELLED eight\n- SCHEDULED: <2026-12-18> dated\n",
+        )],
+    );
+    let mut store = Store::open_in_memory().expect("a store");
+    import_markdown(&mut store, &dir, ImportMode::Merge).expect("an import");
+
+    let page = store
+        .page_by_name("Markers")
+        .expect("a lookup")
+        .expect("the page");
+    let blocks = store.page_blocks(page.id).expect("blocks");
+    assert_eq!(blocks.len(), 9);
+    for block in &blocks[..5] {
+        assert_eq!(block.marker, Some(Marker::Todo), "{}", block.content);
+    }
+    for block in &blocks[5..8] {
+        assert_eq!(block.marker, Some(Marker::Done), "{}", block.content);
+    }
+    assert_eq!(blocks[8].content, "dated");
+    assert_eq!(blocks[8].marker, Some(Marker::Todo));
+    assert_eq!(blocks[8].scheduled_date.as_deref(), Some("2026-12-18"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_writes_only_todo_and_done_and_round_trips_the_task_states() {
+    let dir = temp("lognotes-task-round-trip");
+    let mut store = Store::open_in_memory().expect("a store");
+    let page = store.ensure_page("Tasks").expect("a page");
+    store.insert_block(page, None, "plain").expect("a block");
+    let open = store.insert_block(page, None, "open").expect("a block");
+    store
+        .set_marker(open, Some(Marker::Todo))
+        .expect("a marker");
+    let scheduled = store
+        .insert_block(page, None, "scheduled")
+        .expect("a block");
+    store
+        .set_scheduled(scheduled, Some("2026-12-01"))
+        .expect("a date");
+    let done = store.insert_block(page, None, "done").expect("a block");
+    store
+        .set_marker(done, Some(Marker::Done))
+        .expect("a marker");
+    let done_dated = store
+        .insert_block(page, None, "done dated")
+        .expect("a block");
+    store
+        .set_scheduled(done_dated, Some("2026-12-02"))
+        .expect("a date");
+    store
+        .set_marker(done_dated, Some(Marker::Done))
+        .expect("a marker");
+
+    export_markdown(&store, &dir).expect("an export");
+    let text = std::fs::read_to_string(dir.join("pages/Tasks.md")).expect("the file");
+    assert!(text.contains("- TODO open"), "{text:?}");
+    assert!(text.contains("- TODO scheduled"), "{text:?}");
+    assert!(text.contains("SCHEDULED: <2026-12-01>"), "{text:?}");
+    assert!(text.contains("- DONE done"), "{text:?}");
+    assert!(text.contains("- DONE done dated"), "{text:?}");
+    assert!(text.contains("SCHEDULED: <2026-12-02>"), "{text:?}");
+    assert!(!text.contains("DOING"), "{text:?}");
+
+    let mut fresh = Store::open_in_memory().expect("a fresh store");
+    import_markdown(&mut fresh, &dir, ImportMode::Merge).expect("an import");
+    let page = fresh
+        .page_by_name("Tasks")
+        .expect("a lookup")
+        .expect("the page");
+    let blocks = fresh.page_blocks(page.id).expect("blocks");
+    let by_content = |content: &str| {
+        blocks
+            .iter()
+            .find(|block| block.content == content)
+            .expect("the block")
+    };
+    assert_eq!(by_content("plain").marker, None);
+    assert_eq!(by_content("open").marker, Some(Marker::Todo));
+    assert_eq!(by_content("scheduled").marker, Some(Marker::Todo));
+    assert_eq!(
+        by_content("scheduled").scheduled_date.as_deref(),
+        Some("2026-12-01")
+    );
+    assert_eq!(by_content("done").marker, Some(Marker::Done));
+    assert_eq!(by_content("done dated").marker, Some(Marker::Done));
+    assert_eq!(
+        by_content("done dated").scheduled_date.as_deref(),
+        Some("2026-12-02")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

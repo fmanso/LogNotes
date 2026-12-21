@@ -6,7 +6,7 @@ references, scheduled blocks and an agenda — as a native desktop app, on a loc
 ![The journal column: recent days, a block being edited, and the sidebar](docs/screenshot.png)
 
 Notes are blocks in a nested outliner on a journal day or a page. `[[brackets]]` and `#tags` link pages and
-collect references; blocks carry `TODO` / `DOING` / `DONE` markers and a `SCHEDULED` date, so what is due
+collect references; tasks carry `TODO` / `DONE` markers and a `SCHEDULED` date, so what is due
 shows up on today's page. Markdown is rendered where it is read — bold, code, headings, links, mermaid
 diagrams — and the block you are typing in stays plain text.
 
@@ -17,8 +17,9 @@ diagrams — and the block you are typing in stays plain text.
   blocks fold with the chevron beside them.
 - **Pages, links, tags, backlinks.** `[[Page]]` and `#tag` create and link pages; a page ends with its linked
   references and its plain mentions. Pages can be renamed or deleted, and typing `[[` completes page names.
-- **Tasks and scheduling.** A marker cycled by `Ctrl+Enter`, a `SCHEDULED` date by `Ctrl+Shift+S`, and what
-  is due in the next week listed under today's blocks.
+- **Tasks and scheduling.** A task box or `Ctrl+Enter` makes and toggles open/done tasks, `/Remove task`
+  returns a block to plain, a `SCHEDULED` date comes from `Ctrl+Shift+S`, and what is due in the next week
+  is listed under today's blocks.
 - **Remote work, counted — and planned.** Mark a journal day `Remote` or `Office` from its heading or its
   page (future days included; office is the default when no remote mode is saved), or press
   `Ctrl+Shift+R` with that day in view to toggle remote/office. A strip above the journal shows the

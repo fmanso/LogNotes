@@ -47,6 +47,10 @@ mod ffi {
         fn lognotes_click_link(index: i32) -> bool;
         #[rust_name = "hover_link"]
         fn lognotes_hover_link(index: i32) -> bool;
+        #[rust_name = "hover_block"]
+        fn lognotes_hover_block(index: i32) -> bool;
+        #[rust_name = "clear_pointer"]
+        fn lognotes_clear_pointer() -> bool;
         #[rust_name = "capture_messages"]
         fn lognotes_capture_messages();
         #[rust_name = "message_count"]

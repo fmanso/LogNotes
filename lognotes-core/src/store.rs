@@ -19,7 +19,7 @@ use crate::model::{
     AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, DayMode, JournalDay, Marker,
     NewBlock, Page, PageKind, REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind, ReferenceRow,
     RemoteCalendar, RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast, RemoteQuarter,
-    Renamed, SearchResults,
+    Renamed, SearchResults, is_overdue,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -28,7 +28,7 @@ use crate::project::{
 };
 use crate::text::{extract_links, mentions_whole_words};
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 const SCHEMA: &str = r#"
 CREATE TABLE page (
@@ -49,7 +49,7 @@ CREATE TABLE block (
   parent_id      INTEGER REFERENCES block (id) ON DELETE CASCADE,
   order_key      TEXT NOT NULL,
   content        TEXT NOT NULL DEFAULT '',
-  marker         TEXT CHECK (marker IN ('TODO', 'DOING', 'DONE')),
+  marker         TEXT CHECK (marker IN ('TODO', 'DONE')),
   scheduled_date TEXT,
   collapsed      INTEGER NOT NULL DEFAULT 0,
   created_at     TEXT NOT NULL,
@@ -240,6 +240,13 @@ INSERT INTO journal_day_new (date, mode)
 SELECT date, CASE WHEN remote = 1 THEN 'remote' ELSE NULL END FROM journal_day;
 DROP TABLE journal_day;
 ALTER TABLE journal_day_new RENAME TO journal_day;
+"#;
+
+/// Schema v8: DOING becomes an open task (`TODO`), and a dated row with no marker becomes an open task
+/// (`TODO`), so a scheduled block is always a task.
+const SCHEMA_V8: &str = r#"
+UPDATE block SET marker = 'TODO' WHERE marker = 'DOING';
+UPDATE block SET marker = 'TODO' WHERE marker IS NULL AND scheduled_date IS NOT NULL;
 "#;
 
 /// One reversible mutation. `apply` performs an action and returns the action that undoes it, which is
@@ -1070,40 +1077,49 @@ impl Store {
         }))
     }
 
-    /// Walk the marker cycle: none → TODO → DOING → DONE → none.
-    pub fn cycle_marker(&mut self, block_id: i64) -> Result<()> {
-        let current = block_record(&self.conn, block_id)?.marker;
-        let next = match current {
-            Some(marker) => marker.next(),
-            None => Some(Marker::first()),
-        };
-        self.exec(Action::SetMarker {
-            block_id,
-            marker: next,
-        })
+    /// Set or clear a block's marker directly. Clearing the marker removes the task state and its
+    /// scheduled date in the same step, so a date never survives on a plain block.
+    pub fn set_marker(&mut self, block_id: i64, marker: Option<Marker>) -> Result<()> {
+        let actions = self.marker_actions(block_id, marker, Vec::new());
+        self.exec(Action::Composite(actions))
     }
 
-    /// Set or clear a block's marker directly.
-    pub fn set_marker(&mut self, block_id: i64, marker: Option<Marker>) -> Result<()> {
-        self.exec(Action::SetMarker { block_id, marker })
+    /// The writes a marker implies: the marker itself, and — when clearing it — the scheduled date.
+    fn marker_actions(
+        &self,
+        block_id: i64,
+        marker: Option<Marker>,
+        mut actions: Vec<Action>,
+    ) -> Vec<Action> {
+        actions.push(Action::SetMarker { block_id, marker });
+        if marker.is_none() {
+            actions.push(Action::SetScheduled {
+                block_id,
+                date: None,
+            });
+        }
+        actions
     }
 
     /// Set a block's marker and its text together, as one undo step: what a slash command does when it
     /// takes the token it replaced out of the text and marks the block in the same gesture. Two commands
-    /// would cost two presses of undo for one thing the user did.
+    /// would cost two presses of undo for one thing the user did. Clearing the marker also clears the
+    /// scheduled date in the same step.
     pub fn set_marker_with_content(
         &mut self,
         block_id: i64,
         marker: Option<Marker>,
         content: &str,
     ) -> Result<()> {
-        self.exec(Action::Composite(vec![
-            Action::SetContent {
+        let actions = self.marker_actions(
+            block_id,
+            marker,
+            vec![Action::SetContent {
                 block_id,
                 content: content.to_string(),
-            },
-            Action::SetMarker { block_id, marker },
-        ]))
+            }],
+        );
+        self.exec(Action::Composite(actions))
     }
 
     /// Schedule a block for `date`, or clear the date with `None`.
@@ -1155,7 +1171,7 @@ impl Store {
         Ok(actions)
     }
 
-    /// Everything due: marked `TODO`/`DOING`, with a date up to `horizon_days` ahead. Past dates stay,
+    /// Everything due: open scheduled tasks, with a date up to `horizon_days` ahead. Past dates stay,
     /// flagged overdue, until the block is marked `DONE`.
     pub fn agenda(&self, today: &str, horizon_days: u32) -> Result<Vec<AgendaRow>> {
         let today_date = ensure_date(today)?;
@@ -1202,11 +1218,7 @@ impl Store {
         Ok(rows
             .into_iter()
             .map(|(block, page_name, journal_date)| {
-                let overdue = block
-                    .scheduled_date
-                    .as_ref()
-                    .map(|date| date.as_str() < today)
-                    .unwrap_or(false);
+                let overdue = is_overdue(block.marker, block.scheduled_date.as_deref(), today);
                 AgendaRow {
                     block,
                     page_name,
@@ -2798,6 +2810,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         (5, SCHEMA_V5),
         (6, SCHEMA_V6),
         (7, SCHEMA_V7),
+        (8, SCHEMA_V8),
     ] {
         if version < target {
             let step = conn.unchecked_transaction()?;

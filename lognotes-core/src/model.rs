@@ -16,12 +16,10 @@ impl PageKind {
     }
 }
 
-/// Task markers. Nothing in this build sets one yet; the column exists so the next capability does not
-/// need a migration.
+/// Task markers: an open task (`TODO`) or a done task (`DONE`). Anything else is a plain block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Marker {
     Todo,
-    Doing,
     Done,
 }
 
@@ -29,31 +27,20 @@ impl Marker {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Marker::Todo => "TODO",
-            Marker::Doing => "DOING",
             Marker::Done => "DONE",
         }
     }
 
+    /// The stored marker. `DOING` from an older graph or input reads as an open task.
     pub fn parse(raw: &str) -> Option<Marker> {
         match raw {
-            "TODO" => Some(Marker::Todo),
-            "DOING" => Some(Marker::Doing),
+            "TODO" | "DOING" => Some(Marker::Todo),
             "DONE" => Some(Marker::Done),
             _ => None,
         }
     }
 
-    /// The cycle the user gets from Ctrl+Enter and from clicking the box: none → TODO → DOING → DONE →
-    /// none. It lives here so the checkbox, the shortcut and the agenda cannot drift apart.
-    pub fn next(self) -> Option<Marker> {
-        match self {
-            Marker::Todo => Some(Marker::Doing),
-            Marker::Doing => Some(Marker::Done),
-            Marker::Done => None,
-        }
-    }
-
-    /// The marker a block with none gets on the first press.
+    /// The marker a plain block gets when it becomes a task.
     pub fn first() -> Marker {
         Marker::Todo
     }
@@ -61,6 +48,11 @@ impl Marker {
     pub fn label(self) -> &'static str {
         self.as_str()
     }
+}
+
+/// Whether an open scheduled task's date has passed. A done task is never overdue.
+pub fn is_overdue(marker: Option<Marker>, scheduled_date: Option<&str>, today: &str) -> bool {
+    marker == Some(Marker::Todo) && scheduled_date.is_some_and(|date| date < today)
 }
 
 /// How a block was found to reference a page.

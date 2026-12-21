@@ -326,7 +326,7 @@ fn clearing_a_date_with_its_text_is_one_step_too() {
         .set_scheduled(block, Some("2026-04-14"))
         .expect("store.set_scheduled");
     store
-        .set_marker_with_content(block, Some(Marker::Doing), "order filament /clear")
+        .set_marker_with_content(block, Some(Marker::Done), "order filament /clear")
         .expect("store.set_marker_with_content");
 
     store
@@ -336,7 +336,7 @@ fn clearing_a_date_with_its_text_is_one_step_too() {
     assert_eq!(row.scheduled_date, None);
     assert_eq!(
         row.marker,
-        Some(Marker::Doing),
+        Some(Marker::Done),
         "clearing the date leaves the marker alone"
     );
 

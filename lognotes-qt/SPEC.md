@@ -62,7 +62,7 @@ entry point do not change, so the driver still grabs the one root window.
 | `RemoteStatsPage.qml` | the Remote work statistics page: fact hero, forecast, the quarter calendar, quarters table and cumulative total |
 | `RemoteCalendar.qml` | the clickable quarter calendar: the echoed quarter's three months, its counts summary and legend, day toggles by click and keys, and one Tab station with date-held focus |
 | `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
-| `BlockRow.qml` | one column row: heading, indentation and guides, fold, marker, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
+| `BlockRow.qml` | one column row: heading, indentation and guides, fold, task box or bullet, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
 
 The root owns the state that must survive a delegate rebuild or that several surfaces share: the theme
 choice, note font and font families, `focusRow`/`focusCursor`/`wantsFocus`/`rebuilding`/`focusRetries`,
@@ -81,7 +81,7 @@ root's host and palette without repeating them.
 `isHeading`, `isAgenda`, `isReference`, `isResultPage`, `rowDepth`, `rowBlockId`, `rowDate`, `rowText`,
 `rowDayMode`, `rowWritten`, `rowFoldable`, `rowCollapsed`, `rowPlaceholder`, and `stopPendingSave()`. The root does not
 depend on any other id inside the delegate. The per-row debounce, the editing/rendered switch, the fold,
-marker, scheduled chip, agenda check, reference source label, result row and diagram all live in the
+task box, scheduled chip, agenda check, reference source label, result row and diagram all live in the
 delegate.
 
 The store is opened *inside* the worker thread, from a path `main` publishes before the window loads, so
@@ -106,7 +106,9 @@ carried in the `kind` role:
 Roles are `kind`, `text`, `depth`, `date`, `blockId`, `placeholder`, `marker`, `scheduled`, `source`,
 `overdue`, `html`, `diagram`, `diagramError`, `foldable`, `children`, `dayMode`, `written`. `date` is a journal date, or
 the day a linked date named when the row is a `page-header`; either way it stays ISO `YYYY-MM-DD` in the model
-and is formatted in QML — the core never learns a locale, and the view never parses a date. `dayMode` is the
+and is formatted in QML — the core never learns a locale, and the view never parses a date. `overdue` is the
+one shared rule — an open task whose scheduled date is before today — on both a block row and an agenda
+row, and is never true for a done task. `dayMode` is the
 day's stored mode (`""`, `"remote"`, or `"office"`), set on a day heading, its blocks, and a day's
 `page-header`; `written` says the day has a block with text, which the keyboard cycle's announcement needs
 and the screen alone cannot always show.
@@ -253,11 +255,15 @@ and it keeps the database path the only OS-specific location in the codebase.
   first day's blocks when building the row list, which is what places them "right under today" without the
   list having to know what an agenda is. An empty agenda contributes no rows at all, so there is no heading
   to hide.
-- **The agenda checkbox completes; the block checkbox cycles.** Checking something off means "done", so an
-  agenda row calls `set_marker(row, "DONE")` rather than the cycle — otherwise one click would only move
-  TODO to DOING and the row would stay.
-- **A block's marker box is only drawn when it says something, or on hover/focus.** An always-visible empty
-  box put a faint square beside every one of the fourteen empty days.
+- **A task's box toggles done; a plain block has no box.** The box on an open task marks it done and the
+  box on a done task reopens it, on a block row and an agenda row alike; a plain block draws only its
+  bullet, hover and editing included. No TODO/DOING/DONE badge is drawn beside the box.
+- **A block's bullet is always drawn for a plain block.** A task's box occupies the same 14-DIP gutter
+  slot as the bullet, so the text starts at the same x in every state; the 24-DIP hit target is on task
+  boxes only, and a press on the text still edits.
+- **`Ctrl+Enter` makes a task, closes an open task, or reopens a done one.** It never returns a task to
+  plain; `/Remove task` is the route back, clearing its date in the same undo step. Slash `Task` and
+  `Done` set the other states.
 - **Layout is anchored, not a `Row`.** An editor whose `width` is computed from its own `x` inside a `Row`
   is a binding loop, and Qt resolves it by collapsing the width to 0 — which looks exactly like "clicking
   a block does nothing".
@@ -328,14 +334,14 @@ and it keeps the database path the only OS-specific location in the codebase.
   whose grave key is dead, three presses give two backticks and never open it.
 - **A slash opens the block's commands.** Typing `/` where it begins a word — start of the block or after
 a space, so `and/or` and a URL never trigger it — opens a menu beside the caret that filters as you type:
-`TODO`/`DOING`/`DONE`/`Remove status`, `Scheduled`/`Clear date`, `Today`/`Tomorrow`/`Pick a date`,
+`Task`/`Done`/`Remove task`, `Scheduled`/`Clear date`, `Today`/`Tomorrow`/`Pick a date`,
 `Code block`, `Time`, `Fold/Unfold block`, `Delete block`, `Indent block`, `Outdent block`.
 `Fold/Unfold block` is one static entry matched by fold/unfold/collapse/expand; it reuses
 `toggleFold()`, so folding stays outside undo and only the token's removal is an edit. `Delete
 block` refuses on the day placeholder (keeping the typed text and answering in the note line, the
 way `Esc` keeps a token) and lands the caret on the previous or next editable block past the
 deleted subtree. `Indent block`/`Outdent block` strip the token and move the level through
-`indent_with_content`/`outdent_with_content`, one undo step for both halves like the marker and
+`indent_with_content`/`outdent_with_content`, one undo step for both halves like the task and
 schedule below.
 `Up`/`Down` move, `Enter` or a click runs one, `Esc` leaves the token as typed. Picking replaces the token
 with the command's effect, and each command is one undo step.
@@ -520,9 +526,10 @@ the caret on the empty body line, because a fence is the only way the block can 
   the row still goes to *that* page. The target sits over the label rather than inside it, because a
   MouseArea nested in a Label is not reliably hit.
 - **The shell speaks its names, and the notes have a size.** Every custom control carries an `Accessible`
-  name and role: the fold control says Fold/Unfold by state, the marker box says the marker, the star says
-  Star/Unstar with the page name, and the glyph-only buttons (page menu, sidebar toggle, theme, window
-  controls, date-picker arrows) carry written names. The star, the page menu, Block + on a board, the
+  name and role: the fold control says Fold/Unfold by state, a task box on a block or agenda row is a
+  CheckBox named `Task: <block text>` whose checked state is done, a plain block offers no gutter control,
+  the star says Star/Unstar with the page name, and the glyph-only buttons (page menu, sidebar toggle, theme,
+  window controls, date-picker arrows) carry written names. The star, the page menu, Block + on a board, the
   top-bar toggle and the pinned sidebar controls join the Tab chain in visual order and activate with
   Enter or Space; `QuietButton` and the custom items paint a 2 DIP `theme.accent` ring while focused.
   Tab and Backtab inside a block editor are still indent and outdent, so the route out is `Ctrl+K` and then
@@ -530,8 +537,8 @@ the caret on the empty body line, because a fence is the only way the block can 
   Settings offers a note text size beside the font family, 12 to 24 DIP with a visible value and minus/plus
   buttons, stored as `note_size` and read by the worker in every snapshot. The editor, rendered notes,
   agenda, references and search block results bind `font.pixelSize` to `journal.note_size`; chrome and
-  headings do not scale. A marker box or dump selection icon that is drawn smaller than 24 DIP grows its
-  mouse or tap target around the same centre (the marker's 5 DIP each way still leaves the text start
+  headings do not scale. A task box or dump selection icon that is drawn smaller than 24 DIP grows its
+  mouse or tap target around the same centre (the task box's 5 DIP each way still leaves the text start
   alone). There is no screen-reader run in this environment: the coverage is the properties, the keyboard
   path, and CI.
 - **A read-only row is rendered, not styled.** The agenda and reference rows are `Label`s with rich text
@@ -873,8 +880,9 @@ one. `make run` is the exception — it is the app you are looking at, so it sta
 
 It writes to a throwaway database under `$TMPDIR/lognotes-livetest`, loads the same `main.qml` the app
 loads, and drives it through the real input path: typing, Enter, Tab, Shift+Tab, Ctrl+Z, a mouse click on
-a block, scrolling the column to its end to pull in an older chunk, Ctrl+Enter to mark a block,
-Ctrl+Shift+S then Enter to schedule it, clicking the agenda checkbox to complete it, typing
+a block, scrolling the column to its end to pull in an older chunk, Ctrl+Enter to make and toggle a task,
+Ctrl+Shift+S then Enter to schedule it, the task box toggling done, `/Remove task` clearing a task's state
+and date in one undo, clicking the agenda checkbox to complete it, typing
 `[[My Project]]` to create and link a page, opening that page from the switcher, expanding its unlinked
 mentions, typing `**bold**` and `code` and reading back the *formats* the editor applied, leaving the block
 to see it render and clicking it to see its marks come back, typing immediately after that click and again

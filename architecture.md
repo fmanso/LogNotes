@@ -194,8 +194,9 @@ app; the rest stays native.
 - A block whose marker is `DONE` never appears in the scheduled section.
 - A name that is a strict `YYYY-MM-DD` date means that journal day, wherever the name came from.
 - A command that changes several rows lands as one undo step.
-- The scheduled section lists non-`DONE` blocks with a scheduled date up to 7 days ahead, and keeps past
-  dates listed as overdue until they are marked `DONE`. *(The 7-day horizon and the overdue rule are
+- The scheduled section lists open tasks (`TODO`, not `DONE`) with a scheduled date up to 7 days ahead, and
+  keeps past dates listed as overdue until they are marked `DONE`. *(The 7-day horizon and the overdue
+  rule are
   unconfirmed inferences from the maker's wording, recorded the same way in `lognotes`.)*
 - Only the worker thread touches the connection; the UI holds snapshots, and never a handle to the data.
 - One process owns a data folder: an exclusive lock is taken before the store opens, and a second launch

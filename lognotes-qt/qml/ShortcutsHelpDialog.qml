@@ -54,7 +54,7 @@ ThemedDialogBase {
                 { title: qsTr("Editor"), entries: [
                     ["Enter", qsTr("Split the block")],
                     ["Shift+Enter", qsTr("New line inside the block")],
-                    ["Ctrl+Enter", qsTr("Cycle the block marker")],
+                    ["Ctrl+Enter", qsTr("Make the block a task, or mark it done")],
                     ["Ctrl+Shift+S", qsTr("Schedule the current block (the block being edited, or the current block row)")],
                     ["Ctrl+Shift+R", qsTr("Toggle the day mode (remote/office) for the day in view")],
                     ["Ctrl+Shift+T", qsTr("Theme picker")],

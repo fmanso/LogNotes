@@ -29,7 +29,7 @@ pub use model::{
     NOTE_SIZE_DEFAULT, NOTE_SIZE_MAX, NOTE_SIZE_MIN, NewBlock, Page, PageKind,
     REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind, ReferenceRow, RemoteCalendar,
     RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast, RemoteQuarter, Renamed, SearchResults,
-    note_size_from_setting,
+    is_overdue, note_size_from_setting,
 };
 pub use order::key_between;
 pub use project::{

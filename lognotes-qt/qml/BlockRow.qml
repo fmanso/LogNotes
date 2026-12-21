@@ -254,38 +254,42 @@ Item {
         }
 
         Rectangle {
-            visible: rowItem.isBlock && rowData.marker === "" && !rowItem.hovered && !editor.activeFocus
+            objectName: "blockBullet"
+            visible: rowItem.isBlock && rowData.marker === ""
             x: indentSpacer.width + 8.5
             width: 5
             height: 5
             radius: theme.dvalue(2.5)
             anchors.verticalCenter: parent.verticalCenter
             color: rowData.collapsed ? theme.accent : theme.textGhost
+            Accessible.ignored: true
         }
 
-        // The marker box is both the affordance and the state.
+        // Only a task has a checkbox: it replaces the bullet and is the task's state.
         Rectangle {
             id: markerBox
             objectName: rowItem.isAgenda ? "agendaCheck" : "blockCheck"
-            // Only worth drawing when it says something, or when the pointer is near it.
-            visible: rowData.marker !== "" || rowItem.hovered || editor.activeFocus
+            visible: (rowItem.isBlock || rowItem.isAgenda) && rowData.marker !== ""
             x: indentSpacer.width + 4
             width: 14
             height: 14
             radius: theme.dvalue(3)
             anchors.verticalCenter: parent.verticalCenter
-            color: rowData.marker === "" ? "transparent" : host.markerColour(rowData.marker)
-            border.color: host.markerColour(rowData.marker)
+            color: rowData.marker === "DONE"
+                   ? theme.success
+                   : (taskHover.hovered ? theme.hover : "transparent")
+            border.color: rowData.marker === "DONE" ? theme.success : theme.warning
             border.width: 1
 
-            Accessible.role: rowItem.isAgenda ? Accessible.CheckBox : Accessible.Button
-            Accessible.name: rowItem.isAgenda
-                             ? (rowData.marker === "DONE" ? qsTr("Done") : qsTr("Mark done"))
-                             : (rowData.marker === ""
-                                ? qsTr("Set block marker")
-                                : qsTr("Block marker: %1").arg(rowData.marker))
-            Accessible.checkable: rowItem.isAgenda
-            Accessible.checked: rowItem.isAgenda && rowData.marker === "DONE"
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: qsTr("Task: %1").arg(rowData.text)
+            Accessible.checkable: true
+            Accessible.checked: rowData.marker === "DONE"
+
+            HoverHandler {
+                id: taskHover
+                cursorShape: Qt.PointingHandCursor
+            }
 
             Label {
                 anchors.centerIn: parent
@@ -306,35 +310,8 @@ Item {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     host.rebuilding = true
-                    if (rowItem.isAgenda) {
-                        // Checking something off means "done", not "next marker along".
-                        journal.set_marker(index, "DONE")
-                    } else {
-                        journal.cycle_marker(index)
-                    }
+                    journal.set_marker(index, rowData.marker === "DONE" ? "TODO" : "DONE")
                 }
-            }
-        }
-
-        Rectangle {
-            id: markerBadge
-            visible: rowData.marker !== ""
-            x: markerBox.x + markerBox.width + 5
-            width: markerLabel.implicitWidth + 10
-            height: 18
-            radius: theme.dvalue(4)
-            anchors.verticalCenter: parent.verticalCenter
-            color: rowData.marker === "TODO"
-                   ? theme.warningBg
-                   : (rowData.marker === "DOING" ? theme.accentBg : theme.successBg)
-
-            Label {
-                id: markerLabel
-                anchors.centerIn: parent
-                text: rowData.marker
-                color: host.markerColour(rowData.marker)
-                font.pixelSize: theme.scaled(10)
-                font.bold: true
             }
         }
 
@@ -350,8 +327,11 @@ Item {
 
             Label {
                 id: scheduledChip
+                objectName: "scheduledChip"
                 anchors.centerIn: parent
-                text: host.formatDay(rowData.scheduled)
+                text: rowData.overdue
+                      ? qsTr("Overdue \u00b7 %1").arg(host.formatDay(rowData.scheduled))
+                      : host.formatDay(rowData.scheduled)
                 color: rowData.overdue ? theme.danger : theme.textFaint
                 font.pixelSize: theme.scaled(11)
             }
@@ -361,7 +341,7 @@ Item {
             id: editor
             objectName: "blockEditor"
             visible: rowItem.isBlock && (rowItem.editing || rowData.text === "")
-            anchors.left: markerBadge.visible ? markerBadge.right : markerBox.right
+            anchors.left: markerBox.right
             anchors.leftMargin: 8
             anchors.right: scheduledChipBox.visible ? scheduledChipBox.left : parent.right
             anchors.rightMargin: 8
@@ -562,6 +542,17 @@ Item {
                     }
                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     debounce.stop()
+                    if (event.modifiers & Qt.ControlModifier) {
+                        // Ctrl+Enter makes a plain block a task, closes an open task, and reopens a
+                        // done one — it never returns a task to plain.
+                        host.rebuilding = true
+                        journal.set_marker_with_content(
+                            index,
+                            rowData.marker === "TODO" ? "DONE" : "TODO",
+                            editor.text)
+                        event.accepted = true
+                        return
+                    }
                     if ((event.modifiers & Qt.ShiftModifier)
                             || journal.in_fence(editor.text, cursorPosition)) {
                         // A line break inside the block: a fence or a diagram needs one, while
@@ -575,15 +566,10 @@ Item {
                         debounce.restart()
                     } else {
                         host.rebuilding = true
-                        if (event.modifiers & Qt.ControlModifier) {
-                            // Ctrl+Enter marks the block; plain Enter splits it.
-                            journal.cycle_marker(index)
-                        } else {
-                            host.focusRow = index + 1
-                            host.focusCursor = 0
-                            host.wantsFocus = true
-                            journal.submit_block(index, cursorPosition, text)
-                        }
+                        host.focusRow = index + 1
+                        host.focusCursor = 0
+                        host.wantsFocus = true
+                        journal.submit_block(index, cursorPosition, text)
                     }
                     event.accepted = true
                 } else if (event.key === Qt.Key_B
@@ -685,7 +671,7 @@ Item {
             text: rowData.html
             readOnly: true
             selectByMouse: false
-            anchors.left: markerBadge.visible ? markerBadge.right : markerBox.right
+            anchors.left: markerBox.right
             anchors.leftMargin: 8
             anchors.right: scheduledChipBox.visible ? scheduledChipBox.left : parent.right
             anchors.rightMargin: 8
@@ -726,7 +712,7 @@ Item {
             id: agendaText
             objectName: "summaryRow"
             visible: rowItem.isAgenda || rowItem.isReference || rowItem.isResultPage
-            anchors.left: markerBadge.visible ? markerBadge.right : markerBox.right
+            anchors.left: markerBox.right
             anchors.leftMargin: 8
             anchors.right: sourceLabel.visible ? sourceLabel.left : parent.right
             anchors.rightMargin: sourceLabel.visible ? 10 : 8
@@ -739,9 +725,10 @@ Item {
             text: rowData.html === "" ? qsTr("(empty block)") : rowData.html
             textFormat: Text.RichText
             onLinkActivated: (link) => host.openLink(link)
-            color: rowData.overdue ? theme.danger : theme.text
+            color: rowData.marker === "DONE" ? theme.textFaint : theme.text
             font.family: host.noteFont
             font.pixelSize: theme.scaled(journal.note_size)
+            font.strikeout: rowData.marker === "DONE"
             elide: Text.ElideRight
             Accessible.role: rowItem.isResultPage ? Accessible.ListItem : Accessible.StaticText
             Accessible.name: rowData.text
@@ -778,11 +765,13 @@ Item {
                     return ""
                 }
                 const day = host.formatDay(rowData.scheduled)
+                const base = rowData.overdue
+                             ? qsTr("Overdue \u00b7 %1").arg(day) : day
                 const isDate = /^\d{4}-\d{2}-\d{2}$/.test(rowData.source)
                 if (rowData.source === "" || rowData.source === rowData.scheduled) {
-                    return day
+                    return base
                 }
-                return day + " · from " + (isDate ? host.formatDay(rowData.source) : rowData.source)
+                return base + " \u00b7 from " + (isDate ? host.formatDay(rowData.source) : rowData.source)
             }
             color: rowData.overdue ? theme.danger : theme.textFaint
             font.pixelSize: theme.scaled(11)

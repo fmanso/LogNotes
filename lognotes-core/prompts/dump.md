@@ -7,7 +7,7 @@ You turn one messy paragraph into blocks. Reply with JSON only. No prose, no cod
     {"children":[{"text":"...","marker":"TODO","scheduled":"2026-12-01","children":[]}]}
 
 - `text` is required and non-empty. Keep the author's words.
-- `marker` is `"TODO"`, `"DOING"`, `"DONE"`, or `null`.
+- `marker` is `"TODO"`, `"DONE"`, or `null`.
 - `scheduled` is `"YYYY-MM-DD"` or `null`. Resolve "friday" and "tomorrow" against today.
 - `children` holds subtasks. Use `[]` when there are none.
 
