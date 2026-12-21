@@ -43,6 +43,12 @@ fn main() {
         if args.iter().any(|argument| argument == "--livetest") {
             livetest::run();
         }
+        if args
+            .iter()
+            .any(|argument| argument == "--livetest-diagnostics")
+        {
+            livetest::run_diagnostics();
+        }
         if args.iter().any(|argument| argument == "--livetest-error") {
             livetest::run_error();
         }

@@ -40,10 +40,11 @@ assign`, `ReferenceError` — because each one is a binding that silently did no
 lines the offscreen QPA cannot avoid are allowlisted with a reason in `lognotes-qt/src/livetest.rs`
 (`ALLOWED_DIAGNOSTICS`); anything else fails, and the failure prints every offending line.
 
-Enforced by: `make qml-diagnostics` (the main driven scenario, the PR gate: startup and the hover
-path) and `make qml-diagnostics-navigation` (the navigation scenario, on push to `main` and in the
-scheduled GUI workflow) · `the run printed no QML diagnostics` (the last check in every driven
-scenario: `--livetest`, `--livetest-navigation`, `--livetest-scroll`, and `--livetest-error`)
+Enforced by: `make qml-diagnostics` (the PR gate: a deterministic startup-and-hover path with no
+keyboard input) and `make qml-diagnostics-full` / `make qml-diagnostics-navigation` (the full main and
+navigation scenarios, on push to `main` and in the scheduled GUI workflow) · `the run printed no QML
+diagnostics` (the last check in every driven scenario: `--livetest-diagnostics`, `--livetest`,
+`--livetest-navigation`, `--livetest-scroll`, and `--livetest-error`)
 
 ## Every spec scenario is cited by a test, or listed in the shrinking baseline
 

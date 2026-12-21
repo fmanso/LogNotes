@@ -844,6 +844,13 @@ The same scenario runs in `.github/workflows/livetest.yml` on a schedule under X
 backend, and uploads its screenshots. It is non-blocking until it has a stable streak; the local `make
 livetest` remains the authoritative run.
 
+`--livetest-diagnostics` is the PR gate's deterministic diagnostics path: it seeds a journal with a link
+at rest, boots the window offscreen, waits for the model, hovers that link, and checks the QML
+diagnostics — startup bindings (the themed dialogs and shortcut contexts) and the hover path — with no
+keyboard input. An offscreen window can miss activation on a CI runner, so keyboard steps there fail at
+random; this path fails only when a QML diagnostic is printed. The full scenario and navigation scenario
+keep their diagnostics checks on pushes to `main` and in the scheduled GUI workflow.
+
 The scenario also calls the running app's loopback bridge: it checks project context, refuses a write with
 `editor_busy`, applies a digest and a task, reads the result back, and undoes it once. It screenshots the
 project page before, after, and after the undo. The bridge test uses the same control file and endpoint the
