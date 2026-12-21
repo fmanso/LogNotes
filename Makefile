@@ -43,7 +43,7 @@ QML_DIAGNOSTICS = QT_QPA_PLATFORM=offscreen QSG_RENDER_LOOP=basic cargo run -p l
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH = $(shell uname -m)
 
-.PHONY: build release test lint hooks livetest qml-diagnostics qml-diagnostics-navigation run dist web spec-coverage
+.PHONY: build release test lint hooks livetest qml-diagnostics qml-diagnostics-full qml-diagnostics-navigation run dist web spec-coverage
 
 ## Build the app (debug).
 build:
@@ -94,11 +94,21 @@ else
 	$(SLICE) bash -c 'cd $(CURDIR) && $(LIVETEST) && $(LIVETEST_NAVIGATION)'
 endif
 
-## Boot the main window offscreen and fail if it prints a QML diagnostic. This is the PR gate: one
-## driven scenario, covering startup and the hover path; the harness's last check does the matching.
+## Boot the main window offscreen and fail if it prints a QML diagnostic. This is the PR gate: the
+## deterministic startup-and-hover path, with no keyboard input, so an offscreen window that misses
+## activation cannot fail it; the harness's last check does the matching.
 qml-diagnostics:
 ifeq ($(OS),Windows_NT)
 	@echo qml-diagnostics runs the POSIX offscreen platform; run it on Linux or macOS. & exit /b 1
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest-diagnostics'
+endif
+
+## The full main scenario's diagnostics check. It runs on pushes to main and in the scheduled GUI
+## workflow, not on every pull request, so the PR gate stays free of keyboard typing.
+qml-diagnostics-full:
+ifeq ($(OS),Windows_NT)
+	@echo qml-diagnostics-full runs the POSIX offscreen platform; run it on Linux or macOS. & exit /b 1
 else
 	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest'
 endif

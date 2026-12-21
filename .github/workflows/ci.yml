@@ -111,10 +111,15 @@ jobs:
         run: cargo test --workspace
 
       # The window's own diagnostics: a binding that warns is a binding that did nothing. The PR gate
-      # runs the main driven scenario only — startup and the hover path — so it stays cheap; the
-      # navigation scenario's check runs on pushes to main and in the scheduled GUI workflow.
+      # runs the deterministic startup-and-hover path, with no keyboard input, so an offscreen window
+      # that misses activation cannot fail it. The full main scenario and the navigation scenario keep
+      # their checks on pushes to main and in the scheduled GUI workflow.
       - name: QML diagnostics
         run: make qml-diagnostics
+
+      - name: QML diagnostics (full)
+        if: github.event_name == 'push'
+        run: make qml-diagnostics-full
 
       - name: QML diagnostics (navigation)
         if: github.event_name == 'push'

@@ -6658,6 +6658,89 @@ pub fn run() -> ! {
     std::process::exit(if failures == 0 { 0 } else { 1 });
 }
 
+/// A deterministic diagnostics path for the pull-request gate: boot the real window, exercise the
+/// startup bindings and the read-only link hover, and fail only on a QML diagnostic. It never types,
+/// so an offscreen window that misses activation cannot fail the check; the full scenarios keep
+/// their keyboard coverage on pushes to `main` and in the scheduled GUI workflow.
+pub fn run_diagnostics() -> ! {
+    driver::capture_messages();
+    let root = std::env::temp_dir().join("lognotes-livetest-diagnostics");
+    let shots = root.join("shots");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&shots).expect("create the diagnostics directory");
+    let database = root.join("lognotes.db");
+    {
+        let mut store = Store::open(&database).expect("seed the diagnostics store");
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let journal = store.ensure_journal_page(&today).expect("today");
+        store
+            .insert_block(journal, None, "first block")
+            .expect("a block");
+        store
+            .insert_block(journal, None, "see [[My Project]]")
+            .expect("the link block");
+        store.ensure_page("My Project").expect("the linked page");
+    }
+    crate::journal::set_database_path(database);
+
+    let _app = QGuiApplication::new();
+    let mut engine = QQmlApplicationEngine::new();
+    let attached = match engine.as_mut() {
+        Some(mut engine) => {
+            engine.as_mut().load(&QUrl::from(MAIN_QML));
+            driver::wait_ms(900);
+            driver::attach(&engine)
+        }
+        None => false,
+    };
+    assert!(attached, "the QML window did not load");
+
+    let mut failures = 0u32;
+    let mut check = |label: &str, ok: bool, detail: String| {
+        println!("{} {label}: {detail}", if ok { "PASS" } else { "FAIL" });
+        if !ok {
+            failures += 1;
+        }
+    };
+    let shot = |name: &str| {
+        let path = shots.join(format!("{name}.png"));
+        let saved = driver::save_png(&QString::from(path.to_string_lossy().as_ref()));
+        println!(
+            "shot {name}: {} ({})",
+            if saved { "ok" } else { "FAILED" },
+            path.display()
+        );
+    };
+
+    wait_until(driver::journal_ready);
+    driver::settle();
+    shot("diagnostics-01-started");
+
+    // The second row is at rest while the first holds the caret: hover its link, which is the path
+    // where the read-only view used to assign a cursorShape it does not have.
+    let hovered = driver::hover_link(1);
+    driver::wait_ms(120);
+    shot("diagnostics-02-hovered");
+    check(
+        "a link in a block at rest takes the pointer",
+        hovered,
+        "moved the mouse over the link".to_string(),
+    );
+    check_qml_diagnostics(&mut check);
+    println!(
+        "{}",
+        if failures == 0 {
+            format!("all steps passed — screenshots in {}", shots.display())
+        } else {
+            format!(
+                "{failures} step(s) failed — screenshots in {}",
+                shots.display()
+            )
+        }
+    );
+    std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+
 fn rows(root: &std::path::Path) -> Vec<BlockRow> {
     let store = Store::open(root.join("lognotes.db")).expect("open the livetest database");
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
