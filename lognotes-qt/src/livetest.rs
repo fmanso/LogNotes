@@ -1482,13 +1482,10 @@ pub fn run() -> ! {
     wait_until(|| !driver::row_html(marked).to_string().is_empty());
     let shown = driver::row_html(marked).to_string();
     // Qt's rich-text HTML resolves CSS `monospace` to the platform's fixed-width family (Courier New
-    // on Windows); accept that resolved family while still requiring the styled code span and the
-    // bold run, with no markdown marks left in the rendered text.
-    let code_is_monospace = if cfg!(windows) {
-        shown.contains("font-family:'Courier New'")
-    } else {
-        shown.contains("monospace")
-    };
+    // on the Windows desktop; the offscreen plugin leaves it literal); accept both while still
+    // requiring the styled code span and the bold run, with no markdown marks left in the text.
+    let code_is_monospace = shown.contains("monospace")
+        || (cfg!(windows) && shown.contains("font-family:'Courier New'"));
     check(
         "a block that is not being edited shows the finished text",
         shown.contains("font-weight:700")
