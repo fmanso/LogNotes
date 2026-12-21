@@ -105,7 +105,7 @@ as a written day does, and the notes rule is spoken only after a flip, in the no
 
 - **WHEN** the user presses the switch by pointer, Space or Enter
 - **THEN** a remote day becomes office, any other day becomes remote, and the journal heading, the day
-  page header and the calendar cell for that day all show the same day
+  page header and the calendar cell for that day all show the same mode
 
 #### Scenario: A flip is spoken and focus stays
 
