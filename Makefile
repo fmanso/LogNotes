@@ -46,6 +46,11 @@ LIVETEST_PLATFORM_ENV = $(if $(LIVETEST_PLATFORM),QT_QPA_PLATFORM=$(LIVETEST_PLA
 LIVETEST = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver -- --livetest
 LIVETEST_NAVIGATION = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver -- --livetest-navigation
 QML_DIAGNOSTICS = QT_QPA_PLATFORM=offscreen QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver --
+# The full and navigation QML diagnostics drive the same scenarios as the visible harness: they type
+# and use window shortcuts, so they need an active window rather than the offscreen plugin that can
+# drop key events. They take the same platform as `livetest` (xcb under Wayland's XWayland), and CI
+# runs them under Xvfb with QT_QPA_PLATFORM=xcb in the environment.
+QML_DIAGNOSTICS_SCENARIO = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver --
 
 # Recursive, not `:=`: only `dist` needs them, and evaluating up front would run sed/uname on
 # every Windows invocation of every other target.
@@ -113,22 +118,24 @@ else
 	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest-diagnostics'
 endif
 
-## The full main scenario's diagnostics check. It runs on pushes to main and in the scheduled GUI
-## workflow, not on every pull request, so the PR gate stays free of keyboard typing.
+## The full main scenario's diagnostics check. It runs under Xvfb with xcb on pushes to main and other
+## full-CI runs, and in the scheduled GUI workflow, not on every pull request, so the PR gate stays
+## free of keyboard typing.
 qml-diagnostics-full:
 ifeq ($(OS),Windows_NT)
 	@echo qml-diagnostics-full is POSIX-only: the full scenario needs an active window and the platform font database, which the Windows offscreen plugin does not provide; run make livetest (visible window) on Windows. & exit /b 1
 else
-	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest'
+	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS_SCENARIO) --livetest'
 endif
 
-## The navigation scenario's diagnostics check. It runs on pushes to main and in the scheduled GUI
-## workflow, not on every pull request, so the PR gate stays cheap without losing coverage.
+## The navigation scenario's diagnostics check. It runs under Xvfb with xcb on pushes to main and other
+## full-CI runs, and in the scheduled GUI workflow, not on every pull request, so the PR gate stays
+## cheap without losing coverage.
 qml-diagnostics-navigation:
 ifeq ($(OS),Windows_NT)
 	$(PATH_PREFIX) powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qml-diagnostics.ps1 -Mode "--livetest-navigation" -CargoBin "$(CARGO_BIN)" -QtDir "$(QTDIR)"
 else
-	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest-navigation'
+	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS_SCENARIO) --livetest-navigation'
 endif
 
 ## Build the local Excalidraw canvas bundle (Node 20+ and npm once; the packaged app needs neither).

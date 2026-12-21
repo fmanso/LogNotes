@@ -42,9 +42,10 @@ lines the offscreen QPA cannot avoid are allowlisted with a reason in `lognotes-
 
 Enforced by: `make qml-diagnostics` (the PR gate: a deterministic startup-and-hover path with no
 keyboard input) and `make qml-diagnostics-full` / `make qml-diagnostics-navigation` (the full main and
-navigation scenarios, on push to `main` and in the scheduled GUI workflow) · `the run printed no QML
-diagnostics` (the last check in every driven scenario: `--livetest-diagnostics`, `--livetest`,
-`--livetest-navigation`, `--livetest-scroll`, and `--livetest-error`)
+navigation scenarios, on push to `main` and other full-CI runs under Xvfb with `QT_QPA_PLATFORM=xcb`,
+and in the scheduled GUI workflow) · `the run printed no QML diagnostics` (the last check in every
+driven scenario: `--livetest-diagnostics`, `--livetest`, `--livetest-navigation`, `--livetest-scroll`,
+and `--livetest-error`)
 
 On Windows `make qml-diagnostics` and `make qml-diagnostics-navigation` run natively through
 `scripts/qml-diagnostics.ps1` with Qt's `offscreen` platform plugin and a throwaway TEMP/TMP, opening
@@ -64,7 +65,10 @@ XWayland (`DISPLAY` set), the `livetest` recipe selects `QT_QPA_PLATFORM=xcb` by
 the window activates and the full scenario passes, and nothing is N/A. Override with
 `LIVETEST_PLATFORM=wayland` (or `LIVETEST_PLATFORM=` for Qt's own choice). Without XWayland, run the
 scenario under Xvfb (`xvfb-run`, package `xvfb`); the scheduled GUI workflow does that and is unchanged.
-The offscreen `make qml-diagnostics` gate needs no active window and is unaffected.
+The offscreen `make qml-diagnostics` gate needs no active window and is unaffected. The full and
+navigation QML diagnostics on pushes to `main` and other full-CI runs also use Xvfb with
+`QT_QPA_PLATFORM=xcb`, so their keyboard steps drive an active window instead of dropping keys under
+the offscreen plugin.
 
 ## Every spec scenario is cited by a test, or listed in the shrinking baseline
 
