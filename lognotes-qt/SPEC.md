@@ -563,8 +563,7 @@ The control is captioned `Remote` in every state, with a fixed-size track and th
 fill, the thumb at the right and a bold caption; off is an outlined track with the thumb at the left
 and a muted caption, so the two states differ without colour alone. Hover tints only the off track, the
 2 DIP accent focus ring hugs the outside of the track, and nothing animates, so the date beside it
-never reflows. It is one checkable control with the role of a switch (Qt 6.12; the 6.10 release build
-lacks that role and reports the closest checkable role instead), the name `Remote, <long date>` plus
+never reflows. It is one checkable control with the role of a switch, the name `Remote, <long date>` plus
 `, planned` on a future day, and the state in its checked flag; a flip is announced to assistive
 technology as `<long date> remote` or `<long date> office`, with `, planned` when it plans a future
 day, and focus returns to that date's switch after the write rebuilds the column. The control says

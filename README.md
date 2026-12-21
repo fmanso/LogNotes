@@ -112,11 +112,11 @@ because an unsigned one adds no trust over the zip.
 
 ## Running it
 
-Requires the Rust version pinned in `rust-toolchain.toml`, Qt 6.10 or newer with development headers —
+Requires the Rust version pinned in `rust-toolchain.toml`, Qt 6.12 or newer with development headers —
 including Qt WebEngine and Qt WebChannel for the board — and a C++ toolchain (cxx-qt builds the bridge). The
-Linux tarball produced by `make dist` is linked against whatever Qt it was built with, so it needs that
-version or newer on the machine that runs it, WebEngine and WebChannel included — on Debian-family
-systems those runtimes are the `qt6-webengine` and `libqt6webchannel6` packages; the Windows zip carries
+Linux tarball produced by `make dist` is linked against Qt 6.12, so it needs Qt 6.12 or newer on the
+machine that runs it, WebEngine and WebChannel included — on Debian-family systems those runtimes are
+the `qt6-webengine` and `libqt6webchannel6` packages; the Windows zip carries
 its Qt libraries, including `QtWebEngineProcess`, its resource files, and the locale fallback.
 
 The board's Excalidraw bundle is prebuilt in `lognotes-qt/web/dist`, so running the app needs no Node. To
@@ -140,14 +140,15 @@ cargo run -p lognotes-qt
 On Windows the same `make` targets work (the recipes run under cmd.exe and skip the Linux-only
 systemd-run scope); `make dist` is replaced by `make release` followed by
 `powershell -File packaging/windows.ps1`. Windows needs GNU make, Rust and an MSVC C++ toolchain
-on `PATH`, plus Qt 6.10 or newer (`win64_msvc2022_64` with `qtwebengine`, `qtwebchannel` and
+on `PATH`, plus Qt 6.12 or newer (`win64_msvc2022_64` with `qtwebengine@6.140.1`, `qtwebchannel` and
 `qtpositioning`, as in `.github/workflows/ci.yml`) discoverable via `QTDIR` or with its `bin` on
 `PATH` — this machine, for instance:
 
 ```pwsh
-python -m pip install aqtinstall
-python -m aqt install-qt windows desktop 6.10.3 win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning -O "$HOME\Qt"
-[Environment]::SetEnvironmentVariable('QTDIR', "$HOME\Qt\6.10.3\msvc2022_64", 'User')
+# aqtinstall's latest PyPI release predates Qt 6.11/6.12 support; pin the commit that carries it.
+python -m pip install "git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4"
+python -m aqt install-qt windows desktop 6.12.1 win64_msvc2022_64 -m qtwebengine@6.140.1 qtwebchannel qtpositioning -O "$HOME\Qt"
+[Environment]::SetEnvironmentVariable('QTDIR', "$HOME\Qt\6.12.1\msvc2022_64", 'User')
 $env:QTDIR = [Environment]::GetEnvironmentVariable('QTDIR', 'User')
 $env:PATH = "$env:QTDIR\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
 ```

@@ -11,7 +11,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  QT_VERSION: '6.10.3'
+  QT_VERSION: '6.12.1'
+  # Qt 6.12 versions WebEngine as a separate extension.
+  QT_WEBENGINE_VERSION: '6.140.1'
+  # aqtinstall's latest PyPI release (3.3.0) cannot read Qt 6.11+ layouts or versioned extensions.
+  # The fix is on master (reports 3.3.1.dev180); pin that commit until a release carries it.
+  AQTINSTALL_SPEC: 'git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4'
 
 jobs:
   livetest:
@@ -30,9 +35,10 @@ jobs:
 
       - name: Qt
         run: |
-          python3 -m pip install --user aqtinstall
+          python3 -m pip install --user "$AQTINSTALL_SPEC"
+          python3 -m aqt version
           python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 \
-            -m qtwebengine qtwebchannel qtpositioning -O "$HOME/Qt"
+            -m "qtwebengine@$QT_WEBENGINE_VERSION" qtwebchannel qtpositioning -O "$HOME/Qt"
           echo "QTDIR=$HOME/Qt/$QT_VERSION/gcc_64" >> "$GITHUB_ENV"
           echo "$HOME/Qt/$QT_VERSION/gcc_64/bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$HOME/Qt/$QT_VERSION/gcc_64/lib" >> "$GITHUB_ENV"

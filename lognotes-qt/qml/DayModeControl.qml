@@ -39,9 +39,7 @@ Item {
         }
     }
 
-    // Qt 6.12 has the switch role and the release build still pins Qt 6.10, which lacks it: there a
-    // checkable control's closest role is CheckBox, so the state still reaches assistive technology.
-    Accessible.role: Accessible.Switch !== undefined ? Accessible.Switch : Accessible.CheckBox
+    Accessible.role: Accessible.Switch
     Accessible.checkable: true
     Accessible.checked: control.remote
     Accessible.name: control.planned
