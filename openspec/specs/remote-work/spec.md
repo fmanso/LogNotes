@@ -59,12 +59,11 @@ The switch SHALL be one checkable control whose checked state is the effective r
 colour: the on track is filled with the accent and its thumb sits at the right end with a bold caption,
 the off track is outlined and its thumb sits at the left end with a muted caption. Its geometry SHALL NOT
 change with its state, so the date text never reflows. It SHALL keep the focus ring, Tab focus, and
-Space/Enter activation every other custom control has, and SHALL be checkable, reporting a switch role
-where the Qt build has one and the closest checkable role where it does not, with the name
-`Remote, <long date>` and `, planned` on a future day. The state SHALL be reported through its checked
-state, not its name. A flip SHALL be announced to assistive technology as `<long date> remote` or
-`<long date> office`, with `, planned` on a future day, so a build without the switch role hears the same
-announcement. After a flip the keyboard focus SHALL remain on that date's switch.
+Space/Enter activation every other custom control has, and SHALL be checkable, reporting a switch role,
+with the name `Remote, <long date>` and `, planned` on a future day. The state SHALL be reported through
+its checked state, not its name. A flip SHALL be announced to assistive technology as `<long date>
+remote` or `<long date> office`, with `, planned` on a future day. After a flip the keyboard focus SHALL
+remain on that date's switch.
 
 The control SHALL show nothing about whether the day has notes: a day with no text blocks looks and reads
 as a written day does, and the notes rule is spoken only after a flip, in the note line.
