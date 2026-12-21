@@ -2506,10 +2506,35 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             let reopened = match applied {
                                 Ok(_) => Store::open_with_migration_backup(database, &backups_dir),
                                 Err(_) => {
-                                    // `apply` already tried to put the previous file back; copy the
-                                    // saved copy over it once more before giving up.
-                                    let _ = std::fs::copy(&pre_restore, database);
-                                    Store::open_with_migration_backup(database, &backups_dir)
+                                    // The swap failed. Keep the live graph if it is still there and
+                                    // opens; only fall back to the pre-restore copy when it does not.
+                                    // Clear stale WAL/SHM sidecars before copying, or the copy would be
+                                    // read alongside the old log and come back malformed.
+                                    let current = if database.exists() {
+                                        Store::open_with_migration_backup(database, &backups_dir)
+                                            .ok()
+                                    } else {
+                                        None
+                                    };
+                                    match current {
+                                        Some(opened) => Ok(opened),
+                                        None => {
+                                            for suffix in ["-wal", "-shm"] {
+                                                let name = database
+                                                    .file_name()
+                                                    .and_then(|name| name.to_str())
+                                                    .unwrap_or("lognotes.db");
+                                                let sidecar = database
+                                                    .with_file_name(format!("{name}{suffix}"));
+                                                let _ = std::fs::remove_file(sidecar);
+                                            }
+                                            let _ = std::fs::copy(&pre_restore, database);
+                                            Store::open_with_migration_backup(
+                                                database,
+                                                &backups_dir,
+                                            )
+                                        }
+                                    }
                                 }
                             };
                             match reopened {

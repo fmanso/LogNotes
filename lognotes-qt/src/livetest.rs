@@ -1977,6 +1977,9 @@ fn run_page_actions(
                 .is_some(),
         format!("blocks={:?}", blocks(&root)),
     );
+    // Close every inspection connection before the restore swap below: Windows cannot remove a
+    // SQLite file that another open connection still holds, unlike POSIX unlink.
+    drop(after_undo);
 
     // A page that is still linked refuses deletion; the dialog disables the button and the page stays.
     driver::call_journal(&QString::from("open_page"), &QString::from("My Project"));
@@ -2005,6 +2008,7 @@ fn run_page_actions(
             .is_some(),
         format!("page_linked={linked}"),
     );
+    drop(still_there);
     driver::click_named(&QString::from("cancelDeletePage"), 0);
     driver::settle();
 
@@ -2028,6 +2032,7 @@ fn run_page_actions(
             && !driver::visible(&QString::from("pageMenuButton")),
         format!("note={:?}", action_note()),
     );
+    drop(after_delete);
     shot("29b-page-deleted");
 
     shot("29c-sidebar-destinations");
@@ -2106,6 +2111,7 @@ fn run_page_actions(
             driver::named_text(&QString::from("pageHeading"), 0)
         ),
     );
+    drop(unwritten);
     driver::click_block_at(0, 0.25);
     driver::settle();
     // Scenario: journal-navigation / An unwritten day opens without creating a row / First keystroke
@@ -2126,6 +2132,7 @@ fn run_page_actions(
                 .any(|block| block.content == "future day"),
         "2027-01-01".to_string(),
     );
+    drop(written);
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
 }
@@ -3751,6 +3758,7 @@ fn run_backup_export_import_and_restore(
             && old_day.is_empty(),
         format!("new={replaced_day:?} old={old_day:?} note={:?}", note()),
     );
+    drop(replaced);
     shot("32b-replaced");
 
     // A restore is driven through the invokable the confirmation dialog calls. The live graph at this
@@ -3784,6 +3792,7 @@ fn run_backup_export_import_and_restore(
             .is_some(),
         format!("note={:?}", note()),
     );
+    drop(restored);
     check(
         "the previous database was saved as a pre-restore copy",
         driver::journal_property(&QString::from("backups"))
@@ -4345,6 +4354,7 @@ fn run_board(
         .first()
         .map(|block| block.id)
         .expect("the source page has a block");
+    drop(source_store);
     driver::call_journal(
         &QString::from("blocks"),
         &QString::from(format!("[{source}]")),
