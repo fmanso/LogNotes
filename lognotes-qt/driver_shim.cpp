@@ -139,11 +139,32 @@ bool lognotes_press_key(int key, int modifiers) {
     return true;
 }
 
+// Positioners (Column, Row, Grid) and bindings that depend on item geometry update during the render
+// loop's polish pass rather than synchronously with the QML change. Between two scripted steps there
+// may be no frame, so the harness runs the same polish before reading layout or aiming a click.
+void polish_tree(QQuickItem* item) {
+    if (!item) {
+        return;
+    }
+    item->ensurePolished();
+    const auto children = item->childItems();
+    for (auto* child : children) {
+        polish_tree(child);
+    }
+}
+
+void polish_window() {
+    if (auto* w = window()) {
+        polish_tree(w->contentItem());
+    }
+}
+
 bool lognotes_save_png(const QString& path) {
     auto* w = window();
     if (!w) {
         return false;
     }
+    polish_window();
     return w->grabWindow().save(path);
 }
 
@@ -180,16 +201,19 @@ void lognotes_settle() {
         loop.exec();
         const QVariant now = model->property("revision");
         if (tick > 0 && now == last) {
+            polish_window();
             return;
         }
         last = now;
     }
+    polish_window();
 }
 
 void lognotes_wait_ms(int ms) {
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
+    polish_window();
 }
 
 QString lognotes_focus_name() {
@@ -290,6 +314,7 @@ bool lognotes_click_block(int index) {
 
 bool lognotes_click_block_at(int index, double fraction) {
     auto* w = window();
+    polish_window();
     const auto rows = block_rows();
     if (!w || index < 0 || index >= rows.size()) {
         return false;
@@ -326,6 +351,7 @@ bool lognotes_click_named(const QString& name, int index) {
     if (!w) {
         return false;
     }
+    polish_window();
     QList<QQuickItem*> matches;
     collect_named(w->contentItem(), name, matches);
 
@@ -349,6 +375,7 @@ bool lognotes_click_named_at(const QString& name, int index, double fx, double f
     if (!w) {
         return false;
     }
+    polish_window();
     QList<QQuickItem*> matches;
     collect_named(w->contentItem(), name, matches);
 
