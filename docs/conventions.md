@@ -46,6 +46,14 @@ navigation scenarios, on push to `main` and in the scheduled GUI workflow) · `t
 diagnostics` (the last check in every driven scenario: `--livetest-diagnostics`, `--livetest`,
 `--livetest-navigation`, `--livetest-scroll`, and `--livetest-error`)
 
+On Windows `make qml-diagnostics` and `make qml-diagnostics-navigation` run natively through
+`scripts/qml-diagnostics.ps1` with Qt's `offscreen` platform plugin and a throwaway TEMP/TMP, opening
+no window. `make qml-diagnostics-full` stays POSIX-only because the full keyboard scenario needs an
+activated window and the platform font database, which the Windows offscreen plugin does not
+provide; on Windows run the visible-window `make livetest` instead. The rest of the checks run on
+Windows as `make test`, `make lint` (fmt + clippy + `make spec-coverage`) and `make livetest`;
+`make dist` is Linux-only and is replaced by `make release` plus `packaging/windows.ps1`.
+
 ## Every spec scenario is cited by a test, or listed in the shrinking baseline
 
 A test that proves a scenario carries `// Scenario: <spec> / <requirement> / <scenario>`. A scenario with no test yet lives in `openspec/coverage-baseline.txt`; covering it means deleting its line, and a new scenario must be cited or baselined in the same change.

@@ -139,7 +139,11 @@ cargo run -p lognotes-qt
 
 On Windows the same `make` targets work (the recipes run under cmd.exe and skip the Linux-only
 systemd-run scope); `make dist` is replaced by `make release` followed by
-`powershell -File packaging/windows.ps1`. Windows needs GNU make, Rust and an MSVC C++ toolchain
+`powershell -File packaging/windows.ps1`. `make qml-diagnostics` and
+`make qml-diagnostics-navigation` also run natively on Windows through Qt's `offscreen` plugin (no
+visible window); `make qml-diagnostics-full` is POSIX-only because that full keyboard scenario needs
+an activated window and the platform font database, so run the visible-window `make livetest` on
+Windows instead. Windows needs GNU make, Rust and an MSVC C++ toolchain
 on `PATH`, plus Qt 6.12 or newer (`win64_msvc2022_64` with `qtwebengine@6.140.1`, `qtwebchannel` and
 `qtpositioning`, as in `.github/workflows/ci.yml`) discoverable via `QTDIR` or with its `bin` on
 `PATH` — this machine, for instance:

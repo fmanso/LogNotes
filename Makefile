@@ -99,7 +99,7 @@ endif
 ## activation cannot fail it; the harness's last check does the matching.
 qml-diagnostics:
 ifeq ($(OS),Windows_NT)
-	@echo qml-diagnostics runs the POSIX offscreen platform; run it on Linux or macOS. & exit /b 1
+	$(PATH_PREFIX) powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qml-diagnostics.ps1 -Mode "--livetest-diagnostics" -CargoBin "$(CARGO_BIN)" -QtDir "$(QTDIR)"
 else
 	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest-diagnostics'
 endif
@@ -108,7 +108,7 @@ endif
 ## workflow, not on every pull request, so the PR gate stays free of keyboard typing.
 qml-diagnostics-full:
 ifeq ($(OS),Windows_NT)
-	@echo qml-diagnostics-full runs the POSIX offscreen platform; run it on Linux or macOS. & exit /b 1
+	@echo qml-diagnostics-full is POSIX-only: the full scenario needs an active window and the platform font database, which the Windows offscreen plugin does not provide; run make livetest (visible window) on Windows. & exit /b 1
 else
 	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest'
 endif
@@ -117,7 +117,7 @@ endif
 ## workflow, not on every pull request, so the PR gate stays cheap without losing coverage.
 qml-diagnostics-navigation:
 ifeq ($(OS),Windows_NT)
-	@echo qml-diagnostics-navigation runs the POSIX offscreen platform; run it on Linux or macOS. & exit /b 1
+	$(PATH_PREFIX) powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qml-diagnostics.ps1 -Mode "--livetest-navigation" -CargoBin "$(CARGO_BIN)" -QtDir "$(QTDIR)"
 else
 	$(SLICE) bash -c 'cd $(CURDIR) && tmp=$$(mktemp -d) && trap "rm -rf $$tmp" EXIT && export TMPDIR=$$tmp && $(QML_DIAGNOSTICS) --livetest-navigation'
 endif
