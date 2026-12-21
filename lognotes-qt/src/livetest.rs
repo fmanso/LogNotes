@@ -196,13 +196,20 @@ pub fn run() -> ! {
         format!("rows={}", driver::row_count()),
     );
     // Scenario: window-chrome / The window draws its own frame on Windows / Linux keeps its frame
-    // Only the Windows branch sets the expanded-client-area flag, so its absence proves this run kept the
-    // compositor frame.
-    check(
-        "linux keeps its own window frame",
-        !driver::window_expands_client_area(),
-        "flags expand client area".to_string(),
-    );
+    // Only the Linux/macOS branches keep the compositor frame; Windows deliberately sets the
+    // expanded-client-area flag so the top bar can act as the title bar. On Windows the check is not
+    // applicable, and the run says so instead of failing on the expected flag.
+    if cfg!(windows) {
+        println!(
+            "N/A linux keeps its own window frame: not applicable on Windows: the app draws its own frame (ExpandedClientAreaHint)"
+        );
+    } else {
+        check(
+            "linux keeps its own window frame",
+            !driver::window_expands_client_area(),
+            "flags expand client area".to_string(),
+        );
+    }
     // Scenario: window-chrome / The top bar holds search and chrome only / Search reaches the window controls
     // Scenario: window-chrome / The top bar holds search and chrome only / Search keeps its placeholder
     let placeholder = driver::named_text(&QString::from("searchPlaceholder"), 0).to_string();
@@ -1474,10 +1481,18 @@ pub fn run() -> ! {
     shot("19-block-at-rest");
     wait_until(|| !driver::row_html(marked).to_string().is_empty());
     let shown = driver::row_html(marked).to_string();
+    // Qt's rich-text HTML resolves CSS `monospace` to the platform's fixed-width family (Courier New
+    // on Windows); accept that resolved family while still requiring the styled code span and the
+    // bold run, with no markdown marks left in the rendered text.
+    let code_is_monospace = if cfg!(windows) {
+        shown.contains("font-family:'Courier New'")
+    } else {
+        shown.contains("monospace")
+    };
     check(
         "a block that is not being edited shows the finished text",
         shown.contains("font-weight:700")
-            && shown.contains("monospace")
+            && code_is_monospace
             && !shown.contains("**")
             && !shown.contains('`'),
         format!("html={shown:?}"),
@@ -1627,10 +1642,11 @@ pub fn run() -> ! {
         }
         driver::wait_ms(100);
     }
-    let drawn = diagram
-        .strip_prefix("file://")
-        .map(|path| std::path::Path::new(path).exists())
-        .unwrap_or(false);
+    // Let Qt decode the file URL to a local path; a Windows drive path is `file:///C:/...`, whose
+    // leading slash is part of the URL, not the path.
+    let drawn = QUrl::from(diagram.as_str())
+        .to_local_file()
+        .is_some_and(|path| std::path::PathBuf::from(path.to_string()).exists());
     check(
         "the mermaid fence drew a diagram next to itself",
         drawn,
