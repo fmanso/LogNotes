@@ -705,6 +705,11 @@ fn one_undo_restores_the_modes_and_blocks_together() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: block-tasks / A block is a task by its task state / A dated unmarked block becomes an open task
+// Scenario: block-tasks / Import and export speak two task states / Import maps every Logseq marker
+// Scenario: block-tasks / Import and export speak two task states / A dated unmarked bullet imports as a task
+// Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / Every Logseq marker maps to open or done
+// Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A dated unmarked bullet imports as a task
 #[test]
 fn import_maps_every_logseq_marker_and_a_dated_unmarked_bullet_to_a_task() {
     let dir = folder(
@@ -736,6 +741,10 @@ fn import_maps_every_logseq_marker_and_a_dated_unmarked_bullet_to_a_task() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Scenario: block-tasks / A block is a task by its task state / Plain, open and done
+// Scenario: block-tasks / Import and export speak two task states / Export keeps working with Logseq
+// Scenario: block-tasks / DOING is gone from every surface / No surface offers DOING
+// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Task markers export as TODO and DONE
 #[test]
 fn export_writes_only_todo_and_done_and_round_trips_the_task_states() {
     let dir = temp("lognotes-task-round-trip");

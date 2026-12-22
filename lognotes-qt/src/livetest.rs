@@ -396,6 +396,7 @@ fn run_open_and_blocks(
         fold_name == "Fold block" && fold_role == "43",
         format!("name={fold_name:?} role={fold_role}"),
     );
+    // Scenario: block-tasks / Only a task draws a checkbox / A plain block has no checkbox
     // A plain block has no task control in its gutter: just its bullet.
     check(
         "plain blocks show bullets and no task box",
@@ -606,6 +607,7 @@ fn run_open_and_blocks(
     let yesterday = yesterday_date.format("%Y-%m-%d").to_string();
     let yesterday_label = yesterday_date.format("%b %-d").to_string();
 
+    // Scenario: block-tasks / Only a task draws a checkbox / A plain block has no checkbox
     // A plain block keeps its bullet while hovered and while edited; hover or editing never turns
     // it into a checkbox.
     let hovered = driver::hover_block(0);
@@ -628,6 +630,10 @@ fn run_open_and_blocks(
         ),
     );
 
+    // Scenario: block-tasks / A block is a task by its task state / A task keeps its state without a date
+    // Scenario: block-tasks / Only a task draws a checkbox / Only a task draws a checkbox
+    // Scenario: block-tasks / The routes that make, close and remove a task / Ctrl+Enter creates and toggles, never deletes
+    // Scenario: block-tasks / The task box is one accessible control / A task box announces itself
     // Ctrl+Enter makes a plain block an open task, and its box is the one accessible CheckBox.
     driver::press_key(key::RETURN, modifier::CTRL);
     driver::settle();
@@ -651,6 +657,7 @@ fn run_open_and_blocks(
             driver::visible(&QString::from("blockBullet"))
         ),
     );
+    // Scenario: block-tasks / Only a task draws a checkbox / The box target
     // Scenario: accessibility / Every custom target is at least 24 DIP / The task box
     let box_hit = driver::named_size(&QString::from("blockCheckHit")).to_string();
     let box_hit_ok = box_hit.split_once('x').is_some_and(|(w, h)| {
@@ -662,6 +669,9 @@ fn run_open_and_blocks(
         format!("blockCheckHit {box_hit}"),
     );
 
+    // Scenario: block-tasks / Done and overdue read without colour / Done reads in greyscale
+    // Scenario: block-tasks / The routes that make, close and remove a task / Ctrl+Enter creates and toggles, never deletes
+    // Scenario: block-tasks / The task box is one accessible control / A task box announces itself
     // Ctrl+Enter closes an open task and reopens a done one; it never returns a task to plain.
     driver::press_key(key::RETURN, modifier::CTRL);
     driver::settle();
@@ -752,6 +762,7 @@ fn run_open_and_blocks(
     driver::apply_note_size(16);
     driver::settle();
 
+    // Scenario: block-tasks / The agenda lists open scheduled tasks only / The agenda lists open scheduled tasks only
     // Checking it off from the agenda marks the block DONE, and the row leaves.
     let rows_with_agenda = driver::row_count();
     check(
@@ -772,6 +783,9 @@ fn run_open_and_blocks(
         format!("rows {} -> {}", rows_with_agenda, driver::row_count()),
     );
 
+    // Scenario: block-tasks / A block is a task by its task state / Scheduling makes a task
+    // Scenario: block-tasks / Done and overdue read without colour / Overdue says so
+    // Scenario: block-tasks / The task box is one accessible control / An agenda row is the same control
     // Scheduling a plain block makes it an open task; its overdue chip reads on the block row and
     // the agenda row alike, and the agenda row's checkbox is the same named control.
     let second_row = row_with("second");
@@ -815,6 +829,8 @@ fn run_open_and_blocks(
         ),
     );
 
+    // Scenario: block-tasks / Done and overdue read without colour / Done reads in greyscale
+    // Scenario: block-tasks / Done and overdue read without colour / A done task is never overdue
     // Checking it off from the agenda marks it done, the row leaves and a done task never reads
     // overdue even with a past date.
     let checked = driver::click_named(&QString::from("agendaCheck"), 0);
@@ -841,6 +857,8 @@ fn run_open_and_blocks(
         ),
     );
 
+    // Scenario: block-tasks / The routes that make, close and remove a task / The box toggles done
+    // Scenario: block-tasks / The agenda lists open scheduled tasks only / Reopening a task brings it back
     // The box on the block toggles done/open; reopening brings the task back to the agenda while its
     // date is still due.
     let reopen_click = driver::click_named(&QString::from("blockCheck"), 1);
@@ -870,6 +888,8 @@ fn run_open_and_blocks(
         ),
     );
 
+    // Scenario: block-tasks / A block is a task by its task state / A task keeps its state without a date
+    // Scenario: block-tasks / A block is a task by its task state / Clearing a date leaves the task
     // Clearing a task's date leaves its task state and box unchanged.
     driver::click_block(second_row);
     driver::settle();
@@ -897,6 +917,7 @@ fn run_open_and_blocks(
         ),
     );
 
+    // Scenario: block-tasks / The routes that make, close and remove a task / Slash commands set each state
     // The slash Done command closes the task; Ctrl+Enter reopens it.
     driver::click_block(second_row);
     driver::settle();
@@ -920,6 +941,9 @@ fn run_open_and_blocks(
         ),
     );
 
+    // Scenario: block-tasks / Only a task draws a checkbox / A plain block has no checkbox
+    // Scenario: block-tasks / The routes that make, close and remove a task / Remove task returns the block to plain
+    // Scenario: block-tasks / The routes that make, close and remove a task / Slash commands set each state
     // Reschedule it, then Remove task clears marker and date in one undo step.
     driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
@@ -1422,6 +1446,7 @@ fn run_sidebar_and_shell(
     let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 24).to_string();
     let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 25).to_string();
     // Scenario: keyboard-shortcuts / Help entries are grouped by context / The focus route is documented
+    // Scenario: block-tasks / DOING is gone from every surface / Help wording
     check(
         "ctrl+/ opens the grouped shortcuts help from a block",
         driver::visible(&QString::from("shortcutsContent"))
@@ -2459,6 +2484,7 @@ fn run_slash_commands(
         .into_iter()
         .filter(|marker| *marker == Some(Marker::Todo))
         .count();
+    // Scenario: block-tasks / The routes that make, close and remove a task / Slash commands set each state
     check(
         "a slash command marks the block and eats the token it replaced",
         todos_now == todo_before + 1 && !after_menu.iter().any(|text| text.contains('/')),
@@ -3270,6 +3296,8 @@ fn run_settings_and_themes(
             && driver::visible(&QString::from("settingsPage")),
         "the editor replaced the settings list".to_string(),
     );
+    // Scenario: block-tasks / The theme preview draws the task boxes / The preview shows both task boxes
+    // Scenario: block-tasks / DOING is gone from every surface / No surface offers DOING
     check(
         "the theme preview draws open and done task boxes instead of marker chips",
         driver::visible(&QString::from("themePreviewOpenTask"))
@@ -3761,6 +3789,7 @@ fn run_backup_export_import_and_restore(
         .iter()
         .any(|path| std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("- ")));
     let day_file = wrote_a_day.then(|| days[0].clone());
+    // Scenario: block-tasks / DOING is gone from every surface / No surface offers DOING
     let export_no_doing = ["journals", "pages"].iter().all(|folder| {
         markdown_in(folder)
             .iter()
@@ -3779,6 +3808,8 @@ fn run_backup_export_import_and_restore(
         ),
     );
 
+    // Scenario: block-tasks / Import and export speak two task states / Export keeps working with Logseq
+    // Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Task markers export as TODO and DONE
     // Re-import the exported folder into an empty store and compare every block's marker and date.
     let source = Store::open(root.join("lognotes.db")).expect("the live store");
     let mut round_trip = Store::open_in_memory().expect("an empty store");
@@ -4033,6 +4064,8 @@ fn run_backup_export_import_and_restore(
         })
     });
     let agenda_after_agent = bridge_call(&root, "get_agenda", json!({})).expect("the agenda reads");
+    // Scenario: block-tasks / An agent task is an undated task / An agent task is an undated task
+    // Scenario: block-tasks / The agenda lists open scheduled tasks only / The agenda lists open scheduled tasks only
     check(
         "an agent task is an undated open task outside the agenda",
         agent_block
@@ -4067,6 +4100,7 @@ fn run_backup_export_import_and_restore(
     );
     shot("31i-agent-undone");
 
+    // Scenario: block-tasks / DOING is gone from every surface / Existing DOING rows open
     // The v7 graph seeded before launch migrated on open: its DOING row is an open task and the
     // window reads it as the same task CheckBox.
     driver::call_journal(&QString::from("open_page"), &QString::from("Legacy Doing"));
@@ -4105,6 +4139,8 @@ fn run_backup_export_import_and_restore(
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::settle();
 
+    // Scenario: block-tasks / Import and export speak two task states / A dated unmarked bullet imports as a task
+    // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A dated unmarked bullet imports as a task
     // Import: a small Logseq folder, written by hand the way Logseq writes one.
     let logseq = root.join("logseq-in");
     std::fs::create_dir_all(logseq.join("journals")).expect("the import folder");
