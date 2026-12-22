@@ -42,8 +42,9 @@ application small enough to fully own and trim.
   beneath itself, and a code fence is coloured by its language. Clicking a block swaps in its plain text — every character alike, marks and all, nothing
   styled — to edit it, and leaving it renders again. What is stored is always the markdown. The agenda and
   the reference panels show the same finished rendering.
-- **Tasks.** Blocks are marked `TODO`, `DOING`, or `DONE`, cycled by a shortcut. *(`DOING` inferred from
-  0.x task markers — unconfirmed; `DONE` is confirmed.)*
+- **Tasks.** Blocks are plain, an open `TODO` task, or a done `DONE` task. A task may carry a scheduled
+  date; a checkbox is drawn only on tasks. *(`DONE` is confirmed; the open/done pair is the app's task
+  model.)*
 - **Scheduled blocks.** A block can carry a `SCHEDULED` date — the maker's way of remembering future
   work.
 - **Remote work, counted — and planned.** A journal day carries one mode keyed by its date: remote, office,

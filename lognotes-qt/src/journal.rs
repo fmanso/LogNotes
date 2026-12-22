@@ -20,7 +20,7 @@ use lognotes_core::markdown::{self, LinkKind};
 use lognotes_core::{
     AgendaRow, BlockRow, Board, DayMode, ImportMode, JournalDay, Marker, ReferenceKind,
     ReferenceRow, RemoteCalendar, RemoteForecast, RemoteQuarter, ReplaceBlock, SearchResults,
-    Store,
+    Store, is_overdue,
 };
 
 use serde_json::json;
@@ -293,15 +293,11 @@ pub mod qobject {
         #[qinvokable]
         fn set_collapsed(self: Pin<&mut Self>, row: i32, collapsed: bool);
 
-        /// Cycle a block's marker: none → TODO → DOING → DONE → none.
-        #[qinvokable]
-        fn cycle_marker(self: Pin<&mut Self>, row: i32);
-
         /// Set or clear a block's scheduled date. An empty string clears it.
         #[qinvokable]
         fn set_scheduled(self: Pin<&mut Self>, row: i32, date: &QString);
 
-        /// Set a block's marker directly: "TODO", "DOING", "DONE", or "" to clear it.
+        /// Set a block's marker directly: "TODO", "DONE", or "" to clear it.
         #[qinvokable]
         fn set_marker(self: Pin<&mut Self>, row: i32, marker: &QString);
 
@@ -777,9 +773,6 @@ enum Command {
     Delete {
         block_id: i32,
     },
-    CycleMarker {
-        block_id: i32,
-    },
     SetMarker {
         block_id: i32,
         marker: Option<Marker>,
@@ -821,10 +814,10 @@ enum Command {
 }
 
 /// The marker a slash command or a checkbox names, or `None` for "no marker".
+/// `DOING` from older input is accepted as an open task.
 fn parse_marker(raw: &str) -> Option<Marker> {
     match raw {
-        "TODO" => Some(Marker::Todo),
-        "DOING" => Some(Marker::Doing),
+        "TODO" | "DOING" => Some(Marker::Todo),
         "DONE" => Some(Marker::Done),
         _ => None,
     }
@@ -1382,13 +1375,6 @@ impl qobject::Journal {
                 block_id,
                 collapsed,
             }));
-        }
-    }
-
-    fn cycle_marker(mut self: Pin<&mut Self>, row: i32) {
-        if let Some(block_id) = self.block_at(row) {
-            self.as_mut()
-                .dispatch(Some(Command::CycleMarker { block_id }));
         }
     }
 
@@ -3045,7 +3031,6 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
             .outdent_with_content(block_id as i64, &text)
             .map_err(fail),
         Command::Delete { block_id } => store.delete_block(block_id as i64).map_err(fail),
-        Command::CycleMarker { block_id } => store.cycle_marker(block_id as i64).map_err(fail),
         Command::SetMarker { block_id, marker } => {
             store.set_marker(block_id as i64, marker).map_err(fail)
         }
@@ -3521,6 +3506,7 @@ fn day_rows(
         return rows;
     }
 
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     rows.extend(blocks.iter().map(|block| {
         let diagram = drawn.get(&block.id).cloned().unwrap_or_default();
         Row {
@@ -3535,7 +3521,7 @@ fn day_rows(
             marker: block.marker,
             scheduled: block.scheduled_date.clone(),
             source: String::new(),
-            overdue: false,
+            overdue: is_overdue(block.marker, block.scheduled_date.as_deref(), &today),
             diagram: diagram.source,
             diagram_error: diagram.error,
             collapsed: block.collapsed,

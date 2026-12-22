@@ -1,4 +1,4 @@
-//! The agenda rule from `lognotes`: TODO/DOING within a horizon, overdue kept, DONE gone.
+//! The agenda rule from `lognotes`: open scheduled tasks within a horizon, overdue kept, done gone.
 
 use lognotes_core::{Marker, Store};
 
@@ -25,26 +25,47 @@ fn contents(store: &Store, today: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_cycle_runs_none_todo_doing_done_none() {
+fn removing_a_task_clears_its_marker_and_date_in_one_undo_step() {
     let mut store = store();
+    let block = scheduled(&mut store, "2026-04-13", "x");
+    store
+        .set_scheduled(block, Some("2026-04-13"))
+        .expect("store.set_scheduled");
+    assert_eq!(
+        store
+            .page_blocks(
+                store
+                    .journal_page("2026-04-13")
+                    .expect("store.journal_page")
+                    .expect("the journal page exists")
+                    .id
+            )
+            .expect("store.page_blocks")[0]
+            .marker,
+        Some(Marker::Todo)
+    );
+
+    store.set_marker(block, None).expect("store.set_marker");
     let page = store
-        .ensure_journal_page("2026-04-13")
-        .expect("store.ensure_journal_page");
-    let block = store
-        .insert_block(page, None, "x")
-        .expect("store.insert_block");
+        .journal_page("2026-04-13")
+        .expect("store.journal_page")
+        .expect("the journal page exists");
+    let row = &store.page_blocks(page.id).expect("store.page_blocks")[0];
+    assert_eq!(row.marker, None);
+    assert_eq!(row.scheduled_date, None);
 
-    let marker = |store: &Store| store.page_blocks(page).expect("store.page_blocks")[0].marker;
+    assert!(store.undo().expect("store.undo"));
+    let row = &store.page_blocks(page.id).expect("store.page_blocks")[0];
+    assert_eq!(row.marker, Some(Marker::Todo));
+    assert_eq!(row.scheduled_date.as_deref(), Some("2026-04-13"));
+}
 
-    assert_eq!(marker(&store), None);
-    store.cycle_marker(block).expect("store.cycle_marker");
-    assert_eq!(marker(&store), Some(Marker::Todo));
-    store.cycle_marker(block).expect("store.cycle_marker");
-    assert_eq!(marker(&store), Some(Marker::Doing));
-    store.cycle_marker(block).expect("store.cycle_marker");
-    assert_eq!(marker(&store), Some(Marker::Done));
-    store.cycle_marker(block).expect("store.cycle_marker");
-    assert_eq!(marker(&store), None);
+#[test]
+fn a_doing_marker_from_old_input_reads_as_open() {
+    assert_eq!(Marker::parse("DOING"), Some(Marker::Todo));
+    assert_eq!(Marker::parse("TODO"), Some(Marker::Todo));
+    assert_eq!(Marker::parse("DONE"), Some(Marker::Done));
+    assert_eq!(Marker::parse("NOW"), None);
 }
 
 #[test]
@@ -209,4 +230,28 @@ fn a_malformed_schedule_date_is_refused() {
     let mut store = store();
     let block = scheduled(&mut store, "2026-04-13", "x");
     assert!(store.set_scheduled(block, Some("13/04/2026")).is_err());
+}
+
+#[test]
+fn overdue_is_an_open_scheduled_task_before_today() {
+    assert!(lognotes_core::is_overdue(
+        Some(Marker::Todo),
+        Some("2026-04-12"),
+        "2026-04-13"
+    ));
+    assert!(!lognotes_core::is_overdue(
+        Some(Marker::Todo),
+        Some("2026-04-13"),
+        "2026-04-13"
+    ));
+    assert!(!lognotes_core::is_overdue(
+        Some(Marker::Done),
+        Some("2026-04-12"),
+        "2026-04-13"
+    ));
+    assert!(!lognotes_core::is_overdue(
+        None,
+        Some("2026-04-12"),
+        "2026-04-13"
+    ));
 }

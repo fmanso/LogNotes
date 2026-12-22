@@ -464,6 +464,33 @@ bool lognotes_hover_link(int index) {
     return true;
 }
 
+bool lognotes_hover_block(int index) {
+    auto* w = window();
+    if (!w) {
+        return false;
+    }
+    polish_window();
+    const auto rows = block_rows();
+    if (index < 0 || index >= rows.size()) {
+        return false;
+    }
+    QQuickItem* item = text_surface_of(rows.at(index));
+    if (!item) {
+        item = rows.at(index);
+    }
+    move_pointer(w, item->mapToScene(QPointF(2, item->height() / 2.0)));
+    return true;
+}
+
+bool lognotes_clear_pointer() {
+    auto* w = window();
+    if (!w) {
+        return false;
+    }
+    move_pointer(w, QPointF(2, 2));
+    return true;
+}
+
 void lognotes_capture_messages() {
     if (g_previousHandler) {
         return;

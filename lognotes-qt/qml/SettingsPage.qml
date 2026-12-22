@@ -1119,48 +1119,28 @@ function saveEditor() {
                         spacing: theme.dvalue(8)
 
                         Rectangle {
-                            width: todoChip.implicitWidth + theme.dvalue(12)
-                            height: theme.dvalue(20)
-                            radius: theme.dvalue(4)
-                            color: draftToken("warningBg")
-
-                            Label {
-                                id: todoChip
-                                anchors.centerIn: parent
-                                text: qsTr("TODO")
-                                color: draftToken("warning")
-                                font.pixelSize: theme.scaledFor(10, editorDensityFactor())
-                                font.bold: true
-                            }
+                            objectName: "themePreviewOpenTask"
+                            width: theme.dvalue(14)
+                            height: theme.dvalue(14)
+                            radius: theme.dvalue(3)
+                            color: "transparent"
+                            border.color: draftToken("warning")
+                            border.width: 1
                         }
 
                         Rectangle {
-                            width: doingChip.implicitWidth + theme.dvalue(12)
-                            height: theme.dvalue(20)
-                            radius: theme.dvalue(4)
-                            color: draftToken("accentBg")
+                            objectName: "themePreviewDoneTask"
+                            width: theme.dvalue(14)
+                            height: theme.dvalue(14)
+                            radius: theme.dvalue(3)
+                            color: draftToken("success")
+                            border.color: draftToken("success")
+                            border.width: 1
 
                             Label {
-                                id: doingChip
                                 anchors.centerIn: parent
-                                text: qsTr("DOING")
-                                color: draftToken("accent")
-                                font.pixelSize: theme.scaledFor(10, editorDensityFactor())
-                                font.bold: true
-                            }
-                        }
-
-                        Rectangle {
-                            width: doneChip.implicitWidth + theme.dvalue(12)
-                            height: theme.dvalue(20)
-                            radius: theme.dvalue(4)
-                            color: draftToken("successBg")
-
-                            Label {
-                                id: doneChip
-                                anchors.centerIn: parent
-                                text: qsTr("DONE")
-                                color: draftToken("success")
+                                text: "\u2713"
+                                color: draftToken("page")
                                 font.pixelSize: theme.scaledFor(10, editorDensityFactor())
                                 font.bold: true
                             }

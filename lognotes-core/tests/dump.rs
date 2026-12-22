@@ -74,7 +74,7 @@ fn one_block_becomes_a_tree_and_the_source_is_gone() {
     assert_eq!(replaced.first_id, Some(rows[0].id));
     assert_eq!(rows[0].marker, Some(Marker::Todo));
     assert_eq!(rows[0].scheduled_date.as_deref(), Some("2026-12-01"));
-    assert_eq!(rows[2].marker, Some(Marker::Doing));
+    assert_eq!(rows[2].marker, Some(Marker::Todo));
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn one_undo_restores_the_source_byte_for_byte() {
     let text = "  keep my spaces\r\nand the line break  ";
     let source = store.insert_block(day, None, text).expect("a source");
     store
-        .set_marker(source, Some(Marker::Doing))
+        .set_marker(source, Some(Marker::Todo))
         .expect("marker");
     store
         .set_scheduled(source, Some("2026-12-04"))
@@ -132,7 +132,7 @@ fn one_undo_restores_the_source_byte_for_byte() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, source);
     assert_eq!(rows[0].content, text);
-    assert_eq!(rows[0].marker, Some(Marker::Doing));
+    assert_eq!(rows[0].marker, Some(Marker::Todo));
     assert_eq!(rows[0].scheduled_date.as_deref(), Some("2026-12-04"));
 
     assert!(

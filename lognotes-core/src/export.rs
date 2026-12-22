@@ -326,6 +326,9 @@ fn parse(text: &str) -> Vec<Bullet> {
             };
             if let Some(date) = scheduled_in(trimmed) {
                 bullets[index].scheduled = Some(date);
+                if bullets[index].marker.is_none() {
+                    bullets[index].marker = Some(Marker::Todo);
+                }
             } else if !is_property(trimmed) {
                 // A continuation line: part of the block above. Only the bullet's own indent is
                 // removed — what is left is the line's own indentation, which is what keeps a code
@@ -340,25 +343,44 @@ fn parse(text: &str) -> Vec<Bullet> {
             continue;
         };
 
-        let (marker, rest) = split_marker(rest);
-        bullets.push(Bullet {
-            depth: indent / 2,
-            marker,
-            scheduled: None,
-            content: rest.to_string(),
-        });
+        let (inline_scheduled, rest) = match leading_scheduled(rest) {
+            Some((date, rest)) => (Some(date), rest),
+            None => (None, rest),
+        };
+        let (mut marker, rest) = split_marker(rest);
+        let (after_scheduled, rest) = match leading_scheduled(rest) {
+            Some((date, rest)) => (Some(date), rest),
+            None => (None, rest),
+        };
+        if let Some(date) = inline_scheduled.or(after_scheduled) {
+            if marker.is_none() {
+                marker = Some(Marker::Todo);
+            }
+            bullets.push(Bullet {
+                depth: indent / 2,
+                marker,
+                scheduled: Some(date),
+                content: rest.to_string(),
+            });
+        } else {
+            bullets.push(Bullet {
+                depth: indent / 2,
+                marker,
+                scheduled: None,
+                content: rest.to_string(),
+            });
+        }
         current = Some(bullets.len() - 1);
     }
 
     bullets
 }
 
-/// A Logseq task marker at the start of a bullet, mapped onto the three this app keeps.
+/// A Logseq task marker at the start of a bullet, mapped onto the two task states this app keeps.
 fn split_marker(text: &str) -> (Option<Marker>, &str) {
     let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
     let marker = match word {
-        "TODO" | "LATER" | "WAITING" => Some(Marker::Todo),
-        "DOING" | "NOW" => Some(Marker::Doing),
+        "TODO" | "LATER" | "WAITING" | "DOING" | "NOW" => Some(Marker::Todo),
         "DONE" | "CANCELED" | "CANCELLED" => Some(Marker::Done),
         _ => None,
     };
@@ -369,15 +391,26 @@ fn split_marker(text: &str) -> (Option<Marker>, &str) {
     }
 }
 
-/// `SCHEDULED: <2026-11-05>` in any of the spellings Logseq writes.
-fn scheduled_in(line: &str) -> Option<String> {
+/// `SCHEDULED: <2026-11-05>` (or without angle brackets) at the start of a line, and what follows it.
+fn leading_scheduled(line: &str) -> Option<(String, &str)> {
     let rest = line
         .strip_prefix("SCHEDULED:")
         .or_else(|| line.strip_prefix("scheduled:"))?
-        .trim();
-    let date = rest.trim_start_matches('<').split('>').next()?.trim();
-    let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    Some(parsed.format("%Y-%m-%d").to_string())
+        .trim_start();
+    let (date_text, tail) = if let Some(after) = rest.strip_prefix('<') {
+        let (date, tail) = after.split_once('>')?;
+        (date, tail)
+    } else {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        (&rest[..end], &rest[end..])
+    };
+    let parsed = chrono::NaiveDate::parse_from_str(date_text.trim(), "%Y-%m-%d").ok()?;
+    Some((parsed.format("%Y-%m-%d").to_string(), tail.trim_start()))
+}
+
+/// `SCHEDULED: <2026-11-05>` in any of the spellings Logseq writes.
+fn scheduled_in(line: &str) -> Option<String> {
+    leading_scheduled(line).map(|(date, _)| date)
 }
 
 /// The marker that tells a LogNotes import a page is a board. The block parser drops it as a property,

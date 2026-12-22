@@ -10,6 +10,8 @@ pub mod board;
 pub mod code;
 mod error;
 pub mod export;
+#[cfg(feature = "driver")]
+mod legacy_seed;
 pub mod markdown;
 mod model;
 mod order;
@@ -24,12 +26,14 @@ pub use ai::{
 pub use board::{Board, CardBlock, EMPTY_DOCUMENT};
 pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};
+#[cfg(feature = "driver")]
+pub use legacy_seed::seed_legacy_doing_database;
 pub use model::{
     AgendaRow, BlockHit, BlockRow, CompletionMatches, DayMode, JournalDay, Marker,
     NOTE_SIZE_DEFAULT, NOTE_SIZE_MAX, NOTE_SIZE_MIN, NewBlock, Page, PageKind,
     REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind, ReferenceRow, RemoteCalendar,
     RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast, RemoteQuarter, Renamed, SearchResults,
-    note_size_from_setting,
+    is_overdue, note_size_from_setting,
 };
 pub use order::key_between;
 pub use project::{

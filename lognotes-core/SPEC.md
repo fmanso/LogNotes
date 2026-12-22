@@ -59,7 +59,7 @@ CREATE TABLE block (
   parent_id      INTEGER REFERENCES block(id) ON DELETE CASCADE,  -- NULL = top level of the page
   order_key      TEXT NOT NULL,             -- fractional key, unique among siblings
   content        TEXT NOT NULL DEFAULT '',
-  marker         TEXT CHECK (marker IN ('TODO', 'DOING', 'DONE')),  -- NULL = plain block
+  marker         TEXT CHECK (marker IN ('TODO', 'DONE')),  -- NULL = plain block
   scheduled_date TEXT,                      -- 'YYYY-MM-DD' or NULL
   collapsed      INTEGER NOT NULL DEFAULT 0,
   created_at     TEXT NOT NULL,
@@ -106,11 +106,16 @@ transaction: `remote` 1 becomes `remote`, `remote` 0 becomes NULL, so every mark
 invented. There is no flag column beside the mode; the nullable column is the whole tri-state. Whether a
 mode reads as planned or done is never stored: the date says it (future planned, past or today done).
 
+**v8** removes the in-between task state: a `DOING` row becomes `TODO`, and a row with no marker that
+carries a `scheduled_date` becomes `TODO`, so a dated block is always a task. Existing `DONE` rows stay
+done and no date is dropped.
+
 Two conventions the schema encodes deliberately:
 
 - **Dates are text in `YYYY-MM-DD`.** Lexicographic order is calendar order, so range predicates stay
-  plain string comparisons and no timezone ever enters the store. `scheduled_date` is independent of
-  `marker` — a scheduled block that is not a task is legal, and the agenda rule decides what to list.
+  plain string comparisons and no timezone ever enters the store. `scheduled_date` is a property of a
+  task; the UI never writes a date without a task state, and the v8 migration and import turn a dated
+  marker-less row into an open task. The agenda rule decides what to list.
 - **`block_fts` is an external-content FTS5 table over `block.content`**, kept current by the three
   triggers in schema v2 (`insert`/`delete`/`update OF content`) plus a one-off rebuild. This reverses this
   document's earlier note that the store would maintain it by hand: for external-content FTS5 the special
@@ -134,10 +139,9 @@ ever visible.
 | `insert_block(page, after, content)` | New block as the next sibling of `after` (or last child), with a key between its neighbours. A page with a board row is refused with `BlockOnBoard`: a board holds no blocks. |
 | `update_content(block, content)` | Re-extracts links and reindexes text. |
 | `split_block(block, offset)` | One command for Enter mid-block: keeps the text before `offset`, moves the rest into a new sibling. Splitting and inserting separately would show up as two undo steps. |
-| `cycle_marker(block)` | Walks the marker cycle none → TODO → DOING → DONE → none. It lives here, not in the view, so a checkbox, a shortcut and the agenda cannot disagree about the order. |
-| `set_marker(block, marker)` | Sets or clears the marker directly — what the agenda's checkbox uses to mean "done", as opposed to "next marker along". |
-| `set_marker_with_content(block, marker, text)` | The marker and a rewritten text, as one undo step: what a slash command does when it takes the token it replaced out of the text at the same time. |
-| `set_scheduled(block, date)` | Sets or clears the scheduled date. Scheduling a block that is not a task also marks it TODO, in the same composite action, because the agenda lists tasks and a date on an untasked block would silently never appear. |
+| `set_marker(block, marker)` | Sets or clears the marker directly. Clearing it (`None`) also clears the scheduled date in the same undo step, so `Remove task` returns the block to plain in one step. |
+| `set_marker_with_content(block, marker, text)` | The marker and a rewritten text, as one undo step: what a slash command does when it takes the token it replaced out of the text at the same time. Clearing the marker also clears the scheduled date in that same step. |
+| `set_scheduled(block, date)` | Sets or clears the scheduled date. Scheduling a plain block also marks it TODO, in the same composite action, because the agenda lists tasks and a date on an untasked block would silently never appear. Clearing the date leaves the task and its done state unchanged. |
 | `set_scheduled_with_content(block, date, text)` | The same date rule with a rewritten text, again as one step. |
 | `indent(block)` / `outdent(block)` | Re-parents within the same page, keeping a valid key among the new siblings. |
 | `indent_with_content(block, text)` / `outdent_with_content(block, text)` | The same move with a rewritten text, as one undo step: what a slash command does when it takes the token it replaced out of the text at the same time. Where the block has nowhere to move, the text write is the whole step. |
@@ -342,9 +346,10 @@ bridge's business, not this crate's.
 `PRAGMA user_version` is the schema version. On open, the pending steps run in order; each step's SQL and the `user_version` it claims commit in one transaction, so a failure leaves the file at the last version that fully applied and a retry does not meet a half-created schema. Before an older file's first step, `Store::open_with_migration_backup` writes `pre-migration-v<from>-to-v<to>-<timestamp>-<pid>.db` into the backups folder with `VACUUM INTO`; if that copy cannot be written, the upgrade does not run. A
 file whose version is **newer** than the binary supports is refused with an error rather than opened —
 better a clear refusal than a silently damaged graph. Opened files run `PRAGMA foreign_keys = ON` and WAL.
-The `tests/fixtures/v1.sql` through `v6.sql` pin the older schemas, and `tests/migrations.rs` upgrades
+The `tests/fixtures/v1.sql` through `v7.sql` pin the older schemas, and `tests/migrations.rs` upgrades
 them all, refuses a newer file, and proves a failed step rolls back — including the v6→v7 step keeping a
-remote marking as remote and an unmarked row as unclassified.
+remote marking as remote and an unmarked row as unclassified, and the v7→v8 step mapping `DOING` and a
+dated plain row to `TODO` while keeping a `DONE` row done.
 
 ## Backups
 
@@ -361,8 +366,11 @@ block, two spaces per level, the marker after the dash, and `SCHEDULED: <date>` 
 point is that the notes stay readable without this app, so the writer emits the shape Logseq reads and the
 reader accepts the shapes a real Logseq folder holds: tabs or spaces at any step, `id::`/`collapsed::`
 properties (ignored), single-colon `DEADLINE:` lines (ignored), multi-line blocks whose continuation lines
-keep their own indentation, and the extra markers (`LATER`, `NOW`, `WAITING`, `CANCELED`) mapped onto the
-three this app keeps.
+keep their own indentation, and the extra markers (`LATER`, `WAITING`, `DOING`, `NOW`, `CANCELED`,
+`CANCELLED`) mapped onto the two task states this app keeps: `TODO`, `LATER`, `WAITING`, `DOING` and `NOW`
+import as open tasks, `DONE`, `CANCELED` and `CANCELLED` as done tasks, and a bullet carrying `SCHEDULED:`
+with no marker imports as an open task with that date. Export writes only `TODO` and `DONE` plus
+`SCHEDULED: <date>` when a date is set; it never writes `DOING`.
 
 Import reads and parses every file before it writes, then applies the whole folder in one transaction and
 records it as one undo step. `ImportMode::Merge` replaces the blocks of every page or day the folder names
@@ -392,10 +400,11 @@ remote and `office` (likewise) as office, mapping both onto the one mode for the
 without it imports as no saved mode. The mode is applied through `Action::SetDayMode` in the same
 transaction and the same undo step as the day's blocks.
 
-The round trip is tested as one test rather than as two halves: a graph with a marker, a schedule, a nested
-child, a link and a four-line code block is exported, imported into an empty store, and compared. Separate
-tests cover page-level merge and its idempotence, replace-all with one undo, a board document round trip,
-and an unreadable page or document failing before anything is written.
+The round trip is tested as one test rather than as two halves: a graph with an open task, a scheduled
+task, a done task, a nested child, a link and a four-line code block is exported, imported into an empty
+store, and compared. Separate tests cover the marker mapping and a dated unmarked bullet, page-level merge
+and its idempotence, replace-all with one undo, a board document round trip, and an unreadable page or
+document failing before anything is written.
 
 ## Errors
 
@@ -420,10 +429,12 @@ once with one undo, including its order keys; `split_block` is one history entry
 inside a character; undo crosses days in the order the edits were made; a no-op command records no history;
 reading a day never creates it; journal pages are unique per date; malformed dates are refused.
 
-Also covered from the task capability: the marker cycle in order; agenda boundaries at `today`, `today + 7`
-and `today + 8`; overdue rows flagged and sorted first; a `DONE` block leaving the agenda; scheduling an
-untasked block marking it TODO; clearing a date keeping the marker; and one undo removing both the date and
-the auto-marker.
+Also covered from the task capability: the two task states (`TODO` and `DONE`) and an old `DOING` read as
+open; scheduling an untasked block marking it `TODO`; clearing a date keeping the marker; one undo removing
+both the date and the auto-marker; removing a task clearing marker and date in one undo step; and the shared
+overdue rule (open scheduled before today only, never a done task). The agenda boundaries hold at `today`,
+`today + 7` and `today + 8`, overdue rows are flagged and sorted first, and a `DONE` block leaves the
+agenda.
 
 Also covered: `[[links]]` and `#tags` creating pages; a link becoming a linked reference and disappearing
 when the link is removed; a plain mention appearing once, never duplicating a linked block, and matching
@@ -439,7 +450,7 @@ the project page, `[agent]` subtrees, and plain mentions excluded; the digest se
 notes; a folded digest still read in full; malformed and duplicate sections; one consolidation writing the
 brief, timeline, last date, and today's task root; one undo restoring both pages; idempotent timeline and
 task writes; dedupe across earlier days; closing only agent-owned tasks; self-link, future-date, journal
-target, provenance, and no-op refusals; and the schema version staying at 7.
+target, provenance, and no-op refusals; and the schema version staying at 8.
 
 Markdown is covered separately in `markdown`'s own tests: each syntax's spans and their dim marks, nested
 emphasis, an unclosed marker staying plain, `snake_case` not italicising, links and tags with their

@@ -15,3 +15,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
+
+[features]
+# Development-only helper for the driven window test: seeds a pre-v8 graph with a DOING row.
+driver = []

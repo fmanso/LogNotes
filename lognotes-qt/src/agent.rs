@@ -290,8 +290,7 @@ fn optional_str(value: &Value, key: &str) -> Result<Option<String>, String> {
 
 fn parse_marker(raw: &str) -> Result<Marker, String> {
     match raw {
-        "TODO" => Ok(Marker::Todo),
-        "DOING" => Ok(Marker::Doing),
+        "TODO" | "DOING" => Ok(Marker::Todo),
         "DONE" => Ok(Marker::Done),
         _ => Err(format!("unknown marker: {raw}")),
     }

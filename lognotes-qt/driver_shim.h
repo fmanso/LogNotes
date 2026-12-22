@@ -34,6 +34,14 @@ QString lognotes_focus_name();
 // How many rows the journal model currently has.
 int lognotes_row_count();
 
+// Moves the pointer over the index-th visible block row, without clicking it. How a hover state is
+// checked.
+bool lognotes_hover_block(int index);
+
+// Moves the pointer out of the window's content, so a hover state left behind cannot select a
+// result or menu row that opens under it later.
+bool lognotes_clear_pointer();
+
 // Clicks the centre of the window's index-th visible block editor (0-based).
 bool lognotes_click_block(int index);
 
