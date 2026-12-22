@@ -16,9 +16,10 @@ its state.
 
 #### Scenario: Block controls
 
-- **WHEN** a block with children is shown, folded or unfolded, and its marker box carries `TODO`
-- **THEN** the fold control is a Button named `Fold block` or `Unfold block`, and the marker box is a Button
-  named for its current marker and action, or a CheckBox on an agenda row
+- **WHEN** a block with children is shown, folded or unfolded, and a block is a task
+- **THEN** the fold control is a Button named `Fold block` or `Unfold block`, and the task's box on a block
+  row or an agenda row is a CheckBox named `Task: <block text>` whose checked state is done; a plain block
+  offers no control in its gutter
 
 #### Scenario: Page and shell controls
 
@@ -131,9 +132,9 @@ Every custom clickable control and every interactive row SHALL have a hit target
 24 DIP high. Growing a target SHALL NOT move the drawn glyph or the text, and SHALL NOT take the press that
 belongs to a neighbour.
 
-#### Scenario: The marker box
+#### Scenario: The task box
 
-- **WHEN** a block's marker box is on screen near the start of its text
+- **WHEN** a task's box is on screen near the start of its text
 - **THEN** its target is at least 24 DIP in both directions, and a press on the text still starts editing
 
 #### Scenario: The dump selection icon

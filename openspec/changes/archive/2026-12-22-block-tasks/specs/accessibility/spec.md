@@ -62,11 +62,6 @@ belongs to a neighbour.
 - **WHEN** a task's box is on screen near the start of its text
 - **THEN** its target is at least 24 DIP in both directions, and a press on the text still starts editing
 
-#### Scenario: The marker box
-
-- **WHEN** a block's marker box is on screen near the start of its text
-- **THEN** its target is at least 24 DIP in both directions, and a press on the text still starts editing
-
 #### Scenario: The dump selection icon
 
 - **WHEN** the dump sheet shows a row
