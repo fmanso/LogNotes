@@ -210,6 +210,7 @@ fn a_marker_and_the_text_it_replaced_undo_as_one_step() {
     assert_eq!(row.marker, Some(Marker::Todo));
 }
 
+// Scenario: block-tasks / A block is a task by its task state / Scheduling makes a task
 #[test]
 fn a_scheduled_date_and_its_text_undo_as_one_step() {
     let mut store = store();
@@ -313,6 +314,8 @@ fn an_outdent_and_the_text_it_replaced_undo_as_one_step() {
     );
 }
 
+// Scenario: block-tasks / A block is a task by its task state / A task keeps its state without a date
+// Scenario: block-tasks / A block is a task by its task state / Clearing a date leaves the task
 #[test]
 fn clearing_a_date_with_its_text_is_one_step_too() {
     let mut store = store();

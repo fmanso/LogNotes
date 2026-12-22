@@ -490,6 +490,8 @@ fn a_failed_v6_step_rolls_back_to_v5_and_the_next_open_retries() {
 
 // Scenario: note-storage / Schema v6 stores the remote flag / Fresh database
 // Scenario: note-storage / Schema v7 stores the day mode / Fresh database
+// Scenario: block-tasks / A block is a task by its task state / A dated unmarked block becomes an open task
+// Scenario: block-tasks / DOING is gone from every surface / Existing DOING rows open
 #[test]
 fn a_v7_database_upgrades_to_v8_mapping_doing_and_dated_plain_rows_to_open_tasks() {
     let dir = temp("v7-block-tasks");

@@ -24,6 +24,7 @@ fn contents(store: &Store, today: &str) -> Vec<String> {
         .collect()
 }
 
+// Scenario: block-tasks / The routes that make, close and remove a task / Remove task returns the block to plain
 #[test]
 fn removing_a_task_clears_its_marker_and_date_in_one_undo_step() {
     let mut store = store();
@@ -120,6 +121,7 @@ fn overdue_rows_are_flagged_and_sorted_first() {
     assert!(!rows[1].overdue);
 }
 
+// Scenario: block-tasks / The agenda lists open scheduled tasks only / The agenda lists open scheduled tasks only
 #[test]
 fn done_blocks_leave_the_agenda() {
     let mut store = store();
@@ -135,6 +137,7 @@ fn done_blocks_leave_the_agenda() {
     assert!(contents(&store, "2026-04-13").is_empty());
 }
 
+// Scenario: block-tasks / A block is a task by its task state / Scheduling makes a task
 #[test]
 fn scheduling_an_untasked_block_also_marks_it_todo() {
     let mut store = store();
@@ -171,6 +174,7 @@ fn scheduling_an_untasked_block_also_marks_it_todo() {
     assert_eq!(contents(&store, "2026-04-13"), ["plain"]);
 }
 
+// Scenario: block-tasks / A block is a task by its task state / Scheduling makes a task
 #[test]
 fn one_undo_removes_both_the_date_and_the_auto_marker() {
     let mut store = store();
@@ -190,6 +194,8 @@ fn one_undo_removes_both_the_date_and_the_auto_marker() {
     assert_eq!(row.scheduled_date, None);
 }
 
+// Scenario: block-tasks / A block is a task by its task state / A task keeps its state without a date
+// Scenario: block-tasks / A block is a task by its task state / Clearing a date leaves the task
 #[test]
 fn clearing_the_date_keeps_the_marker() {
     let mut store = store();
@@ -232,6 +238,7 @@ fn a_malformed_schedule_date_is_refused() {
     assert!(store.set_scheduled(block, Some("13/04/2026")).is_err());
 }
 
+// Scenario: block-tasks / Done and overdue read without colour / A done task is never overdue
 #[test]
 fn overdue_is_an_open_scheduled_task_before_today() {
     assert!(lognotes_core::is_overdue(
