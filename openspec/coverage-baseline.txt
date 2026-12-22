@@ -38,6 +38,35 @@ block-navigation / Navigation follows what is on screen / Skip a heading
 block-navigation / Navigation follows what is on screen / Skip an agenda row
 block-navigation / Selection and popups keep their keys / Shift selection
 
+# block-tasks — the change's tests landed without scenario citations; cite them and shrink this list.
+block-tasks / A block is a task by its task state / Plain, open and done
+block-tasks / A block is a task by its task state / A task keeps its state without a date
+block-tasks / A block is a task by its task state / Scheduling makes a task
+block-tasks / A block is a task by its task state / Clearing a date leaves the task
+block-tasks / A block is a task by its task state / A dated unmarked block becomes an open task
+block-tasks / Only a task draws a checkbox / A plain block has no checkbox
+block-tasks / Only a task draws a checkbox / Only a task draws a checkbox
+block-tasks / Only a task draws a checkbox / The box target
+block-tasks / Done and overdue read without colour / Done reads in greyscale
+block-tasks / Done and overdue read without colour / Overdue says so
+block-tasks / Done and overdue read without colour / A done task is never overdue
+block-tasks / The routes that make, close and remove a task / Ctrl+Enter creates and toggles, never deletes
+block-tasks / The routes that make, close and remove a task / The box toggles done
+block-tasks / The routes that make, close and remove a task / Remove task returns the block to plain
+block-tasks / The routes that make, close and remove a task / Slash commands set each state
+block-tasks / The task box is one accessible control / A task box announces itself
+block-tasks / The task box is one accessible control / An agenda row is the same control
+block-tasks / DOING is gone from every surface / No surface offers DOING
+block-tasks / DOING is gone from every surface / Existing DOING rows open
+block-tasks / DOING is gone from every surface / Help wording
+block-tasks / Import and export speak two task states / Import maps every Logseq marker
+block-tasks / Import and export speak two task states / A dated unmarked bullet imports as a task
+block-tasks / Import and export speak two task states / Export keeps working with Logseq
+block-tasks / The agenda lists open scheduled tasks only / The agenda lists open scheduled tasks only
+block-tasks / The agenda lists open scheduled tasks only / Reopening a task brings it back
+block-tasks / An agent task is an undated task / An agent task is an undated task
+block-tasks / The theme preview draws the task boxes / The preview shows both task boxes
+
 # dialog-presentation
 dialog-presentation / Dialogs follow the active theme / System palette disagrees
 dialog-presentation / Dialogs share the window's surface and controls / One presentation across dialogs
@@ -51,6 +80,9 @@ journal-navigation / A date can be opened from the journal / Pick a day
 link-authoring / Completion is keyboard and mouse driven / Mouse
 
 # markdown-portability
+markdown-portability / Export writes the whole graph in Logseq's shape / Task markers export as TODO and DONE
+markdown-portability / Import reads a Logseq 0.x folder tolerantly / Every Logseq marker maps to open or done
+markdown-portability / Import reads a Logseq 0.x folder tolerantly / A dated unmarked bullet imports as a task
 markdown-portability / Export asks before replacing a folder's notes / Non-empty destination
 markdown-portability / Export asks before replacing a folder's notes / Export declined
 markdown-portability / Import mode is explicit / Cancel

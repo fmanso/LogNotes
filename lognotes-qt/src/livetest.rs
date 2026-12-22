@@ -651,7 +651,7 @@ fn run_open_and_blocks(
             driver::visible(&QString::from("blockBullet"))
         ),
     );
-    // Scenario: accessibility / Every custom target is at least 24 DIP / The marker box
+    // Scenario: accessibility / Every custom target is at least 24 DIP / The task box
     let box_hit = driver::named_size(&QString::from("blockCheckHit")).to_string();
     let box_hit_ok = box_hit.split_once('x').is_some_and(|(w, h)| {
         w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
