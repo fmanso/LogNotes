@@ -146,7 +146,10 @@ pub fn run() -> ! {
     let shots = root.join("shots");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&shots).expect("create the livetest directory");
-    crate::journal::set_database_path(root.join("lognotes.db"));
+    let database = root.join("lognotes.db");
+    lognotes_core::seed_legacy_doing_database(&database)
+        .expect("seed a pre-v8 graph with a DOING row");
+    crate::journal::set_database_path(database);
     let dump_stub = start_dump_stub();
     write_dump_config(&root, dump_stub.port);
 
@@ -3776,6 +3779,51 @@ fn run_backup_export_import_and_restore(
         ),
     );
 
+    // Re-import the exported folder into an empty store and compare every block's marker and date.
+    let source = Store::open(root.join("lognotes.db")).expect("the live store");
+    let mut round_trip = Store::open_in_memory().expect("an empty store");
+    lognotes_core::import_markdown(
+        &mut round_trip,
+        &export_dir,
+        lognotes_core::ImportMode::Merge,
+    )
+    .expect("re-import the export");
+    let block_states = |store: &Store| {
+        let mut rows = Vec::new();
+        for page in store.pages().expect("pages") {
+            for block in store.page_blocks(page.id).expect("blocks") {
+                rows.push((
+                    page.name.clone(),
+                    block.content.trim_end().to_string(),
+                    block.marker,
+                    block.scheduled_date,
+                ));
+            }
+        }
+        rows.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
+                .then_with(|| left.2.map(Marker::label).cmp(&right.2.map(Marker::label)))
+                .then_with(|| left.3.cmp(&right.3))
+        });
+        rows
+    };
+    let live_states = block_states(&source);
+    let restored_states = block_states(&round_trip);
+    let live_tasks = live_states.iter().filter(|row| row.2.is_some()).count();
+    let live_scheduled = live_states.iter().filter(|row| row.3.is_some()).count();
+    check(
+        "re-importing the exported folder restores every block's marker and schedule",
+        live_states == restored_states && live_tasks > 0 && live_scheduled > 0,
+        format!(
+            "blocks={} -> {} tasks={live_tasks} scheduled={live_scheduled}",
+            live_states.len(),
+            restored_states.len()
+        ),
+    );
+    drop(source);
+
     // The page has to hold up in the other theme too.
     driver::click_named(&QString::from("themeButton"), 0);
     driver::wait_ms(300);
@@ -4018,6 +4066,39 @@ fn run_backup_export_import_and_restore(
         format!("context={after_undo}"),
     );
     shot("31i-agent-undone");
+
+    // The v7 graph seeded before launch migrated on open: its DOING row is an open task and the
+    // window reads it as the same task CheckBox.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Legacy Doing"));
+    wait_until(|| {
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Legacy Doing"
+    });
+    let legacy_role =
+        driver::accessible(&QString::from("blockCheck"), 0, &QString::from("role")).to_string();
+    let legacy_name =
+        driver::accessible(&QString::from("blockCheck"), 0, &QString::from("name")).to_string();
+    let legacy_checked =
+        driver::accessible(&QString::from("blockCheck"), 0, &QString::from("checked")).to_string();
+    let legacy_store = Store::open(root.join("lognotes.db")).expect("the store");
+    let legacy_page = legacy_store
+        .page_by_name("Legacy Doing")
+        .expect("a lookup")
+        .expect("the seeded page");
+    let legacy_blocks = legacy_store.page_blocks(legacy_page.id).expect("blocks");
+    check(
+        "a pre-change v7 DOING row migrates to open and reads as a task box in the window",
+        legacy_blocks.len() == 1
+            && legacy_blocks[0].content == "legacy doing block"
+            && legacy_blocks[0].marker == Some(Marker::Todo)
+            && legacy_role == "44"
+            && legacy_name == "Task: legacy doing block"
+            && legacy_checked == "false",
+        format!(
+            "blocks={legacy_blocks:?} role={legacy_role} name={legacy_name:?} checked={legacy_checked}"
+        ),
+    );
+    shot("31j-legacy-doing-open");
+    drop(legacy_store);
 
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();

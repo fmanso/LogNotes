@@ -52,7 +52,8 @@ diagrams — and the block you are typing in stays plain text.
   their own colours, font, and density: Settings → Appearance → Theme duplicates Light or Dark into a
   custom theme (`Ctrl+Shift+T` opens the picker anywhere).
 - **A shell you can work from the keyboard.** Every custom control has a written accessible name and a
-  role: the star, the page menu, the marker and fold controls, the Outline/Board switch, the sidebar rows,
+  role: the star, the page menu, the task box (a CheckBox named `Task: <block text>`) and the fold control,
+  the Outline/Board switch, the sidebar rows,
   the date cells and the window controls. The star, page menu, view switch and pinned sidebar controls are
   in the Tab chain, activate with Enter or Space, and show a theme-accent focus ring; the collections are
   one Tab station with Up/Down. Tab inside a block still indents, so the route out is `Ctrl+K` then Tab.
