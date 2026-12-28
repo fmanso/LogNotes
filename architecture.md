@@ -226,6 +226,9 @@ SQLite through `rusqlite`, in WAL mode, one connection owned by the worker threa
 versioned with `PRAGMA user_version` and applied on open, so an older file is migrated upward in place
 rather than rejected. Each version step commits with its `user_version`, and an existing graph is copied
 into `backups/` with `VACUUM INTO` before the first step; if the copy fails, the upgrade does not run.
+After a freshly written daily backup passes `quick_check`, open runs a plain `VACUUM` when the freelist
+holds more than one fifth of the file, before the first snapshot, so deletions return space to disk
+without a schema or `auto_vacuum` change.
 Full-text search (FTS5) backs the plain-mention half of linked references; like the link table, it is an
 index over block text rather than data in its own right.
 

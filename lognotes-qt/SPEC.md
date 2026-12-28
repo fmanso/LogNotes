@@ -558,6 +558,13 @@ the caret on the empty body line, because a fence is the only way the block can 
   with `Back up now` and `Open folder` actions; a marker sits beside the Settings button in the sidebar
   and one note appears at startup, with no modal dialog. When the byte ceiling is crossed under the
   freeze, one line says older backups are kept until a new copy passes.
+- **The database file shrinks only after a verified backup.** Right after a daily copy is written and
+  passes `quick_check`, before the first snapshot, the worker asks core to vacuum the live database when
+  its freelist holds strictly more than one fifth of the pages; the plain `VACUUM` preserves the graph and
+  WAL mode and leaves no schema change. At or below the threshold the file is left alone, and no vacuum
+  runs when the day's copy was not written, failed, failed verification, or while a check-failure freeze
+  marker stands. A vacuum failure is logged and does not stop the notes from opening; vacuum never runs
+  mid-session.
 - **A past day nobody wrote in leaves no trace.** `shows_day` keeps the newest day — that is where the
   cursor goes — and every day before it only when it has blocks. The column is a record of what was
   written, not of the calendar, and it fills itself: while it is shorter than the window it pulls older

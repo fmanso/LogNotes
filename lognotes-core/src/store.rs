@@ -1744,6 +1744,52 @@ impl Store {
         Ok(())
     }
 
+    /// How many pages SQLite reports on the freelist for this connection.
+    pub fn freelist_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))?)
+    }
+
+    /// How many pages the database file holds, as SQLite counts them.
+    pub fn page_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "page_count", |row| row.get(0))?)
+    }
+
+    /// Whether the freelist is large enough to vacuum: strictly more than one fifth of the database
+    /// pages. At or below that threshold the file is left alone.
+    pub fn should_vacuum(freelist_count: i64, page_count: i64) -> bool {
+        page_count > 0 && freelist_count.saturating_mul(5) > page_count
+    }
+
+    /// Rebuild the database file with a plain `VACUUM`, then truncate the WAL checkpoint so the
+    /// smaller file reaches disk while this connection stays open. Schema, data, and WAL mode are kept.
+    pub fn vacuum(&mut self) -> Result<()> {
+        self.conn.execute_batch("VACUUM")?;
+        // In WAL mode the rebuilt pages sit in the log until a checkpoint truncates it; without this
+        // the file on disk keeps its old length until the connection closes.
+        let _: (i64, i64, i64) =
+            self.conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+        Ok(())
+    }
+
+    /// Run [`Store::vacuum`] when the freelist exceeds one fifth of the database pages. Returns
+    /// whether a vacuum ran.
+    pub fn vacuum_if_needed(&mut self) -> Result<bool> {
+        let freelist = self.freelist_count()?;
+        let pages = self.page_count()?;
+        if !Self::should_vacuum(freelist, pages) {
+            return Ok(false);
+        }
+        self.vacuum()?;
+        Ok(true)
+    }
+
     /// Run SQLite's `PRAGMA quick_check` on this connection. Returns the first problem SQLite
     /// reports when the database is corrupt, or `Ok(())` when it reports `ok`.
     pub fn quick_check(&self) -> Result<()> {
