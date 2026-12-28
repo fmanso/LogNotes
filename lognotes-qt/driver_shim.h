@@ -184,10 +184,10 @@ int lognotes_rendered_font_size(int index);
 // Pixel size of the first visible item with this objectName, read from its `font`.
 int lognotes_named_font_size(const QString& name, int index);
 
-// Size ("<width>x<height>") of the first visible item with this objectName, or empty. Delegate
+// Size ("<width>x<height>") of the index-th visible item with this objectName, or empty. Delegate
 // items are not QObject children findChild can reach, so a delegate's size is read through the
 // visual tree the way clicks are.
-QString lognotes_named_size(const QString& name);
+QString lognotes_named_size(const QString& name, int index);
 bool lognotes_named_bool(const QString& name, const QString& property);
 
 // Clicks the index-th named item at (fx, fy) while drifting by (dx, dy) between press and release,

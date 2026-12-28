@@ -35,7 +35,9 @@
 - [x] 2.2 `BlockRow.qml`: image column under the row, sibling to `diagramArea` — `Repeater` of `Image`,
       `PreserveAspectFit`, column-width cap, 420 DIP height cap, aspect box reserved from the stored
       pixel size, asynchronous load, visible while editing; missing-image note in the diagram-error
-      shape; each image one accessible element, role Image, named by its alt text, outside the Tab chain.
+      shape; each image one accessible element (Qt QML `Accessible.Graphic` — QML has no Image
+      role; the spec delta's "role Image" aligns to this on archive), named by its alt text,
+      outside the Tab chain.
 - [x] 2.3 Ingestion routes: `Ctrl+V` with an image-only clipboard encodes to PNG in the shell and calls
       `attach_image` at the caret (a clipboard with plain text pastes the text, unchanged); drop of image
       files onto a block appends to its text in drop order as one undo step, non-images refused by name,

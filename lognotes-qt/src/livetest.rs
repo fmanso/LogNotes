@@ -372,7 +372,7 @@ fn run_open_and_blocks(
     );
 
     // Scenario: block-arrangement / A folded block shows that it hides something / At least a 24 DIP target
-    let fold_size = driver::named_size(&QString::from("foldButton")).to_string();
+    let fold_size = driver::named_size(&QString::from("foldButton"), 0).to_string();
     let (fold_w, fold_h) = fold_size
         .split_once('x')
         .map(|(w, h)| {
@@ -660,7 +660,7 @@ fn run_open_and_blocks(
     );
     // Scenario: block-tasks / Only a task draws a checkbox / The box target
     // Scenario: accessibility / Every custom target is at least 24 DIP / The task box
-    let box_hit = driver::named_size(&QString::from("blockCheckHit")).to_string();
+    let box_hit = driver::named_size(&QString::from("blockCheckHit"), 0).to_string();
     let box_hit_ok = box_hit.split_once('x').is_some_and(|(w, h)| {
         w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
     });
@@ -723,7 +723,7 @@ fn run_open_and_blocks(
             !name.is_empty() && name.contains(", ") && role == "29" && selected == "true",
             format!("name={name:?} role={role} selected={selected}"),
         );
-        let cell_size = driver::named_size(&QString::from("dateCell")).to_string();
+        let cell_size = driver::named_size(&QString::from("dateCell"), 0).to_string();
         let cell_ok = cell_size.split_once('x').is_some_and(|(w, h)| {
             w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
         });
@@ -1171,7 +1171,7 @@ fn run_sidebar_and_shell(
     );
 
     let target_size = |name: &str| {
-        let size = driver::named_size(&QString::from(name)).to_string();
+        let size = driver::named_size(&QString::from(name), 0).to_string();
         size.split_once('x').is_some_and(|(w, h)| {
             w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
         })
@@ -2599,6 +2599,7 @@ fn run_slash_commands(
             .map(|block| block.content)
             .collect()
     };
+
     let page_depths = |name: &str| -> Vec<u32> {
         page_all(name)
             .into_iter()
@@ -2976,6 +2977,22 @@ fn run_images(
             .collect()
     };
 
+    // The drawn size of the image whose alt is `alt`, found by its accessible name —
+    // never the first blockImage in the model, which is some other row's picture.
+    let image_size_by_alt = |alt: &str| -> Option<(f64, f64)> {
+        (0..16).find_map(|index| {
+            if driver::accessible(&QString::from("blockImage"), index, &QString::from("name"))
+                .to_string()
+                != alt
+            {
+                return None;
+            }
+            let size = driver::named_size(&QString::from("blockImage"), index).to_string();
+            let (width, height) = size.split_once('x')?;
+            Some((width.parse().ok()?, height.parse().ok()?))
+        })
+    };
+
     // Paste a screenshot: an image-only clipboard inserts the reference at the caret and the
     // picture draws under the block; one undo removes the reference.
     driver::type_text(&QString::from("the dialog "));
@@ -2994,7 +3011,8 @@ fn run_images(
             && driver::visible(&QString::from("blockImage")),
         format!("blocks={pasted:?}"),
     );
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A wide screenshot
+    // The requirement's accessible element (role Graphic in Qt QML, which has no Image
+    // role), named by the alt and outside the Tab chain.
     check(
         "the drawn image is one accessible element named by its alt",
         driver::accessible(&QString::from("blockImage"), 0, &QString::from("name"))
@@ -3082,6 +3100,7 @@ fn run_images(
     driver::settle();
     shot("34j-image-drop");
     let dropped = page_contents(root);
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop a file on a block at rest
     // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
     check(
         "dropping files appends the images in order and refuses the text file by name",
@@ -3091,17 +3110,54 @@ fn run_images(
         }) && note().contains("notes.txt"),
         format!("blocks={dropped:?} note={}", note()),
     );
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A wide screenshot
-    let tall_size = driver::named_size(&QString::from("blockImage")).to_string();
+    let tall_size = image_size_by_alt("quixotic-tall");
     check(
         "a tall image is capped at 420 DIP",
-        tall_size
-            .split('x')
-            .nth(1)
-            .and_then(|height| height.parse::<f64>().ok())
-            .is_some_and(|height| height <= 420.0),
-        format!("first image size={tall_size}"),
+        tall_size.is_some_and(|(width, height)| {
+            height <= 420.5 && (width - height * 400.0 / 1200.0).abs() < 1.5
+        }),
+        format!("tall image size={tall_size:?}"),
     );
+
+    // A wide screenshot on the same resting block: column width, aspect kept, under the
+    // cap, and the same size once loading has had its chance to jump the column.
+    let wide = files.join("wide-shot.png");
+    std::fs::write(&wide, png_file(2560, 1440, [60, 160, 60])).expect("wide png");
+    let resting_text = page_contents(root)
+        .into_iter()
+        .find(|text| text.starts_with("plain words"))
+        .unwrap_or_default();
+    driver::call_host(
+        &QString::from("dropImages"),
+        &QString::from(
+            json!([resting, resting_text, [wide.to_string_lossy()]])
+                .to_string()
+                .as_str(),
+        ),
+    );
+    driver::settle();
+    wait_until(|| image_size_by_alt("wide-shot").is_some());
+    let wide_first = image_size_by_alt("wide-shot");
+    driver::wait_ms(500);
+    driver::settle();
+    let wide_size = image_size_by_alt("wide-shot");
+    let column_width = (0..16)
+        .filter_map(|index| {
+            let size = driver::named_size(&QString::from("imageArea"), index).to_string();
+            size.split_once('x')?.0.parse::<f64>().ok()
+        })
+        .fold(0.0f64, f64::max);
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A wide screenshot
+    check(
+        "a wide screenshot draws at the column width with its aspect kept",
+        wide_size.is_some_and(|(width, height)| {
+            (width - column_width).abs() < 2.0
+                && (height - width * 1440.0 / 2560.0).abs() < 1.5
+                && height <= 420.5
+        }) && wide_first == wide_size,
+        format!("wide size={wide_size:?} first={wide_first:?} column={column_width}"),
+    );
+    let dropped = page_contents(root);
     driver::call_host(
         &QString::from("dropImages"),
         &QString::from(json!([0, "", paths]).to_string().as_str()),
@@ -3209,24 +3265,17 @@ fn run_images(
     // A reference whose bytes are not stored: quiet missing note, no picture, and the
     // export later counts it missing. Hand-typed onto the token block (model row 4),
     // as a reference copied from another graph would arrive. A snapshot still in
-    // flight from the attach commands can rebuild the delegate under the typing and
-    // take the text with it, so type until it lands.
-    for _ in 0..3 {
-        driver::call_host(&QString::from("beginEdit"), &QString::from("[4, 999]"));
-        driver::settle();
-        if page_contents(root).iter().any(|text| text.contains("gone")) {
-            break;
-        }
-        driver::press_key(key::END, modifier::CTRL);
-        driver::type_text(&QString::from(format!(
-            " ![gone](asset:{})",
-            "0".repeat(64)
-        )));
-        driver::settle();
-        if page_contents(root).iter().any(|text| text.contains("gone")) {
-            break;
-        }
-    }
+    // flight from the attach commands may land under this typing; the shell preserves
+    // unsaved text across a rebuild, so one typing is enough.
+    driver::call_host(&QString::from("beginEdit"), &QString::from("[4, 999]"));
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from(format!(
+        " ![gone](asset:{})",
+        "0".repeat(64)
+    )));
+    driver::settle();
+    wait_until(|| page_contents(root).iter().any(|text| text.contains("gone")));
     wait_until(|| driver::visible(&QString::from("missingImage")));
     shot("34n-image-missing");
     // Covers add-block-images: block-images / An image is Markdown in the block text / Missing image
@@ -4907,7 +4956,7 @@ fn run_completion_code_and_dump(
         }),
         dump_state.to_string(),
     );
-    let dump_hit = driver::named_size(&QString::from("dumpCheckHit")).to_string();
+    let dump_hit = driver::named_size(&QString::from("dumpCheckHit"), 0).to_string();
     let dump_hit_ok = dump_hit.split_once('x').is_some_and(|(w, h)| {
         w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
     });
@@ -5736,7 +5785,7 @@ fn run_remote_work(
     let office_gone = !driver::visible(&QString::from("dayModeOffice"))
         && !driver::visible(&QString::from("dayModeRemote"));
     // Scenario: remote-work / The mode is set from the journal and the day page / No Office control is offered in the journal
-    let switch_size_off = driver::named_size(&QString::from("dayModeSwitch")).to_string();
+    let switch_size_off = driver::named_size(&QString::from("dayModeSwitch"), 0).to_string();
     let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
     shot("35a-switch-off-light");
     // A press on the Remote switch flips the day before the button comes up. Aim at the track's
@@ -5812,7 +5861,7 @@ fn run_remote_work(
     .to_string();
     let focus_name_on = driver::focus_name().to_string();
     let focus_switch_on = driver::focus_accessible(&QString::from("name")).to_string();
-    let switch_size_on = driver::named_size(&QString::from("dayModeSwitch")).to_string();
+    let switch_size_on = driver::named_size(&QString::from("dayModeSwitch"), 0).to_string();
     shot("35a2-focus-ring-on-light");
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();

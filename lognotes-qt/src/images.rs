@@ -29,7 +29,9 @@ pub struct Picture {
     /// Pixel size from the stored header, so the view can reserve the aspect box before loading.
     pub width: u32,
     pub height: u32,
-    /// Whether the bytes are in the store; false draws the missing-image note instead.
+    /// Whether the picture can draw: bytes in the store AND materialised to `source`.
+    /// False draws the missing-image note and keeps the alt in the text line, so a failed
+    /// materialise (full disk, read-only data dir) never swallows the word.
     pub stored: bool,
 }
 
@@ -62,13 +64,14 @@ impl ImageCache {
                 } else {
                     String::new()
                 };
+                let drawn = image.stored && !source.is_empty();
                 Picture {
                     hash: image.hash.clone(),
                     alt: image.name().to_string(),
                     source,
                     width: image.width.unwrap_or(0),
                     height: image.height.unwrap_or(0),
-                    stored: image.stored,
+                    stored: drawn,
                 }
             })
             .collect()
@@ -172,7 +175,6 @@ mod tests {
         path
     }
 
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A wide screenshot
     #[test]
     fn a_stored_image_materialises_beside_the_database_and_a_missing_one_does_not() {
         let dir = temp("materialise");
@@ -221,6 +223,32 @@ mod tests {
 
         let again = cache.for_block(&store, block);
         assert_eq!(again, pictures, "the same block serves the same files");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_materialise_reads_as_not_drawn_so_the_alt_stays_in_the_line() {
+        let dir = temp("materialise-fails");
+        // A file where the cache directory must be: create_dir_all and the write both fail.
+        fs::write(dir.join("cache"), b"not a directory").expect("a blocking file");
+        let mut store = Store::open_in_memory().expect("a store");
+        let page = store.ensure_page("Notes").expect("a page");
+        let block = store
+            .insert_block(page, None, "the dialog ")
+            .expect("a block");
+        store
+            .attach_image(block, 11, &png(7), "error dialog")
+            .expect("attach");
+
+        let mut cache = ImageCache::default();
+        cache.beside_database(&dir.join("lognotes.db"));
+        let pictures = cache.for_block(&store, block);
+        assert_eq!(pictures.len(), 1);
+        assert!(pictures[0].source.is_empty(), "nothing materialised");
+        assert!(
+            !pictures[0].stored,
+            "not drawn: the line keeps [error dialog] instead of losing the word"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

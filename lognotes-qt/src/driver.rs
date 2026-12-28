@@ -102,7 +102,7 @@ mod ffi {
         #[rust_name = "named_string"]
         fn lognotes_named_string(name: &QString, property: &QString) -> QString;
         #[rust_name = "named_size"]
-        fn lognotes_named_size(name: &QString) -> QString;
+        fn lognotes_named_size(name: &QString, index: i32) -> QString;
         #[rust_name = "named_bool"]
         fn lognotes_named_bool(name: &QString, property: &QString) -> bool;
         #[rust_name = "click_named_at_drag"]
