@@ -249,8 +249,14 @@ unchanged diagram, and the GUI thread never rasterises anything. That cache live
 directory because it is derived data: losing it costs a redraw. A block's images are materialised the
 same way from their BLOBs, with one deliberate difference: the cache is `cache/assets/` under the app
 data directory, beside the database, because work screenshots are not derived data to scatter in temp.
-It is still derived — deleting it costs a re-materialisation — and on startup, after the store sweeps
-orphaned assets, the worker prunes cache files whose asset is gone, before the first snapshot.
+It is still derived — deleting it costs a re-materialisation — and is bounded to about 200 MB
+(`CACHE_CAP_BYTES`). On startup, after the store sweeps orphaned assets and before the first snapshot,
+the worker removes cache files whose asset is gone, then a size pass removes files oldest-modified first
+until the cache fits. The same size pass runs after a snapshot materialised a new file, keeping files
+referenced by the visible preview or a pending snapshot payload so an unlinked file never vanishes under
+a reader; only files whose asset is still stored are candidates, so every removed file regenerates on
+demand. Removal is best effort (Windows may refuse a file still in use) and the orphan sweep's behaviour
+is unchanged.
 
 ## View behaviour worth knowing
 
@@ -759,12 +765,30 @@ the journal rather than showing an empty page that could recreate it.
 A word ("Settings") in the bar opens a page over the column, the way the results view does — a place you go
 and come back from, not a dialog. It shows the database path and the backups folder (both a path to read and
 a `file://` URL to hand to the system file manager), the backups there are with their sizes and what each
-one is for, "Back up now", restore, and Import/Export. A **REMOTE WORK** section shows the current quarter's
+one is for, "Back up now", restore, and Import/Export. **DATA** also shows two muted lines under the
+database path: `Images` with the stored image count and total BLOB bytes (`87 · 214 MB`, or just `0` when
+there are none, not `0 B`) and `Cache` with the `cache/assets/` size and the hint "Copies of images for
+preview; rebuilt when needed." **BACKUPS** shows a muted line under the retention explanation with the
+copy count and folder total in the same `sizeText` format as each row (`12 copies · 3.1 GB`), hidden when
+the list is empty; the count is the listed copies and the total measures every regular file in the backups
+folder, including leftovers, exactly as the ~4 GB ceiling does. The line under the BACKUPS heading
+explains that retention keeps seven daily copies and one weekly copy for each of the last three weeks
+(thirty days), seven manual copies and three of each safety kind, and that above four gigabytes only
+daily and weekly copies are removed, oldest first, while manual and safety copies are kept. Each row's
+kind label comes from the classified `CopyKind` (`daily`, `weekly`, `manual`, `pre-migration`,
+`pre-restore`), so weekly representatives read `weekly`. A **REMOTE WORK** section shows the current quarter's
 line — label, two-decimal share, and remote and office counts — and a `Remote work statistics`
 button opening the statistics page, where the quarter history lives. An **ABOUT** section at the bottom
 names the build
 (`LogNotes <version>` from `CARGO_PKG_VERSION`), the platform from `Qt.platform.os`, a one-line description
 and the MIT licence. The version is read from the build; QML never hardcodes a number.
+
+The storage figures are computed on the worker when Settings opens and refreshed after a manual backup or
+restore, so the window never blocks on the folder reads; while a read is pending the value shows `…`, and
+an unreadable folder or aggregate shows `unavailable` or nothing rather than a false zero. Bridge properties
+carry `-1` for an unavailable value: `image_count`/`image_bytes` from `Store::asset_usage`, `cache_bytes`
+from `cache/assets/`, and `backup_count`/`backup_bytes` from the backup folder (`backup::usage`, the same
+bytes `backup::folder_bytes` gives the ceiling).
 
 An **APPEARANCE** section at the top holds the theme and the note font. The Theme row names the active
 theme (built-in or custom) and its density, with `Change…` opening the filterable theme picker — rows

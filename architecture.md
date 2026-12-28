@@ -109,7 +109,13 @@ the one-local-file invariant — backup, restore, migration copy — holds uncha
 only at the export boundary (`assets/<hash>.<ext>`, the Logseq form). For the view, the worker materialises
 a cache file under the app data directory (`cache/assets/`, not the OS temp dir: work screenshots are not
 derived data to scatter) and hands over a `file://` URL, the diagram pattern with a deliberate address.
-Orphaned assets are swept on startup, never mid-session, so undoing a delete restores its images.
+Orphaned assets are swept on startup, never mid-session, so undoing a delete restores its images. The
+cache is bounded to about 200 MB: at startup and after materialising a new file, the oldest-modified
+cache files whose asset is still stored and that no visible preview or pending payload references are
+removed until the total fits, so every removed file regenerates on demand. Settings reports the stored
+image count and BLOB bytes, the cache size, and the backup count and total — the backup total measuring
+the same folder bytes the retention ceiling enforces — refreshed on the worker when Settings opens and
+after a backup or restore.
 
 **One background worker thread owns the connection.** The bridge marshals every command to it and hands
 the UI an immutable snapshot of rows. This keeps the GUI thread off the disk, and gives a single writer,
@@ -228,7 +234,12 @@ rather than rejected. Each version step commits with its `user_version`, and an 
 into `backups/` with `VACUUM INTO` before the first step; if the copy fails, the upgrade does not run.
 After a freshly written daily backup passes `quick_check`, open runs a plain `VACUUM` when the freelist
 holds more than one fifth of the file, before the first snapshot, so deletions return space to disk
-without a schema or `auto_vacuum` change.
+without a schema or `auto_vacuum` change. The backups folder beside the database holds daily, weekly,
+manual and safety copies: daily retention covers thirty days as seven individual daily copies plus the
+newest copy of each preceding three ISO weeks, and a ~4 GB folder ceiling counts every regular file in
+the folder and evicts only daily and weekly copies oldest first; manual and pre-migration/pre-restore
+copies keep their own count limits and are protected from the ceiling. A failed backup check freezes
+pruning across restarts until a later backup passes.
 Full-text search (FTS5) backs the plain-mention half of linked references; like the link table, it is an
 index over block text rather than data in its own right.
 

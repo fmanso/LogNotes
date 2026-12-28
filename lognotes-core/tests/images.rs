@@ -45,8 +45,11 @@ fn attaching_inserts_the_reference_and_stores_the_bytes_once() {
     let mut store = Store::open_in_memory().expect("a store");
     let (page, block) = block_with(&mut store, "the dialog ");
 
+    assert_eq!(store.asset_usage().expect("usage"), (0, 0));
+
+    let first = png(800, 600, 1);
     let hash = store
-        .attach_image(block, 11, &png(800, 600, 1), "error dialog")
+        .attach_image(block, 11, &first, "error dialog")
         .expect("attach");
     assert_eq!(
         content_of(&store, page, block),
@@ -67,6 +70,21 @@ fn attaching_inserts_the_reference_and_stores_the_bytes_once() {
     assert_eq!(store.block_images(block).expect("images").len(), 2);
     let asset = store.asset(&hash).expect("an asset").expect("stored");
     assert_eq!(asset.bytes, png(800, 600, 1));
+    assert_eq!(
+        store.asset_usage().expect("usage"),
+        (1, first.len() as u64),
+        "the duplicate is one asset and its BLOB bytes are counted once"
+    );
+
+    let second = png(640, 480, 9);
+    store
+        .attach_image(block, 0, &second, "second")
+        .expect("attach second");
+    assert_eq!(
+        store.asset_usage().expect("usage"),
+        (2, (first.len() + second.len()) as u64),
+        "two distinct assets sum both their BLOBs"
+    );
 }
 
 // Covers add-block-images: block-images / Only bounded raster images are stored / A renamed file is refused

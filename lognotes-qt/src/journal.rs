@@ -219,6 +219,15 @@ pub mod qobject {
         #[qproperty(QString, backup_path)]
         #[qproperty(QString, data_folder)]
         #[qproperty(QString, backup_folder)]
+        /// The stored image count and total BLOB bytes, the materialisation cache bytes, and the
+        /// backup copy count and total folder bytes. `-1` means unavailable, never zero.
+        #[qproperty(i64, image_count)]
+        #[qproperty(i64, image_bytes)]
+        #[qproperty(i64, cache_bytes)]
+        #[qproperty(i64, backup_count)]
+        #[qproperty(i64, backup_bytes)]
+        /// True while the settings storage figures are being recomputed off the GUI thread.
+        #[qproperty(bool, storage_loading)]
         type Journal = super::JournalRust;
 
         #[cxx_override]
@@ -755,6 +764,13 @@ pub struct JournalRust {
     backup_path: QString,
     data_folder: QString,
     backup_folder: QString,
+    /// Storage figures for Settings; `-1` is unavailable or not yet read.
+    image_count: i64,
+    image_bytes: i64,
+    cache_bytes: i64,
+    backup_count: i64,
+    backup_bytes: i64,
+    storage_loading: bool,
     /// Whether the loopback agent bridge has been started for this process.
     bridge_started: bool,
 }
@@ -1310,10 +1326,12 @@ impl qobject::Journal {
 
     fn open_settings(mut self: Pin<&mut Self>) {
         self.as_mut().fill_paths();
+        self.as_mut().set_storage_loading(true);
         self.as_mut().send_settings(SettingsAction::Refresh);
     }
 
     fn back_up_now(mut self: Pin<&mut Self>) {
+        self.as_mut().set_storage_loading(true);
         self.as_mut().send_settings(SettingsAction::BackUp);
     }
 
@@ -2156,12 +2174,30 @@ impl qobject::Journal {
     }
 
     /// Called on the GUI thread when a search answer arrives.
-    /// Answer the settings page: what happened, the backups there are now, and any check warning.
-    fn apply_settings(mut self: Pin<&mut Self>, note: String, backups: String, warning: String) {
+    /// Answer the settings page: what happened, the backups there are now, any check warning, and
+    /// the disk-use figures. Passing `-1` marks a value unavailable rather than zero.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_settings(
+        mut self: Pin<&mut Self>,
+        note: String,
+        backups: String,
+        warning: String,
+        image_count: i64,
+        image_bytes: i64,
+        cache_bytes: i64,
+        backup_count: i64,
+        backup_bytes: i64,
+    ) {
         self.as_mut().set_note(QString::from(note.as_str()));
         self.as_mut().set_backups(QString::from(backups.as_str()));
         self.as_mut()
             .set_backup_warning(QString::from(warning.as_str()));
+        self.as_mut().set_image_count(image_count);
+        self.as_mut().set_image_bytes(image_bytes);
+        self.as_mut().set_cache_bytes(cache_bytes);
+        self.as_mut().set_backup_count(backup_count);
+        self.as_mut().set_backup_bytes(backup_bytes);
+        self.as_mut().set_storage_loading(false);
     }
 
     /// The answer to a restore check: waiting for confirmation, or refused with a message.
@@ -2688,11 +2724,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 };
                 let (note, next) = apply_page_action(store, &mode, action);
 
-                let (backups, warning) = settings_state();
-                let queued = note.clone();
-                let _ = queue.clone().queue(move |journal: Pin<&mut Journal>| {
-                    journal.apply_settings(queued, backups, warning)
-                });
+                queue_settings(&queue, note, Some(&*store), None);
                 if let Some(next) = next {
                     let outcome = snapshot(
                         store,
@@ -2842,15 +2874,6 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                     } else {
                                         crate::diagnostics::error(&note);
                                     }
-                                    let (backups, warning) = settings_state();
-                                    let _ = queue.clone().queue(
-                                        move |mut journal: Pin<&mut Journal>| {
-                                            journal.as_mut().apply_settings(note, backups, warning);
-                                            journal
-                                                .as_mut()
-                                                .apply_restore_check(String::new(), String::new());
-                                        },
-                                    );
                                     if let Some(path) = DATABASE_PATH.get() {
                                         diagrams.images.beside_database(path);
                                         if let Some(opened) = store.as_ref() {
@@ -2863,6 +2886,12 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                         &mode,
                                         &mut diagrams,
                                         current_remote_calendar_offset,
+                                    );
+                                    queue_settings(
+                                        &queue,
+                                        note,
+                                        store.as_ref(),
+                                        Some((String::new(), String::new())),
                                     );
                                     deliver(queue, outcome);
                                 }
@@ -2887,19 +2916,13 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             crate::diagnostics::error(&note);
                             if store.is_some() {
                                 // The current store was never touched: say so where the user asked.
-                                let (backups, warning) = settings_state();
-                                let _ =
-                                    queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
-                                        journal.as_mut().apply_settings(note, backups, warning);
-                                        journal.as_mut().apply_restore_check(
-                                            if check_failed {
-                                                "failed".to_string()
-                                            } else {
-                                                String::new()
-                                            },
-                                            refusal,
-                                        );
-                                    });
+                                let state = if check_failed { "failed" } else { "" }.to_string();
+                                queue_settings(
+                                    &queue,
+                                    note,
+                                    store.as_ref(),
+                                    Some((state, refusal)),
+                                );
                             } else {
                                 deliver(queue, failed_outcome(note));
                             }
@@ -2973,10 +2996,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         (String::new(), false)
                     }
                 };
-                let (backups, warning) = settings_state();
-                let _ = queue.clone().queue(move |journal: Pin<&mut Journal>| {
-                    journal.apply_settings(note, backups, warning)
-                });
+                queue_settings(&queue, note, Some(&*store), None);
                 if reload {
                     let outcome = snapshot(
                         store,
@@ -3273,9 +3293,89 @@ fn backups_json() -> String {
     out
 }
 
-/// The backups list and the persistent check warning, computed together on the worker.
-fn settings_state() -> (String, String) {
-    (backups_json(), backup_warning_json())
+/// The disk-use figures for Settings, computed off the GUI thread. `None` means the value could not
+/// be read and must reach QML as unavailable (`-1`), never as zero.
+#[derive(Clone, Debug, PartialEq)]
+struct StorageUse {
+    image_count: Option<u64>,
+    image_bytes: Option<u64>,
+    cache_bytes: Option<u64>,
+    backup_count: Option<u64>,
+    backup_bytes: Option<u64>,
+}
+
+impl StorageUse {
+    fn qml_values(&self) -> (i64, i64, i64, i64, i64) {
+        let value =
+            |bytes: Option<u64>| bytes.map_or(-1, |bytes| i64::try_from(bytes).unwrap_or(i64::MAX));
+        (
+            value(self.image_count),
+            value(self.image_bytes),
+            value(self.cache_bytes),
+            value(self.backup_count),
+            value(self.backup_bytes),
+        )
+    }
+}
+
+/// Read the stored image aggregate, cache size, and backup count/total for a database folder.
+/// Kept separate from the global database path so the aggregates are unit-testable.
+fn storage_use(store: Option<&Store>, database: Option<&Path>) -> StorageUse {
+    let (image_count, image_bytes) = match store.map(Store::asset_usage) {
+        Some(Ok((count, bytes))) => (Some(count), Some(bytes)),
+        Some(Err(_)) | None => (None, None),
+    };
+    let cache_bytes = database.and_then(crate::images::cache_bytes);
+    let (backup_count, backup_bytes) = match database
+        .and_then(|database| crate::backup::usage(&crate::backup::directory(database)))
+    {
+        Some((count, bytes)) => (Some(count), Some(bytes)),
+        None => (None, None),
+    };
+    StorageUse {
+        image_count,
+        image_bytes,
+        cache_bytes,
+        backup_count,
+        backup_bytes,
+    }
+}
+
+/// The backups list, the persistent check warning, and the storage figures, computed together on
+/// the worker.
+fn settings_state(store: Option<&Store>) -> (String, String, StorageUse) {
+    let database = DATABASE_PATH.get().map(PathBuf::as_path);
+    (
+        backups_json(),
+        backup_warning_json(),
+        storage_use(store, database),
+    )
+}
+
+/// Queue the refreshed settings state onto the GUI thread, optionally with a restore-check state.
+fn queue_settings(
+    queue: &CxxQtThread<Journal>,
+    note: String,
+    store: Option<&Store>,
+    restore: Option<(String, String)>,
+) {
+    let (backups, warning, usage) = settings_state(store);
+    let (image_count, image_bytes, cache_bytes, backup_count, backup_bytes) = usage.qml_values();
+    let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
+        journal.as_mut().apply_settings(
+            note,
+            backups,
+            warning,
+            image_count,
+            image_bytes,
+            cache_bytes,
+            backup_count,
+            backup_bytes,
+        );
+        if let Some((state, error)) = restore {
+            journal.as_mut().apply_restore_check(state, error);
+        }
+    });
 }
 
 /// The failed-check warning as one JSON value: the copy that failed, the newest copy that has not
@@ -3713,6 +3813,24 @@ fn page_for(store: &mut Store, destination: &Destination) -> Result<i64, String>
 }
 
 fn snapshot(
+    store: &mut Store,
+    dates: &[String],
+    mode: &Mode,
+    diagrams: &mut WorkerArt,
+    calendar_offset: i32,
+) -> Outcome {
+    let outcome = build_snapshot(store, dates, mode, diagrams, calendar_offset);
+    let hashes: HashSet<String> = outcome
+        .images
+        .values()
+        .flatten()
+        .map(|picture| picture.hash.clone())
+        .collect();
+    diagrams.images.finish_snapshot(store, hashes);
+    outcome
+}
+
+fn build_snapshot(
     store: &mut Store,
     dates: &[String],
     mode: &Mode,
@@ -4848,6 +4966,83 @@ mod tests {
     fn restore_is_closed_until_start_grants_it() {
         let journal = JournalRust::default();
         assert!(!journal.can_restore);
+    }
+
+    #[test]
+    fn storage_use_counts_assets_cache_and_backups_and_marks_unreadable_as_unavailable() {
+        let dir = std::env::temp_dir().join(format!("lognotes-storage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let database = dir.join("lognotes.db");
+        let png = |tail: u8| {
+            let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+            bytes.extend_from_slice(&13u32.to_be_bytes());
+            bytes.extend_from_slice(b"IHDR");
+            bytes.extend_from_slice(&800u32.to_be_bytes());
+            bytes.extend_from_slice(&600u32.to_be_bytes());
+            bytes.extend_from_slice(&[8, 2, 0, 0, 0, tail]);
+            bytes
+        };
+
+        let mut store = Store::open_in_memory().expect("a store");
+        let page = store.ensure_page("Notes").expect("a page");
+        let block = store.insert_block(page, None, "").expect("a block");
+        let first = png(1);
+        let second = png(2);
+        store
+            .attach_image(block, 0, &second, "second")
+            .expect("attach");
+        store
+            .attach_image(block, 0, &first, "first")
+            .expect("attach");
+        let asset_bytes = (first.len() + second.len()) as u64;
+        assert_eq!(store.asset_usage().expect("asset usage"), (2, asset_bytes));
+
+        let assets = dir.join("cache").join("assets");
+        std::fs::create_dir_all(&assets).expect("the cache folder");
+        std::fs::write(assets.join("one.png"), vec![0u8; 40]).expect("a cache file");
+        std::fs::write(assets.join("two.png"), vec![0u8; 25]).expect("a cache file");
+        let backups = crate::backup::directory(&database);
+        std::fs::create_dir_all(&backups).expect("the backups folder");
+        std::fs::write(backups.join("lognotes-2026-12-01.db"), vec![0u8; 100]).expect("a copy");
+        std::fs::write(backups.join("lognotes-2026-12-02.db.tmp"), vec![0u8; 30])
+            .expect("a leftover");
+
+        let usage = storage_use(Some(&store), Some(&database));
+        assert_eq!(usage.image_count, Some(2));
+        assert_eq!(usage.image_bytes, Some(asset_bytes));
+        assert_eq!(usage.cache_bytes, Some(65));
+        assert_eq!(usage.backup_count, Some(1));
+        assert_eq!(
+            usage.backup_bytes,
+            Some(crate::backup::folder_bytes(&backups)),
+            "the backup total is the same byte measure the ceiling evaluates"
+        );
+        assert_eq!(usage.backup_bytes, Some(130));
+        assert_eq!(usage.qml_values(), (2, asset_bytes as i64, 65, 1, 130));
+
+        let broken = dir.join("broken");
+        std::fs::create_dir_all(broken.join("cache")).expect("a cache parent");
+        std::fs::write(broken.join("cache").join("assets"), b"x").expect("a blocking file");
+        std::fs::write(broken.join("backups"), b"x").expect("a blocking file");
+        let unavailable = storage_use(Some(&store), Some(&broken.join("lognotes.db")));
+        assert_eq!(unavailable.cache_bytes, None);
+        assert_eq!(unavailable.backup_count, None);
+        assert_eq!(unavailable.backup_bytes, None);
+        let values = unavailable.qml_values();
+        assert_eq!((values.0, values.1), (2, asset_bytes as i64));
+        assert_eq!((values.2, values.3, values.4), (-1, -1, -1));
+
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).expect("an empty folder");
+        let empty_usage = storage_use(None, Some(&empty.join("lognotes.db")));
+        assert_eq!(empty_usage.cache_bytes, Some(0));
+        assert_eq!(empty_usage.backup_count, Some(0));
+        assert_eq!(empty_usage.backup_bytes, Some(0));
+        assert_eq!(empty_usage.image_count, None);
+        assert_eq!(empty_usage.qml_values().0, -1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // Scenario: app-lifecycle / One running instance per data folder / Second launch

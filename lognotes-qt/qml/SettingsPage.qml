@@ -37,6 +37,44 @@ Rectangle {
                                               - settingsScroll.height)
     }
 
+    // Storage figures are read off the GUI thread. While a read is pending show an ellipsis, never
+    // a temporary zero; an unreadable value is "unavailable", never 0 B.
+    function storageSize(bytes) {
+        if (journal.storage_loading) {
+            return "\u2026"
+        }
+        if (bytes < 0) {
+            return qsTr("unavailable")
+        }
+        return host.sizeText(bytes)
+    }
+
+    function imagesStorageText() {
+        if (journal.storage_loading) {
+            return "\u2026"
+        }
+        if (journal.image_count < 0 || journal.image_bytes < 0) {
+            return qsTr("unavailable")
+        }
+        if (journal.image_count === 0) {
+            return "0"
+        }
+        return journal.image_count + " \u00b7 " + host.sizeText(journal.image_bytes)
+    }
+
+    function backupsStorageText() {
+        if (journal.storage_loading) {
+            return "\u2026"
+        }
+        if (journal.backup_count < 0 || journal.backup_bytes < 0) {
+            return qsTr("unavailable")
+        }
+        const copies = journal.backup_count === 1
+                       ? qsTr("%1 copy").arg(journal.backup_count)
+                       : qsTr("%1 copies").arg(journal.backup_count)
+        return copies + " \u00b7 " + host.sizeText(journal.backup_bytes)
+    }
+
     // ---- the theme editor (sub-view) ------------------------------------------------------
     property bool themeEditorOpen: false
     property bool themeEditorIsNew: true
@@ -534,6 +572,61 @@ function saveEditor() {
                         onClicked: Qt.openUrlExternally(journal.data_folder)
                     }
                 }
+
+                Item {
+                    width: parent.width
+                    height: imagesUsageLabel.implicitHeight
+
+                    Label {
+                        id: imagesUsageLabel
+                        objectName: "imagesUsageLabel"
+                        anchors.left: parent.left
+                        text: qsTr("Images")
+                        color: theme.textMuted
+                        font.pixelSize: theme.scaled(12)
+                    }
+
+                    Label {
+                        objectName: "imagesUsage"
+                        anchors.right: parent.right
+                        text: settingsPage.imagesStorageText()
+                        color: theme.textMuted
+                        font.pixelSize: theme.scaled(12)
+                        horizontalAlignment: Text.AlignRight
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: cacheUsageLabel.implicitHeight
+
+                    Label {
+                        id: cacheUsageLabel
+                        objectName: "cacheUsageLabel"
+                        anchors.left: parent.left
+                        text: qsTr("Cache")
+                        color: theme.textMuted
+                        font.pixelSize: theme.scaled(12)
+                    }
+
+                    Label {
+                        objectName: "cacheUsage"
+                        anchors.right: parent.right
+                        text: settingsPage.storageSize(journal.cache_bytes)
+                        color: theme.textMuted
+                        font.pixelSize: theme.scaled(12)
+                        horizontalAlignment: Text.AlignRight
+                    }
+                }
+
+                Label {
+                    objectName: "cacheHint"
+                    width: parent.width
+                    text: qsTr("Copies of images for preview; rebuilt when needed.")
+                    color: theme.textFaint
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
             }
 
             Rectangle { width: parent.width; height: 1; color: theme.rule }
@@ -596,6 +689,15 @@ function saveEditor() {
                     font.pixelSize: theme.scaled(10)
                     font.letterSpacing: 1.2
                     font.bold: true
+                }
+
+                Label {
+                    objectName: "backupRetentionHint"
+                    width: parent.width
+                    text: qsTr("Keeps 7 daily copies and 1 weekly copy for each of the last 3 weeks (30 days), 7 manual copies, and 3 of each safety copy. Above 4 GB, only daily and weekly copies are removed, oldest first; manual and safety copies are kept.")
+                    color: theme.textFaint
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
                 }
 
                 Rectangle {
@@ -706,6 +808,15 @@ function saveEditor() {
                         text: qsTr("Back up now")
                         onClicked: journal.back_up_now()
                     }
+                }
+
+                Label {
+                    objectName: "backupUsage"
+                    visible: backupList.count > 0
+                    width: parent.width
+                    text: settingsPage.backupsStorageText()
+                    color: theme.textMuted
+                    font.pixelSize: theme.scaled(12)
                 }
 
                 Label {
