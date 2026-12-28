@@ -43,7 +43,8 @@ impl CardBlock {
     }
 }
 
-/// Render a block's text to the HTML a card shows, with the app's colours.
+/// Render a block's text to the HTML a card shows, with the app's colours. An image reference shows
+/// its alt text in brackets: a card has no image column under it.
 pub fn card_html(content: &str, ink: &markdown::Ink<'_>) -> String {
-    markdown::to_html_block(content, ink)
+    markdown::to_html_card(content, ink)
 }

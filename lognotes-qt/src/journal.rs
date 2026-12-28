@@ -1707,7 +1707,10 @@ impl qobject::Journal {
 
     fn raw_position(self: Pin<&mut Self>, text: &QString, shown: i32) -> i32 {
         let text = text.to_string();
-        markdown::raw_position(&text, shown.max(0) as usize) as i32
+        // Ticket 2 wires the real stored predicate through the row; until
+        // then no image is omitted, so rendering and click mapping agree
+        // that every reference shows its alt.
+        markdown::raw_position(&text, shown.max(0) as usize, &|_| false) as i32
     }
 
     fn link_at(self: Pin<&mut Self>, text: &QString, position: i32) -> QString {
@@ -3516,7 +3519,7 @@ fn day_rows(
             depth: block.depth,
             // A block is shown as this until it is clicked, so it keeps its line breaks — a fence has to
             // still read as a block of code.
-            html: markdown::to_html_block(&block.content, &colours),
+            html: markdown::to_html_block(&block.content, &colours, &|_| false),
             text: block.content.clone(),
             marker: block.marker,
             scheduled: block.scheduled_date.clone(),

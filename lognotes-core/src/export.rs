@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::asset::{self, ImageInfo};
 use crate::error::{Error, Result};
+use crate::markdown::{self, ImageTarget};
 use crate::model::{DayMode, Marker, PageKind};
 use crate::store::Store;
 
@@ -19,6 +21,11 @@ pub struct Moved {
     pub pages: usize,
     pub days: usize,
     pub blocks: usize,
+    /// Distinct images written to (or read from) the folder's `assets/`.
+    pub images: usize,
+    /// Image references whose file was not there to move: a dangling reference on export, a missing
+    /// or refused file on import. Counted per reference, and never fatal.
+    pub images_missing: usize,
 }
 
 /// How an import treats the graph it is entering.
@@ -42,65 +49,139 @@ pub(crate) struct ParsedPage {
     /// The journal day's saved mode as the file's first line carries it; `None` (no saved mode) when
     /// the file carries no `remote-work::` line.
     pub(crate) mode: Option<DayMode>,
+    /// Images read from the folder's `assets/` for this page, validated and ready to store.
+    pub(crate) assets: Vec<(ImageInfo, Vec<u8>)>,
+    /// References to asset files that were missing or refused; their text is kept as written.
+    pub(crate) images_missing: usize,
 }
 
-/// Write every page and every written day as Markdown under `directory`.
+/// Write every page and every written day as Markdown under `directory`. Images a block references
+/// are written once each under `assets/<hash>.<ext>` and the reference is rewritten to
+/// `../assets/<hash>.<ext>`, the shape Logseq reads; a reference whose bytes are not stored is
+/// written unchanged and counted missing. Unreferenced assets are not written.
 pub fn export_markdown(store: &Store, directory: &Path) -> Result<Moved> {
     let pages_dir = directory.join("pages");
     let journals_dir = directory.join("journals");
     let boards_dir = directory.join("boards");
+    let assets_dir = directory.join("assets");
     for dir in [&pages_dir, &journals_dir, &boards_dir] {
         fs::create_dir_all(dir).map_err(|error| Error::Backup(error.to_string()))?;
     }
 
     let mut moved = Moved::default();
 
+    // Gather everything first, so the images can be resolved before any file is written.
+    let mut named: Vec<(String, Vec<crate::BlockRow>, Option<String>)> = Vec::new();
     for page in store.pages()? {
         if page.kind != PageKind::Page {
             continue;
         }
         let blocks = store.page_blocks(page.id)?;
-        let board = store.board_of_page(page.id)?;
-        let text = render_page(&blocks, board.is_some(), None, false);
-        let path = pages_dir.join(format!("{}.md", file_name(&page.name)));
-        fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
-        if let Some(board) = board {
-            let path = boards_dir.join(format!("{}.excalidraw", file_name(&page.name)));
-            fs::write(&path, board.document).map_err(|error| Error::Backup(error.to_string()))?;
-        }
-        moved.pages += 1;
+        let document = store.board_of_page(page.id)?.map(|board| board.document);
         moved.blocks += blocks.len();
+        named.push((page.name, blocks, document));
     }
 
-    // Every written day, plus every day carrying a mode — a planned day nobody has written yet still
-    // exports, as a property-only file, or the plan would not survive the folder. Whether a mode
-    // reads as done or planned is decided against the export day, once, here.
     let today = chrono::Local::now()
         .date_naive()
         .format("%Y-%m-%d")
         .to_string();
-    let mut pages: BTreeMap<String, i64> = BTreeMap::new();
+    let mut journal_pages: BTreeMap<String, i64> = BTreeMap::new();
     for page in store.journal_pages()? {
         if let Some(date) = page.journal_date {
-            pages.insert(date, page.id);
+            journal_pages.insert(date, page.id);
         }
     }
     let modes = store.journal_day_modes()?;
-    let dates: BTreeSet<String> = pages.keys().chain(modes.keys()).cloned().collect();
+    let dates: BTreeSet<String> = journal_pages.keys().chain(modes.keys()).cloned().collect();
+    let mut days: Vec<(String, Vec<crate::BlockRow>, Option<DayMode>)> = Vec::new();
     for date in &dates {
-        let blocks = match pages.get(date) {
+        let blocks = match journal_pages.get(date) {
             Some(page_id) => store.page_blocks(*page_id)?,
             None => Vec::new(),
         };
-        let mode = modes.get(date).copied();
-        let text = render_page(&blocks, false, mode, date.as_str() > today.as_str());
+        moved.blocks += blocks.len();
+        days.push((date.clone(), blocks, modes.get(date).copied()));
+    }
+
+    // Resolve every referenced image once: stored bytes go to assets/, a dangling reference is
+    // counted per occurrence and left as written.
+    let mut extensions: BTreeMap<String, &'static str> = BTreeMap::new();
+    for blocks in named
+        .iter()
+        .map(|(_, blocks, _)| blocks)
+        .chain(days.iter().map(|(_, blocks, _)| blocks))
+    {
+        for block in blocks {
+            for image in markdown::scan(&block.content).images {
+                let ImageTarget::Asset(hash) = image.target else {
+                    continue;
+                };
+                if extensions.contains_key(&hash) {
+                    continue;
+                }
+                match store.asset(&hash)? {
+                    Some(asset) => {
+                        fs::create_dir_all(&assets_dir)
+                            .map_err(|error| Error::Backup(error.to_string()))?;
+                        let path = assets_dir.join(format!("{}.{}", hash, asset.extension()));
+                        fs::write(&path, &asset.bytes)
+                            .map_err(|error| Error::Backup(error.to_string()))?;
+                        extensions.insert(hash, asset.extension());
+                        moved.images += 1;
+                    }
+                    None => moved.images_missing += 1,
+                }
+            }
+        }
+    }
+
+    for (name, blocks, document) in &named {
+        let text = render_page(blocks, document.is_some(), None, false, &extensions);
+        let path = pages_dir.join(format!("{}.md", file_name(name)));
+        fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
+        if let Some(document) = document {
+            let path = boards_dir.join(format!("{}.excalidraw", file_name(name)));
+            fs::write(&path, document).map_err(|error| Error::Backup(error.to_string()))?;
+        }
+        moved.pages += 1;
+    }
+
+    for (date, blocks, mode) in &days {
+        let text = render_page(
+            blocks,
+            false,
+            *mode,
+            date.as_str() > today.as_str(),
+            &extensions,
+        );
         let path = journals_dir.join(format!("{}.md", date.replace('-', "_")));
         fs::write(&path, text).map_err(|error| Error::Backup(error.to_string()))?;
         moved.days += 1;
-        moved.blocks += blocks.len();
     }
 
     Ok(moved)
+}
+
+/// A block's text as the folder spells it: stored image references point into `../assets/`, and
+/// everything else — a dangling reference included — is written exactly as typed.
+fn exported_text(content: &str, extensions: &BTreeMap<String, &'static str>) -> String {
+    let scan = markdown::scan(content);
+    let mut out = String::with_capacity(content.len());
+    let mut cursor = 0;
+    for image in &scan.images {
+        let ImageTarget::Asset(hash) = &image.target else {
+            continue;
+        };
+        let Some(extension) = extensions.get(hash) else {
+            continue;
+        };
+        out.push_str(&content[cursor..image.start]);
+        out.push_str(&format!("![{}](../assets/{hash}.{extension})", image.alt));
+        cursor = image.end;
+    }
+    out.push_str(&content[cursor..]);
+    out
 }
 
 /// Read a Logseq 0.x folder — `journals/` and `pages/` of nested bullets — into the store.
@@ -119,13 +200,17 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             continue;
         };
         let text = read(&file)?;
+        let mut bullets = parse(&text);
+        let (assets, images_missing) = read_images(directory, &mut bullets);
         pages.push(ParsedPage {
             name: date.clone(),
             journal_date: Some(date),
-            bullets: parse(&text),
+            bullets,
             board: false,
             document: None,
             mode: leading_day_mode(&text),
+            assets,
+            images_missing,
         });
     }
 
@@ -142,7 +227,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
         }
         let text = read(&file)?;
         let board = has_board_marker(&text);
-        let bullets = parse(&text);
+        let mut bullets = parse(&text);
         if board && !bullets.is_empty() {
             let relative = folder_relative(directory, &file);
             return Err(Error::BlockOnBoard(format!(
@@ -157,6 +242,7 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
         } else {
             None
         };
+        let (assets, images_missing) = read_images(directory, &mut bullets);
         pages.push(ParsedPage {
             name,
             journal_date: None,
@@ -164,10 +250,88 @@ pub(crate) fn read_folder(directory: &Path) -> Result<Vec<ParsedPage>> {
             board,
             document,
             mode: None,
+            assets,
+            images_missing,
         });
     }
 
     Ok(pages)
+}
+
+/// Resolve a page's `../assets/<file>` references (and the `./assets/`, `assets/` spellings) against
+/// the folder: a file that validates is rewritten to `asset:<hash>` and returned for storing, with
+/// the same validation a paste gets. A missing or refused file keeps its original text and is
+/// counted — one bad image never fails the folder.
+fn read_images(directory: &Path, bullets: &mut [Bullet]) -> (Vec<(ImageInfo, Vec<u8>)>, usize) {
+    let mut assets: BTreeMap<String, (ImageInfo, Vec<u8>)> = BTreeMap::new();
+    let mut missing = 0;
+    for bullet in bullets.iter_mut() {
+        let scan = markdown::scan(&bullet.content);
+        // Rewrite from the end, so earlier ranges stay valid.
+        for image in scan.images.iter().rev() {
+            let ImageTarget::File(target) = &image.target else {
+                continue;
+            };
+            // A `File` target is an `assets/` spelling by construction, so a name that does not
+            // resolve to one flat file in `assets/` is a refused reference: counted, text kept.
+            let Some(file) = asset_file_name(target) else {
+                missing += 1;
+                continue;
+            };
+            let read = fs::read(directory.join("assets").join(&file))
+                .ok()
+                .and_then(|bytes| asset::validate_image(&bytes).ok().map(|info| (info, bytes)));
+            match read {
+                Some((info, bytes)) => {
+                    let reference = format!("![{}](asset:{})", image.alt, info.hash);
+                    bullet
+                        .content
+                        .replace_range(image.start..image.end, &reference);
+                    assets.entry(info.hash.clone()).or_insert((info, bytes));
+                }
+                None => missing += 1,
+            }
+        }
+    }
+    (assets.into_values().collect(), missing)
+}
+
+/// The file an asset reference names, when it is one of the folder spellings: `../assets/<file>`,
+/// `./assets/<file>`, or `assets/<file>`. The name is percent-decoded first — `%20`-style escapes
+/// Logseq writes are undone — and then refused if what is left is not one flat file name: decoding
+/// after taking the final component would let `..%2F..%2Fsecret.png` decode into a path that walks
+/// out of `assets/` (with `%5C` doing the same on Windows).
+fn asset_file_name(target: &str) -> Option<String> {
+    let rest = target
+        .strip_prefix("../assets/")
+        .or_else(|| target.strip_prefix("./assets/"))
+        .or_else(|| target.strip_prefix("assets/"))?;
+    let name = percent_decode(rest);
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return None;
+    }
+    Some(name)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && let (Some(high), Some(low)) = (
+                (bytes.get(index + 1)).and_then(|byte| (*byte as char).to_digit(16)),
+                (bytes.get(index + 2)).and_then(|byte| (*byte as char).to_digit(16)),
+            )
+        {
+            out.push((high * 16 + low) as u8);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A board's canvas file. A marked page without one opens empty; an unreadable or invalid file stops
@@ -247,6 +411,7 @@ fn render_page(
     board: bool,
     mode: Option<DayMode>,
     planned: bool,
+    extensions: &BTreeMap<String, &'static str>,
 ) -> String {
     let mut out = String::new();
     if board {
@@ -260,7 +425,8 @@ fn render_page(
     for block in blocks {
         let indent = "  ".repeat(block.depth as usize);
         let marker = block.marker.map(Marker::label).unwrap_or("");
-        let mut lines = block.content.split('\n');
+        let content = exported_text(&block.content, extensions);
+        let mut lines = content.split('\n');
 
         let first = lines.next().unwrap_or("");
         out.push_str(&indent);
@@ -487,7 +653,7 @@ mod tests {
             },
         ];
 
-        let text = render_page(&blocks, false, None, false);
+        let text = render_page(&blocks, false, None, false, &BTreeMap::new());
 
         assert_eq!(
             text,
@@ -509,7 +675,7 @@ mod tests {
             child_count: 0,
         }];
 
-        let text = render_page(&blocks, false, None, false);
+        let text = render_page(&blocks, false, None, false, &BTreeMap::new());
         let read_back = parse(&text);
 
         assert_eq!(read_back.len(), 1, "one bullet, not four");
@@ -540,6 +706,34 @@ mod tests {
             bullets.iter().map(|b| b.depth).collect::<Vec<_>>(),
             [0, 1, 2]
         );
+    }
+
+    #[test]
+    fn an_asset_name_cannot_walk_out_of_assets() {
+        assert_eq!(
+            asset_file_name("../assets/shot.png").as_deref(),
+            Some("shot.png")
+        );
+        assert_eq!(
+            asset_file_name("./assets/my%20shot.png").as_deref(),
+            Some("my shot.png"),
+            "escapes Logseq writes are undone"
+        );
+        assert_eq!(
+            asset_file_name("assets/shot.png").as_deref(),
+            Some("shot.png")
+        );
+        for target in [
+            "../assets/..%2F..%2Fsecret.png",
+            "../assets/..%5C..%5Csecret.png",
+            "../assets/%2E%2E%2Fsecret.png",
+            "../assets/sub/shot.png",
+            "../assets/..",
+            "../assets/",
+            "../images/shot.png",
+        ] {
+            assert_eq!(asset_file_name(target), None, "{target} is refused");
+        }
     }
 
     // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A date file name
