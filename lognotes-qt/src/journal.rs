@@ -4968,6 +4968,8 @@ mod tests {
         assert!(!journal.can_restore);
     }
 
+    // Scenario: note-storage / Settings shows storage use / Totals match what the ceiling measures
+    // Scenario: note-storage / Settings shows storage use / Refreshes do not block the window
     #[test]
     fn storage_use_counts_assets_cache_and_backups_and_marks_unreadable_as_unavailable() {
         let dir = std::env::temp_dir().join(format!("lognotes-storage-{}", std::process::id()));

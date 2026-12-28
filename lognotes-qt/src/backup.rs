@@ -728,7 +728,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    // Scenario: note-storage / Backup retention is per kind / Weekly representatives survive missed days
     #[test]
     fn a_weekly_representative_survives_missed_days() {
         let dir = temp_dir("lognotes-backup-sparse-weeks");
@@ -778,7 +778,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    // Scenario: note-storage / Backup retention is per kind / Byte ceiling prunes oldest daily first
     #[test]
     fn the_byte_ceiling_removes_oldest_daily_first_and_keeps_the_newest() {
         let dir = temp_dir("lognotes-backup-ceiling");
@@ -813,7 +813,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    // Scenario: note-storage / Backup retention is per kind / Leftover temporary files count toward the ceiling
     #[test]
     fn leftover_temporary_files_count_toward_the_ceiling() {
         let dir = temp_dir("lognotes-backup-leftovers");
@@ -838,6 +838,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / Settings shows storage use / Totals match what the ceiling measures
     #[test]
     fn settings_usage_counts_copies_and_matches_the_ceiling_measure() {
         let dir = temp_dir("lognotes-backup-usage");
@@ -870,7 +871,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    // Scenario: note-storage / Backup retention is per kind / A copy that cannot be removed is reported
     #[test]
     fn a_failed_removal_is_reported_and_pruning_continues() {
         let dir = temp_dir("lognotes-backup-failed-removal");
@@ -897,7 +898,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    // Scenario: note-storage / Backup retention is per kind / A copy that cannot be removed is reported
     #[test]
     fn a_failed_age_tier_removal_is_reported_and_others_are_removed() {
         let dir = temp_dir("lognotes-backup-failed-age-tier");
@@ -971,8 +972,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Scenario: note-storage / Backup retention is per kind / Manual retention is independent
-    // Scenario: note-storage / Backup retention is per kind / Safety retention
+    // Scenario: note-storage / Backup retention is per kind / Manual and safety copies are protected from the ceiling
     #[test]
     fn manual_and_safety_copies_are_protected_from_the_ceiling() {
         let dir = temp_dir("lognotes-backup-protected");
@@ -1039,6 +1039,7 @@ mod tests {
         assert_eq!(kind_of("lognotes-2026-11-02.txt"), None);
     }
 
+    // Scenario: note-storage / Backup rows show their kind and state / Weekly copies carry their kind
     #[test]
     fn copy_labels_come_from_the_kind() {
         assert_eq!(CopyKind::Daily.label(), "daily");
@@ -1144,6 +1145,7 @@ mod tests {
     }
 
     // Scenario: note-storage / A backup write never destroys the previous copy / Successful backup
+    // Scenario: note-storage / Backups are verified before they are trusted / Daily backup passes its check
     #[test]
     fn a_daily_copy_that_passes_quick_check_prunes_normally_and_clears_a_marker() {
         let dir = temp_dir("lognotes-check-pass");
@@ -1163,9 +1165,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Covers delta: note-storage / Backups are verified before they are trusted / Daily backup passes its check
-    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / Daily backup fails its check
-    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / The freeze survives a restart
+    // Scenario: note-storage / A failed backup check freezes pruning across restarts / Daily backup fails its check
+    // Scenario: note-storage / A failed backup check freezes pruning across restarts / The freeze survives a restart
     #[test]
     fn a_failed_daily_check_freezes_pruning_across_a_fresh_prune() {
         let dir = temp_dir("lognotes-check-freeze");
@@ -1235,8 +1236,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
-    // Covers delta: note-storage / Backup rows show their kind and state / A copy that failed its check is marked
+    // Scenario: note-storage / Backups are verified before they are trusted / Daily backup passes its check
+    // Scenario: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
+    // Scenario: note-storage / Backup rows show their kind and state / A copy that failed its check is marked
     #[test]
     fn a_later_passing_daily_copy_lifts_the_freeze_and_keeps_the_failed_copy_listed() {
         let dir = temp_dir("lognotes-check-lift");
@@ -1273,7 +1275,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
+    // Scenario: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
     #[test]
     fn an_unchecked_daily_copy_does_not_clear_the_freeze() {
         let dir = temp_dir("lognotes-check-unchecked");
@@ -1302,7 +1304,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
+    // Scenario: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
     #[test]
     fn a_passing_fresh_backup_lifts_the_freeze() {
         let dir = temp_dir("lognotes-check-now");
@@ -1363,7 +1365,8 @@ mod tests {
     }
 
     // Scenario: note-storage / A backup can be restored from the app / Restore fails
-    // Covers delta: note-storage / Backups are verified before they are trusted / Restore of a corrupt backup
+    // Scenario: note-storage / Backups are verified before they are trusted / Restore checks before touching live files
+    // Scenario: note-storage / Backups are verified before they are trusted / Restore of a corrupt backup
     #[test]
     fn a_restore_refuses_a_corrupt_copy_and_leaves_live_files_untouched() {
         let dir = temp_dir("lognotes-check-restore");
@@ -1449,7 +1452,7 @@ mod tests {
         (dir, database, store)
     }
 
-    // Covers delta: note-storage / The database file shrinks after deletions / Deleting many assets shrinks the file after restart
+    // Scenario: note-storage / The database file shrinks after deletions / Deleting many assets shrinks the file after restart
     #[test]
     fn a_verified_daily_backup_vacuums_the_live_file() {
         let (dir, database, mut store) = bloated_store("lognotes-vacuum-verified");
@@ -1472,7 +1475,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Covers delta: note-storage / The database file shrinks after deletions / No vacuum after a failed backup
+    // Scenario: note-storage / The database file shrinks after deletions / No vacuum after a failed backup
     #[test]
     fn no_vacuum_when_the_backup_was_not_written() {
         let (dir, database, mut store) = bloated_store("lognotes-vacuum-no-backup");
@@ -1496,7 +1499,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Covers delta: note-storage / The database file shrinks after deletions / No vacuum after a failed backup
+    // Scenario: note-storage / The database file shrinks after deletions / No vacuum after a failed backup
     #[test]
     fn no_vacuum_when_the_backup_is_unverified_or_frozen() {
         let (dir, database, mut store) = bloated_store("lognotes-vacuum-unverified");
