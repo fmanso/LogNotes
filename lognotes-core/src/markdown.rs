@@ -4,6 +4,7 @@
 //! hold, what a block at rest should render, and which fences a diagram is drawn from. Keeping that in one place is what stops the link table and the styling from disagreeing
 //! about what counts as a link or what sits inside code.
 
+use crate::asset;
 use crate::code;
 
 /// What a run of block text should look like.
@@ -26,6 +27,9 @@ impl Style {
     pub const HEADING: Style = Style(1 << 5);
     /// The visible part of a page link, a tag, or a markdown link's label.
     pub const LINK: Style = Style(1 << 6);
+    /// The alt text of an image reference. The reference's marks are DIM like any syntax; the alt is
+    /// what a summary row shows in brackets, and what a block at rest hides behind the drawn image.
+    pub const IMAGE: Style = Style(1 << 7);
 
     pub fn is_empty(self) -> bool {
         self.0 == 0
@@ -84,13 +88,79 @@ pub struct Fence {
     pub close_start: Option<usize>,
 }
 
+/// What an image reference points at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageTarget {
+    /// `asset:<sha256>` — bytes stored in the database, named by their hash.
+    Asset(String),
+    /// An `http(s)` URL. Rendered as its alt text; the app fetches nothing.
+    Remote(String),
+    /// Anything else, as an imported folder spells it: `../assets/<file>` and its kin.
+    File(String),
+}
+
+/// One image reference in a block: `![alt](target)`, with the byte range it occupies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageRef {
+    pub alt: String,
+    pub target: ImageTarget,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl ImageRef {
+    /// The name wherever a name is needed: the alt text, or "Image" when there is none.
+    pub fn name(&self) -> &str {
+        if self.alt.trim().is_empty() {
+            "Image"
+        } else {
+            &self.alt
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scan {
     /// Non-overlapping, in document order.
     pub spans: Vec<Span>,
     /// Every link and tag in the text, in order, one entry per occurrence.
     pub links: Vec<LinkRef>,
+    /// Every image reference in the text, in order, one entry per occurrence.
+    pub images: Vec<ImageRef>,
     pub fences: Vec<Fence>,
+}
+
+/// Alt text as it may be inserted: `[`, `]`, and newlines become spaces, so a file name can never
+/// break the reference it lands in.
+pub fn sanitise_alt(alt: &str) -> String {
+    alt.chars()
+        .map(|character| match character {
+            '[' | ']' | '\n' | '\r' => ' ',
+            other => other,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// The searchable projection of a block's text: the text itself, with every image reference replaced
+/// by its alt text. The hash inside a reference is an address, not words, and must never be found by
+/// searching; the alt text is words and must. Everything else stays exactly as typed, as it was when
+/// the index read the raw content.
+pub fn searchable_text(text: &str) -> String {
+    let scan = scan(text);
+    if scan.images.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for image in &scan.images {
+        out.push_str(&text[cursor..image.start]);
+        out.push_str(&image.alt);
+        cursor = image.end;
+    }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 /// How deep emphasis may nest before the rest of the text is taken as plain.
@@ -187,7 +257,9 @@ pub fn raw_position(text: &str, rendered: usize) -> usize {
 
         let piece = &text[span.start..span.end];
         let length = piece.encode_utf16().count();
-        if !span.style.contains(Style::DIM) {
+        // Syntax marks and an image's alt are both absent from the shown text: the drawn image
+        // below the line is the reference's representation there.
+        if !span.style.contains(Style::DIM) && !span.style.contains(Style::IMAGE) {
             if shown + length > rendered {
                 return raw + prefix_utf16(piece, rendered - shown);
             }
@@ -341,6 +413,14 @@ pub fn to_html(text: &str, colours: &Ink) -> String {
     render(text, false, Some(colours), None)
 }
 
+/// How a rendering treats an image reference: a block at rest omits it (the drawn image below the
+/// line represents it), while a one-line summary or a board card shows the alt text in brackets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImageMode {
+    Omit,
+    Bracket,
+}
+
 /// The colours the rendered HTML uses: a fence's tokens, and links. Passed in rather than owned here —
 /// this module knows what a token *is*, the view knows what colour it should be, and Qt's rich text takes
 /// colours inline only.
@@ -361,6 +441,12 @@ pub fn to_html_block(text: &str, colours: &Ink) -> String {
     render(text, true, Some(colours), None)
 }
 
+/// The block rendering for a board card: line breaks kept, but an image reference shows its alt text
+/// in brackets — a card has no image column under it to draw the picture in.
+pub fn to_html_card(text: &str, colours: &Ink) -> String {
+    render_with(text, true, Some(colours), None, ImageMode::Bracket)
+}
+
 /// The same rendering with one range picked out behind it — what a search result shows so you can see
 /// why it matched. The range is marked where the text is escaped, not by cutting the string first: a
 /// match inside a `[[link]]` must not split it into two unclosed halves.
@@ -373,6 +459,22 @@ fn render(
     keep_lines: bool,
     colours: Option<&Ink>,
     mark: Option<(usize, usize)>,
+) -> String {
+    // A summary row brackets the alt; a block at rest omits the reference entirely.
+    let images = if keep_lines {
+        ImageMode::Omit
+    } else {
+        ImageMode::Bracket
+    };
+    render_with(text, keep_lines, colours, mark, images)
+}
+
+fn render_with(
+    text: &str,
+    keep_lines: bool,
+    colours: Option<&Ink>,
+    mark: Option<(usize, usize)>,
+    images: ImageMode,
 ) -> String {
     let scan = scan(text);
     let mut html = String::new();
@@ -389,7 +491,20 @@ fn render(
                 colours,
             );
         }
-        if !span.style.contains(Style::DIM) {
+        if span.style.contains(Style::IMAGE) {
+            if images == ImageMode::Bracket {
+                // The alt text in brackets, or "Image" when there is none: a summary must say a
+                // picture sits there, in words.
+                let alt = &text[span.start..span.end];
+                html.push('[');
+                escape_into(
+                    &mut html,
+                    if alt.trim().is_empty() { "Image" } else { alt },
+                    keep_lines,
+                );
+                html.push(']');
+            }
+        } else if !span.style.contains(Style::DIM) {
             let href = scan
                 .links
                 .iter()
@@ -578,7 +693,8 @@ fn escape_into(html: &mut String, text: &str, keep_lines: bool) {
 
 impl Scan {
     fn push(&mut self, start: usize, end: usize, style: Style) {
-        if start >= end || style.is_empty() {
+        // An empty alt still gets its span: a summary row must bracket "Image" where it sits.
+        if start > end || (start == end && !style.contains(Style::IMAGE)) || style.is_empty() {
             return;
         }
         if let Some(last) = self.spans.last_mut()
@@ -664,6 +780,26 @@ fn scan_inline(out: &mut Scan, text: &str, from: usize, to: usize, base: Style, 
                 i = close + 1;
                 plain = i;
                 handled = true;
+            }
+        } else if character == '!' && rest.starts_with("![") {
+            if let Some((alt_end, image_end)) = markdown_link(text, i + 1, to) {
+                let alt = &text[i + 2..alt_end];
+                let target = text[alt_end + 2..image_end - 1].trim();
+                if let Some(target) = image_target(target) {
+                    push_plain(out, plain, i, base);
+                    out.push(i, i + 2, Style::DIM);
+                    out.push(i + 2, alt_end, base | Style::IMAGE);
+                    out.push(alt_end, image_end, Style::DIM);
+                    out.images.push(ImageRef {
+                        alt: alt.to_string(),
+                        target,
+                        start: i,
+                        end: image_end,
+                    });
+                    i = image_end;
+                    plain = i;
+                    handled = true;
+                }
             }
         } else if character == '[' {
             if rest.starts_with("[[") {
@@ -822,6 +958,21 @@ fn markdown_link(text: &str, i: usize, to: usize) -> Option<(usize, usize)> {
     }
     let close = find(text, label_end + 2, to, ")")?;
     Some((label_end, close + 1))
+}
+
+/// What an image reference's target names, or `None` when it is not a reference this app reads: an
+/// `asset:` target must carry a whole hash, and a target with whitespace is not a target at all.
+fn image_target(target: &str) -> Option<ImageTarget> {
+    if target.is_empty() || target.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if let Some(hash) = target.strip_prefix("asset:") {
+        return asset::is_hash(hash).then(|| ImageTarget::Asset(hash.to_string()));
+    }
+    if target.starts_with("http://") || target.starts_with("https://") {
+        return Some(ImageTarget::Remote(target.to_string()));
+    }
+    Some(ImageTarget::File(target.to_string()))
 }
 
 fn push_plain(out: &mut Scan, start: usize, end: usize, style: Style) {
@@ -1309,5 +1460,116 @@ mod tests {
         let last = open_completion("#first#second", 14).expect("the last token");
         assert_eq!(last.query, "second");
         assert_eq!(last.start, 6);
+    }
+    const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    // Covers add-block-images: block-images / An image is Markdown in the block text / Two images in one block
+    #[test]
+    fn images_are_found_in_order_and_are_not_links() {
+        let text = format!("before ![first](asset:{HASH}) middle ![second](asset:{HASH}) after");
+        let scan = scan(&text);
+
+        assert_eq!(scan.images.len(), 2);
+        assert_eq!(scan.images[0].alt, "first");
+        assert_eq!(scan.images[1].alt, "second");
+        assert_eq!(scan.images[0].target, ImageTarget::Asset(HASH.to_string()));
+        assert_eq!(
+            &text[scan.images[0].start..scan.images[0].end],
+            format!("![first](asset:{HASH})")
+        );
+        assert!(scan.links.is_empty(), "an image is not a page link");
+    }
+
+    // Covers add-block-images: block-images / An image is Markdown in the block text / Reference inside code
+    #[test]
+    fn an_image_inside_code_is_code() {
+        let inline = format!("a `![x](asset:{HASH})` b");
+        assert!(scan(&inline).images.is_empty());
+        let fenced = format!("```\n![x](asset:{HASH})\n```");
+        assert!(scan(&fenced).images.is_empty());
+    }
+
+    // Covers add-block-images: block-images / An image is Markdown in the block text / Remote image stays text
+    #[test]
+    fn a_remote_image_renders_as_its_alt_text() {
+        let text = "see ![diagram](https://example.com/x.png) here";
+        let scan = scan(text);
+        assert_eq!(
+            scan.images[0].target,
+            ImageTarget::Remote("https://example.com/x.png".to_string())
+        );
+        assert_eq!(to_html(text, &INK), "see [diagram] here");
+        assert_eq!(to_html_block(text, &INK), "see  here");
+    }
+
+    #[test]
+    fn a_malformed_asset_reference_is_plain_text() {
+        assert!(scan("![x](asset:notahash)").images.is_empty());
+        assert!(scan("![x](asset:)").images.is_empty());
+        assert!(scan("![x](two words.png)").images.is_empty());
+        assert_eq!(
+            scan("![x](../assets/shot.png)").images[0].target,
+            ImageTarget::File("../assets/shot.png".to_string())
+        );
+    }
+
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / The text line hides the reference
+    #[test]
+    fn the_block_line_hides_the_reference_and_the_caret_maps_across_it() {
+        let text = format!("the error dialog ![dialog](asset:{HASH}) from Tuesday");
+
+        assert_eq!(to_html_block(&text, &INK), "the error dialog  from Tuesday");
+        assert_eq!(
+            to_html(&text, &INK),
+            "the error dialog [dialog] from Tuesday"
+        );
+        assert_eq!(
+            to_html_card(&text, &INK),
+            "the error dialog [dialog] from Tuesday"
+        );
+
+        // Shown: "the error dialog  from Tuesday"; in the raw
+        // text it sits past the whole reference.
+        let shown_tuesday = "the error dialog  from ".len();
+        assert_eq!(
+            raw_position(&text, shown_tuesday),
+            text.find("Tuesday").expect("Tuesday")
+        );
+    }
+
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A block that is only an image
+    #[test]
+    fn an_image_only_block_has_an_empty_line_and_a_bracketed_summary() {
+        let text = format!("![dialog](asset:{HASH})");
+        assert_eq!(to_html_block(&text, &INK), "");
+        assert_eq!(to_html(&text, &INK), "[dialog]");
+    }
+
+    // Covers add-block-images: block-images / An image is Markdown in the block text / Empty alt text
+    #[test]
+    fn an_empty_alt_reads_image() {
+        let text = format!("![](asset:{HASH})");
+        let scan = scan(&text);
+        assert_eq!(scan.images[0].name(), "Image");
+        assert_eq!(to_html(&text, &INK), "[Image]");
+        assert_eq!(to_html_block(&text, &INK), "");
+    }
+
+    #[test]
+    fn the_searchable_projection_keeps_the_alt_and_drops_the_hash() {
+        let text = format!("the ![error dialog](asset:{HASH}) from [[Tuesday]]");
+        let projected = searchable_text(&text);
+        assert_eq!(projected, "the error dialog from [[Tuesday]]");
+        assert!(!projected.contains(HASH));
+        assert_eq!(searchable_text("plain [[link]]"), "plain [[link]]");
+    }
+
+    #[test]
+    fn inserted_alt_text_is_sanitised() {
+        assert_eq!(
+            sanitise_alt("shot [final]\n v2].png"),
+            "shot  final   v2 .png"
+        );
+        assert_eq!(sanitise_alt("  plain  "), "plain");
     }
 }

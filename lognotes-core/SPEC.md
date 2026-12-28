@@ -59,6 +59,7 @@ CREATE TABLE block (
   parent_id      INTEGER REFERENCES block(id) ON DELETE CASCADE,  -- NULL = top level of the page
   order_key      TEXT NOT NULL,             -- fractional key, unique among siblings
   content        TEXT NOT NULL DEFAULT '',
+  search_text    TEXT NOT NULL DEFAULT '',  -- derived: content with image references replaced by alt text
   marker         TEXT CHECK (marker IN ('TODO', 'DONE')),  -- NULL = plain block
   scheduled_date TEXT,                      -- 'YYYY-MM-DD' or NULL
   collapsed      INTEGER NOT NULL DEFAULT 0,
@@ -78,7 +79,23 @@ CREATE TABLE block_link (
 );
 CREATE INDEX block_link_page ON block_link (page_id);
 
-CREATE VIRTUAL TABLE block_fts USING fts5 (content, content = 'block', content_rowid = 'id');
+CREATE TABLE asset (
+  hash       TEXT PRIMARY KEY,              -- SHA-256 of the bytes, lowercase hex
+  mime       TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
+  width      INTEGER NOT NULL,
+  height     INTEGER NOT NULL,
+  bytes      BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE block_asset (
+  block_id INTEGER NOT NULL REFERENCES block (id) ON DELETE CASCADE,
+  hash     TEXT NOT NULL REFERENCES asset (hash),
+  PRIMARY KEY (block_id, hash)
+);
+CREATE INDEX block_asset_hash ON block_asset (hash);
+
+CREATE VIRTUAL TABLE block_fts USING fts5 (search_text, content = 'block', content_rowid = 'id');
 ```
 
 **v3** adds `page.favourite`, `page.visit_order` and a `setting` table. A page can be starred for the
@@ -106,6 +123,17 @@ transaction: `remote` 1 becomes `remote`, `remote` 0 becomes NULL, so every mark
 invented. There is no flag column beside the mode; the nullable column is the whole tri-state. Whether a
 mode reads as planned or done is never stored: the date says it (future planned, past or today done).
 
+**v9** stores image bytes in the database, addressed by content: an `asset` row per distinct image
+(SHA-256 hash as the key, so the same screenshot pasted twice is one row), a derived `block_asset`
+join rebuilt from the block text on every write like `block_link`, and a derived `block.search_text`
+projection — the content with every `![alt](asset:<hash>)` reference replaced by its alt text — that
+`block_fts` now indexes instead of the raw content, so alt text is searchable and a hash never is. The
+step backfills both derived columns through the scanner and rebuilds the index inside its transaction;
+the empty projection is indexed first, because an external-content FTS5 `delete` must name a row the
+index actually holds. Keeping the bytes in the one file is what keeps backup, restore, and the
+pre-migration copy whole. Assets no block references are swept once, on open, before the first
+snapshot — never mid-session, so undo can always restore a block with its image.
+
 **v8** removes the in-between task state: a `DOING` row becomes `TODO`, and a row with no marker that
 carries a `scheduled_date` becomes `TODO`, so a dated block is always a task. Existing `DONE` rows stay
 done and no date is dropped.
@@ -116,15 +144,16 @@ Two conventions the schema encodes deliberately:
   plain string comparisons and no timezone ever enters the store. `scheduled_date` is a property of a
   task; the UI never writes a date without a task state, and the v8 migration and import turn a dated
   marker-less row into an open task. The agenda rule decides what to list.
-- **`block_fts` is an external-content FTS5 table over `block.content`**, kept current by the three
-  triggers in schema v2 (`insert`/`delete`/`update OF content`) plus a one-off rebuild. This reverses this
+- **`block_fts` is an external-content FTS5 table over `block.search_text`** (over `block.content`
+  before v9), kept current by the three triggers (`insert`/`delete`/`update OF search_text`) plus a
+  rebuild in the v9 step. This reverses this
   document's earlier note that the store would maintain it by hand: for external-content FTS5 the special
   `'delete'` command needs the *old* text, which only the trigger has. A v1 database upgrades in place.
 
 ## Commands
 
 Every command validates, applies in one transaction, refreshes the derived rows it touches
-(`block_link`, `block_fts`), and returns the snapshot its caller should render. Nothing half-applied is
+(`block_link`, `block_asset`, `block_fts`), and returns the snapshot its caller should render. Nothing half-applied is
 ever visible.
 
 | Command | Effect |
@@ -138,6 +167,7 @@ ever visible.
 | `is_date_name(name)` | Whether a name is a strict `YYYY-MM-DD` and therefore a journal day. Used by the view to open a day without writing a row. |
 | `insert_block(page, after, content)` | New block as the next sibling of `after` (or last child), with a key between its neighbours. A page with a board row is refused with `BlockOnBoard`: a board holds no blocks. |
 | `update_content(block, content)` | Re-extracts links and reindexes text. |
+| `attach_image(block, caret, bytes, alt)` | Validates the bytes by magic (PNG, JPEG, WebP, GIF; never SVG, never by extension), refuses over 20 MiB or 50 megapixels with a named error, reads the pixel size from the header without decoding, stores the bytes under their SHA-256 (deduplicated), and inserts `![alt](asset:<hash>)` at the caret — one transaction, one undo step. The alt is sanitised (`[`, `]`, newlines become spaces). Returns the hash. `attach_images` is the same for several images at once, all validated before anything is written. A refusal changes nothing. |
 | `split_block(block, offset)` | One command for Enter mid-block: keeps the text before `offset`, moves the rest into a new sibling. Splitting and inserting separately would show up as two undo steps. |
 | `set_marker(block, marker)` | Sets or clears the marker directly. Clearing it (`None`) also clears the scheduled date in the same undo step, so `Remove task` returns the block to plain in one step. |
 | `set_marker_with_content(block, marker, text)` | The marker and a rewritten text, as one undo step: what a slash command does when it takes the token it replaced out of the text at the same time. Clearing the marker also clears the scheduled date in that same step. |
@@ -189,6 +219,8 @@ mentions do not block. Journal days are never renamed or deleted.
 | `setting(key)` / `set_setting(key, value)` | The app's own settings: `theme`, `font_family`, and `note_size` today. A missing key is `None`, not an error. `note_size` is a whole number of DIP from 12 to 24; a missing or unreadable value means 16, and a value outside the range is clamped when read. |
 | `board_of_page(page)` / `board_by_name(name)` | The board row — page id, document, background, timestamps — or none. A page without a board is not a board. |
 | `board_blocks(ids, ink)` | One `CardBlock` or `None` per id, in the order asked. |
+| `block_images(block)` | The block's image references in text order: alt, hash, and whether the bytes are stored (with mime and pixel size when they are). A dangling reference reports `stored: false`; the block stays editable. |
+| `asset(hash)` | One stored image with its bytes, or none — what the bridge materialises for the view. |
 
 ## Boards
 
@@ -315,7 +347,8 @@ Link aliases and `#[[multi word tags]]` are not supported in the first build. Ex
 block's derived rows wholesale, so deleting a link removes it.
 
 The scanning itself is `markdown::scan` below; extraction keeps only the page-naming links and drops
-markdown links, which point outside the graph.
+markdown links, which point outside the graph. An image reference creates no page and no `block_link`
+row; it feeds `block_asset` instead, and only when its bytes are stored.
 
 ## Markdown
 
@@ -338,6 +371,15 @@ finds the link under a click; and `open_completion` finds the unclosed `[[` or `
 caret outside code, returning its kind, the byte range to replace, and the query — `open_link` is the
 same answer narrowed to links. A `#` inside an unclosed `[[` stays part of that link's query.
 
+An image reference `![alt](target)` outside code is scanned as its own span kind: the marks are dim and
+the alt carries the image flag. `scan` returns the references in order, classified as stored
+(`asset:<sha256>` — a malformed hash is plain text), remote (`http(s)`, rendered as its alt and never
+fetched), or a folder path (`../assets/<file>` and its kin, which import resolves). A block at rest
+(`to_html_block`) omits the reference entirely — the drawn image below the line represents it, and
+`raw_position` maps a caret across the hidden span — while a one-line summary (`to_html`) and a board
+card (`to_html_card`, line breaks kept) show `[alt]`, or `[Image]` when the alt is empty.
+`searchable_text` is the projection the index reads: the text with each reference replaced by its alt.
+
 Offsets are bytes, as Rust slices are. UTF-16 positions — what a Qt text document counts in — are the
 bridge's business, not this crate's.
 
@@ -346,10 +388,11 @@ bridge's business, not this crate's.
 `PRAGMA user_version` is the schema version. On open, the pending steps run in order; each step's SQL and the `user_version` it claims commit in one transaction, so a failure leaves the file at the last version that fully applied and a retry does not meet a half-created schema. Before an older file's first step, `Store::open_with_migration_backup` writes `pre-migration-v<from>-to-v<to>-<timestamp>-<pid>.db` into the backups folder with `VACUUM INTO`; if that copy cannot be written, the upgrade does not run. A
 file whose version is **newer** than the binary supports is refused with an error rather than opened —
 better a clear refusal than a silently damaged graph. Opened files run `PRAGMA foreign_keys = ON` and WAL.
-The `tests/fixtures/v1.sql` through `v7.sql` pin the older schemas, and `tests/migrations.rs` upgrades
+The `tests/fixtures/v1.sql` through `v8.sql` pin the older schemas, and `tests/migrations.rs` upgrades
 them all, refuses a newer file, and proves a failed step rolls back — including the v6→v7 step keeping a
-remote marking as remote and an unmarked row as unclassified, and the v7→v8 step mapping `DOING` and a
-dated plain row to `TODO` while keeping a `DONE` row done.
+remote marking as remote and an unmarked row as unclassified, the v7→v8 step mapping `DOING` and a
+dated plain row to `TODO` while keeping a `DONE` row done, and the v8→v9 step keeping boards and
+settings while backfilling the searchable projection from a hand-typed reference's alt text.
 
 ## Backups
 
@@ -400,6 +443,15 @@ remote and `office` (likewise) as office, mapping both onto the one mode for the
 without it imports as no saved mode. The mode is applied through `Action::SetDayMode` in the same
 transaction and the same undo step as the day's blocks.
 
+Images travel with the folder: export writes each referenced asset once as `assets/<hash>.<ext>` and
+rewrites the reference to `../assets/<hash>.<ext>`; a dangling reference is written unchanged, an
+unreferenced asset is not written, and both outcomes are counted in `Moved` (`images`,
+`images_missing`). Import resolves `../assets/<file>` (and `./assets/`, `assets/`) against the folder
+with the same validation as a paste — only the final path component is read, and `%20`-style escapes
+are undone — rewrites a stored image to `asset:<hash>`, and keeps a missing or refused file's original
+text, counted and never fatal. The bytes land inside the import transaction, before the blocks that
+reference them.
+
 The round trip is tested as one test rather than as two halves: a graph with an open task, a scheduled
 task, a done task, a nested child, a link and a four-line code block is exported, imported into an empty
 store, and compared. Separate tests cover the marker mapping and a dated unmarked bullet, page-level merge
@@ -412,8 +464,9 @@ One typed error enum — `NotFound`, `InvalidPosition` (no key fits between the 
 `BadOffset` (not on a character boundary), `BadDate`, `BadPageName`, `BadRenameName`, `PageExists`,
 `PageNotFound`, `PageHasLinks`, `BlockOnBoard` (a board cannot hold blocks; names the page or the
 import file), `InvalidConsolidation` (a project write was refused before changing anything),
-`SchemaTooNew`, `Storage` (wrapped sqlite error), `Backup` (a copy or an export could not be
-written). No panic on any input the bridge can pass. Every variant carries enough context to name
+`SchemaTooNew`, `UnsupportedImage` (not PNG/JPEG/WebP/GIF by magic), `ImageTooBig` and
+`ImageTooManyPixels` (the attach caps, with the numbers), `Storage` (wrapped sqlite error), `Backup`
+(a copy or an export could not be written). No panic on any input the bridge can pass. Every variant carries enough context to name
 the offending page or block in a UI message.
 
 Dates are validated by round-trip, not by `parse` alone: chrono accepts `2026-4-3`, and a store that
@@ -450,7 +503,7 @@ the project page, `[agent]` subtrees, and plain mentions excluded; the digest se
 notes; a folded digest still read in full; malformed and duplicate sections; one consolidation writing the
 brief, timeline, last date, and today's task root; one undo restoring both pages; idempotent timeline and
 task writes; dedupe across earlier days; closing only agent-owned tasks; self-link, future-date, journal
-target, provenance, and no-op refusals; and the schema version staying at 8.
+target, provenance, and no-op refusals; and the schema version staying at 9.
 
 Markdown is covered separately in `markdown`'s own tests: each syntax's spans and their dim marks, nested
 emphasis, an unclosed marker staying plain, `snake_case` not italicising, links and tags with their
@@ -485,3 +538,13 @@ word already matching block text, a block hit naming the page it lives on, block
 from the hits and from the total while the board stays a page hit, an empty answer for a query that matches
 nothing, a long block shown as a window around the match, and a query full of punctuation that must answer
 rather than fail — the query is quoted, so none of it becomes FTS syntax.
+
+Images have their own file: attaching inserts the reference and stores the bytes once, a refusal
+(renamed file, SVG, oversized, too many pixels, a bad caret) changes nothing, undo removes the
+reference while the bytes wait for the startup sweep, delete-and-undo keeps the image, the alt text is
+searchable and the hash is not, a dangling reference stays editable and reports missing, derived rows
+follow a split and a rename, the backup carries the bytes, export writes `assets/` and counts the
+dangling, the round trip preserves the image, and a Logseq folder imports with missing and refused
+files counted. The scanner and the header validation are unit-tested beside their code: reference
+order, code exclusion, remote alt rendering, the hidden reference and its caret mapping, empty alt,
+and each format's dimensions read from its header.

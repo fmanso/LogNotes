@@ -10,6 +10,7 @@ use chrono::{Datelike, Days, Local, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::ai::{MAX_DEPTH, MAX_NODES};
+use crate::asset::{self, Asset, BlockImage};
 use crate::board::{self, Board, CardBlock};
 use crate::error::{Error, Result};
 use crate::export::{ImportMode, Moved, ParsedPage};
@@ -28,7 +29,7 @@ use crate::project::{
 };
 use crate::text::{extract_links, mentions_whole_words};
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 const SCHEMA: &str = r#"
 CREATE TABLE page (
@@ -249,6 +250,50 @@ UPDATE block SET marker = 'TODO' WHERE marker = 'DOING';
 UPDATE block SET marker = 'TODO' WHERE marker IS NULL AND scheduled_date IS NOT NULL;
 "#;
 
+/// Schema v9: image bytes live in the database, addressed by content, and the full-text index reads
+/// a derived projection of the block text instead of the text itself — an image reference is replaced
+/// by its alt text there, so the hash inside it is never searchable. The step's SQL is only half of
+/// it: `migrate` backfills `search_text` and `block_asset` through the scanner and rebuilds the index
+/// inside the same transaction.
+const SCHEMA_V9: &str = r#"
+ALTER TABLE block ADD COLUMN search_text TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE asset (
+  hash       TEXT PRIMARY KEY,
+  mime       TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
+  width      INTEGER NOT NULL,
+  height     INTEGER NOT NULL,
+  bytes      BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE block_asset (
+  block_id INTEGER NOT NULL REFERENCES block (id) ON DELETE CASCADE,
+  hash     TEXT NOT NULL REFERENCES asset (hash),
+  PRIMARY KEY (block_id, hash)
+);
+CREATE INDEX block_asset_hash ON block_asset (hash);
+
+DROP TRIGGER block_fts_insert;
+DROP TRIGGER block_fts_delete;
+DROP TRIGGER block_fts_update;
+DROP TABLE block_fts;
+CREATE VIRTUAL TABLE block_fts USING fts5 (search_text, content = 'block', content_rowid = 'id');
+CREATE TRIGGER block_fts_insert AFTER INSERT ON block BEGIN
+  INSERT INTO block_fts (rowid, search_text) VALUES (new.id, new.search_text);
+END;
+CREATE TRIGGER block_fts_delete AFTER DELETE ON block BEGIN
+  INSERT INTO block_fts (block_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
+END;
+CREATE TRIGGER block_fts_update AFTER UPDATE OF search_text ON block BEGIN
+  INSERT INTO block_fts (block_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
+  INSERT INTO block_fts (rowid, search_text) VALUES (new.id, new.search_text);
+END;
+-- Index the empty projection first: the backfill's updates then delete a row the index actually
+-- holds, which an external-content FTS5 table requires.
+INSERT INTO block_fts (block_fts) VALUES ('rebuild');
+"#;
+
 /// One reversible mutation. `apply` performs an action and returns the action that undoes it, which is
 /// how undo and redo stay symmetric without a second, hand-written undo path per command.
 #[derive(Debug, Clone)]
@@ -404,6 +449,12 @@ impl Store {
             None => None,
         };
         migrate(&conn)?;
+        // The orphan sweep runs here and nowhere else: before the first snapshot of a session, when
+        // the undo history is still empty, so no undo can reach for an image that is gone.
+        conn.execute(
+            "DELETE FROM asset WHERE hash NOT IN (SELECT hash FROM block_asset)",
+            [],
+        )?;
         Ok(Store {
             conn,
             undo: Vec::new(),
@@ -950,6 +1001,113 @@ impl Store {
             block_id,
             content: content.to_string(),
         })
+    }
+
+    /// Attach one image to a block at `caret` (a byte offset into its text): validate the bytes,
+    /// store them under their hash, and insert the `![alt](asset:<hash>)` reference, all in one
+    /// transaction and one undo step. Returns the hash. A refusal changes nothing.
+    pub fn attach_image(
+        &mut self,
+        block_id: i64,
+        caret: usize,
+        bytes: &[u8],
+        alt: &str,
+    ) -> Result<String> {
+        let hashes = self.attach_images(block_id, caret, &[(bytes, alt)])?;
+        Ok(hashes.into_iter().next().unwrap_or_default())
+    }
+
+    /// Attach several images at `caret`, in order, as one undo step — what a multi-file drop does
+    /// once the shell has refused the files that are not images. Every image is validated before
+    /// anything is written, so a refusal among them changes nothing.
+    pub fn attach_images(
+        &mut self,
+        block_id: i64,
+        caret: usize,
+        images: &[(&[u8], &str)],
+    ) -> Result<Vec<String>> {
+        let record = block_record(&self.conn, block_id)?;
+        if caret > record.content.len() || !record.content.is_char_boundary(caret) {
+            return Err(Error::BadOffset(caret));
+        }
+        let mut validated = Vec::with_capacity(images.len());
+        for (bytes, alt) in images {
+            validated.push((asset::validate_image(bytes)?, *bytes, *alt));
+        }
+
+        let mut content = record.content.clone();
+        let mut references = String::new();
+        for (info, _, alt) in &validated {
+            references.push_str(&format!(
+                "![{}](asset:{})",
+                markdown::sanitise_alt(alt),
+                info.hash
+            ));
+        }
+        content.insert_str(caret, &references);
+
+        let tx = self.conn.transaction()?;
+        for (info, bytes, _) in &validated {
+            insert_asset_on(&tx, info, bytes)?;
+        }
+        let inverse = apply_action(&tx, &Action::SetContent { block_id, content })?;
+        tx.commit()?;
+        self.undo.push(inverse);
+        self.redo.clear();
+        Ok(validated
+            .into_iter()
+            .map(|(info, _, _)| info.hash)
+            .collect())
+    }
+
+    /// The images a block carries, in the order its text names them. A reference whose bytes are
+    /// not stored comes back with `stored: false`; the caller shows its alt text and a
+    /// missing-image note.
+    pub fn block_images(&self, block_id: i64) -> Result<Vec<BlockImage>> {
+        let record = block_record(&self.conn, block_id)?;
+        let mut out = Vec::new();
+        for image in markdown::scan(&record.content).images {
+            let markdown::ImageTarget::Asset(hash) = image.target else {
+                continue;
+            };
+            let stored: Option<(String, u32, u32)> = self
+                .conn
+                .query_row(
+                    "SELECT mime, width, height FROM asset WHERE hash = ?1",
+                    [&hash],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            out.push(BlockImage {
+                alt: image.alt,
+                hash,
+                stored: stored.is_some(),
+                mime: stored.as_ref().map(|(mime, _, _)| mime.clone()),
+                width: stored.as_ref().map(|(_, width, _)| *width),
+                height: stored.as_ref().map(|(_, _, height)| *height),
+            });
+        }
+        Ok(out)
+    }
+
+    /// One stored image by hash, bytes included — what the bridge materialises for the view.
+    pub fn asset(&self, hash: &str) -> Result<Option<Asset>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT hash, mime, width, height, bytes FROM asset WHERE hash = ?1",
+                [hash],
+                |row| {
+                    Ok(Asset {
+                        hash: row.get(0)?,
+                        mime: row.get(1)?,
+                        width: row.get(2)?,
+                        height: row.get(3)?,
+                        bytes: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// Split a block at `offset`: the text before stays, the text after moves into a new sibling.
@@ -1538,6 +1696,18 @@ impl Store {
         let mut moved = Moved::default();
         let tx = self.conn.transaction()?;
         let mut inverses: Vec<Action> = Vec::new();
+
+        // Images land before the blocks that reference them, inside the same transaction; undoing
+        // the import removes the blocks and leaves the bytes for the next startup sweep.
+        let mut image_hashes = std::collections::BTreeSet::new();
+        for page in pages {
+            for (info, bytes) in &page.assets {
+                insert_asset_on(&tx, info, bytes)?;
+                image_hashes.insert(info.hash.clone());
+            }
+            moved.images_missing += page.images_missing;
+        }
+        moved.images = image_hashes.len();
 
         if mode == ImportMode::ReplaceAll {
             for block_id in top_level_blocks(&tx, None)? {
@@ -2728,8 +2898,9 @@ fn ensure_journal_page_on(conn: &Connection, date: &str) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
-/// Rebuild a block's derived link rows from its text. Called on every write, inside the same
-/// transaction, so the derived state can never lag the text it came from.
+/// Rebuild a block's derived rows from its text: its links, its images, and its searchable
+/// projection. Called on every write, inside the same transaction, so the derived state can never
+/// lag the text it came from. The projection write is what the FTS triggers follow.
 fn reindex(conn: &Connection, block_id: i64) -> Result<()> {
     let content: Option<String> = conn
         .query_row(
@@ -2742,6 +2913,11 @@ fn reindex(conn: &Connection, block_id: i64) -> Result<()> {
         return Ok(());
     };
 
+    conn.execute(
+        "UPDATE block SET search_text = ?2 WHERE id = ?1",
+        params![block_id, markdown::searchable_text(&content)],
+    )?;
+
     conn.execute("DELETE FROM block_link WHERE block_id = ?1", [block_id])?;
     for link in extract_links(&content) {
         let page_id = ensure_page_on(conn, &link.target)?;
@@ -2750,6 +2926,34 @@ fn reindex(conn: &Connection, block_id: i64) -> Result<()> {
             params![block_id, page_id, link.kind],
         )?;
     }
+
+    // Only references whose bytes are stored get a row: the foreign key says so, and a dangling
+    // reference is a note about a missing image, not a relation.
+    conn.execute("DELETE FROM block_asset WHERE block_id = ?1", [block_id])?;
+    for image in markdown::scan(&content).images {
+        if let markdown::ImageTarget::Asset(hash) = image.target {
+            conn.execute(
+                "INSERT OR IGNORE INTO block_asset (block_id, hash)
+                 SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM asset WHERE hash = ?2)",
+                params![block_id, hash],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Store validated image bytes under their hash, reusing the row when the same bytes are already
+/// there. The caller owns the transaction.
+pub(crate) fn insert_asset_on(
+    conn: &Connection,
+    info: &asset::ImageInfo,
+    bytes: &[u8],
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO asset (hash, mime, width, height, bytes, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![info.hash, info.mime, info.width, info.height, bytes, now()],
+    )?;
     Ok(())
 }
 
@@ -2811,15 +3015,47 @@ fn migrate(conn: &Connection) -> Result<()> {
         (6, SCHEMA_V6),
         (7, SCHEMA_V7),
         (8, SCHEMA_V8),
+        (9, SCHEMA_V9),
     ] {
         if version < target {
             let step = conn.unchecked_transaction()?;
             step.execute_batch(sql)?;
+            if target == 9 {
+                backfill_search_text(&step)?;
+            }
             step.pragma_update(None, "user_version", target)?;
             step.commit()?;
             version = target;
         }
     }
+    Ok(())
+}
+
+/// The Rust half of the v9 step: every existing block gets its searchable projection and its image
+/// rows from the scanner, then the index is rebuilt over the projection. Runs inside the step's
+/// transaction, so a failure leaves the file at v8.
+fn backfill_search_text(conn: &Connection) -> Result<()> {
+    let blocks: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare("SELECT id, content FROM block")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (block_id, content) in &blocks {
+        conn.execute(
+            "UPDATE block SET search_text = ?2 WHERE id = ?1",
+            params![block_id, markdown::searchable_text(content)],
+        )?;
+        for image in markdown::scan(content).images {
+            if let markdown::ImageTarget::Asset(hash) = image.target {
+                conn.execute(
+                    "INSERT OR IGNORE INTO block_asset (block_id, hash)
+                     SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM asset WHERE hash = ?2)",
+                    params![block_id, hash],
+                )?;
+            }
+        }
+    }
+    conn.execute_batch("INSERT INTO block_fts (block_fts) VALUES ('rebuild');")?;
     Ok(())
 }
 
@@ -3116,15 +3352,16 @@ fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
 fn insert_row(conn: &Connection, record: &BlockRecord) -> Result<()> {
     conn.execute(
         "INSERT INTO block
-           (id, page_id, parent_id, order_key, content, marker, scheduled_date, collapsed,
-            created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+           (id, page_id, parent_id, order_key, content, search_text, marker, scheduled_date,
+            collapsed, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             record.id,
             record.page_id,
             record.parent_id,
             record.order_key,
             record.content,
+            markdown::searchable_text(&record.content),
             record.marker.map(Marker::as_str),
             record.scheduled_date,
             record.collapsed,
@@ -3877,6 +4114,8 @@ mod tests {
             board: false,
             document: None,
             mode: None,
+            assets: Vec::new(),
+            images_missing: 0,
         };
 
         assert!(matches!(

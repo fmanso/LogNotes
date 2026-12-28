@@ -2,26 +2,26 @@
 
 ## 1. Contract (core)
 
-- [ ] 1.1 Schema v9: `asset` (hash PK, mime, width, height, bytes, created_at), derived `block_asset`, and
+- [x] 1.1 Schema v9: `asset` (hash PK, mime, width, height, bytes, created_at), derived `block_asset`, and
       derived `block.search_text` (the scanner's searchable projection, image references replaced by alt
       text) with `block_fts` and its triggers repointed at it, backfilled through the scanner and the
       index rebuilt; migration from v8 in one transaction; upgrade test from a v8 fixture with boards
       and settings; search test: alt word found, hash not found.
-- [ ] 1.2 Scanner: recognise `![alt](asset:<hash>)` outside fences and inline code, in order, with alt
+- [x] 1.2 Scanner: recognise `![alt](asset:<hash>)` outside fences and inline code, in order, with alt
       text; never a page link; searchable projection replaces the reference with the alt text; block HTML
       omits the reference and `raw_position` maps across the hidden span; summary HTML renders `[alt]`;
       `http(s)` image references render as alt text and are never fetched; inserted alt text sanitised,
       empty alt reads "Image". Unit tests beside the existing scanner tests.
-- [ ] 1.3 `attach_image(block, caret, bytes, alt)`: validate magic bytes (PNG/JPEG/WebP/GIF), 20 MiB and
+- [x] 1.3 `attach_image(block, caret, bytes, alt)`: validate magic bytes (PNG/JPEG/WebP/GIF), 20 MiB and
       50 megapixel caps, dimensions from the header, SHA-256 identity, deduplication, insert the reference
       and refresh `block_asset` as one undo step. Named errors for refused type and size. Tests: each
       format accepted, renamed text file and SVG refused, oversized refused, same bytes twice stored
       once, undo restores the previous text.
-- [ ] 1.4 `block_asset` and `block.search_text` refresh on every content write (update, split,
+- [x] 1.4 `block_asset` and `block.search_text` refresh on every content write (update, split,
       rename-page rewrite, import, consolidation), mirroring `block_link`; startup sweep deletes
       unreferenced assets before the first snapshot and never mid-session. Tests: edit moves the
       reference, delete-plus-undo keeps the image, reopen sweeps the orphan.
-- [ ] 1.5 Export writes referenced assets to `assets/<hash>.<ext>` and rewrites references to
+- [x] 1.5 Export writes referenced assets to `assets/<hash>.<ext>` and rewrites references to
       `../assets/<hash>.<ext>`, dangling references written unchanged and counted; import reads
       `../assets/…` (and `./assets/`, `assets/`) through the same validation, rewrites to
       `asset:<hash>`, keeps and counts missing or refused files; the import/export report counts images

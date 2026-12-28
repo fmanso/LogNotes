@@ -67,6 +67,15 @@ pub enum Error {
     #[error("the proposal cannot be written: {0}")]
     BadTree(String),
 
+    #[error("that is not a PNG, JPEG, WebP, or GIF image")]
+    UnsupportedImage,
+
+    #[error("the image is {bytes} bytes; the limit is {limit}")]
+    ImageTooBig { bytes: usize, limit: usize },
+
+    #[error("the image is {width}x{height}; the limit is {limit} pixels")]
+    ImageTooManyPixels { width: u32, height: u32, limit: u64 },
+
     #[error(transparent)]
     Storage(#[from] rusqlite::Error),
 
