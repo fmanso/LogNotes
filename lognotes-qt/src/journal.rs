@@ -204,8 +204,14 @@ pub mod qobject {
         #[qproperty(QString, note)]
         /// The build version, from `CARGO_PKG_VERSION`; shown in the About section.
         #[qproperty(QString, version)]
-        /// The backups there are, newest first, as `[{"name": "…", "bytes": 1234, "kind": "…", "path": "…"}]`.
+        /// The backups there are, newest first, as `[{"name": "…", "bytes": 1234, "kind": "…", "failedCheck": false, "path": "…"}]`.
         #[qproperty(QString, backups)]
+        /// The persistent backup-check failure as `{"failed", "lastGood", "ceilingExceeded"}`, or empty.
+        #[qproperty(QString, backup_warning)]
+        /// Where a restore check stands: empty, "checking", "ok" (awaiting confirmation), or "failed".
+        #[qproperty(QString, restore_check)]
+        /// Why a restore check refused a copy; shown in the refusal dialog.
+        #[qproperty(QString, restore_error)]
         /// Whether this instance may replace the live database: true once it holds the data-folder lock.
         #[qproperty(bool, can_restore)]
         /// Where the notes live, and the folder holding it — shown and opened from the settings page.
@@ -257,6 +263,14 @@ pub mod qobject {
         /// Replace the notes with a backup file. The current database is saved before the swap.
         #[qinvokable]
         fn restore_backup(self: Pin<&mut Self>, path: &QString);
+
+        /// Check a chosen backup with `quick_check` before offering the restore confirmation.
+        #[qinvokable]
+        fn check_backup(self: Pin<&mut Self>, path: &QString);
+
+        /// Clear a restore check state after the dialog closes.
+        #[qinvokable]
+        fn clear_restore_check(self: Pin<&mut Self>);
 
         /// Whether exporting into `directory` would replace notes that are already there.
         #[qinvokable]
@@ -733,6 +747,9 @@ pub struct JournalRust {
     note: QString,
     version: QString,
     backups: QString,
+    backup_warning: QString,
+    restore_check: QString,
+    restore_error: QString,
     /// The database file, its folder, and the backups folder — as text and as `file://` URLs.
     data_path: QString,
     backup_path: QString,
@@ -894,6 +911,8 @@ enum SettingsAction {
     Import(String, ImportMode),
     /// Replace the live database with a chosen backup. The worker saves the current one first.
     Restore(String),
+    /// Run `quick_check` on a chosen copy before offering the restore confirmation.
+    CheckBackup(String),
 }
 
 /// A change to the page in view, which may also change what page the view should show.
@@ -1028,6 +1047,9 @@ struct Outcome {
     /// A result to show under the column: a rename's counts, a deletion, or why a page action was
     /// refused. `None` leaves the previous note in place.
     note: Option<String>,
+    /// The persistent backup-check failure as JSON, or empty. Set on startup and cleared when a
+    /// later daily copy passes.
+    backup_warning: String,
     /// The pages and written days, as JSON, for the move picker and link completion.
     page_names: String,
     /// The board pages' names as JSON, for the New board dialog and the type mark.
@@ -1315,8 +1337,22 @@ impl qobject::Journal {
     }
 
     fn restore_backup(mut self: Pin<&mut Self>, path: &QString) {
+        self.as_mut().set_restore_check(QString::from("checking"));
+        self.as_mut().set_restore_error(QString::from(""));
         self.as_mut()
             .send_settings(SettingsAction::Restore(path.to_string()));
+    }
+
+    fn check_backup(mut self: Pin<&mut Self>, path: &QString) {
+        self.as_mut().set_restore_check(QString::from("checking"));
+        self.as_mut().set_restore_error(QString::from(""));
+        self.as_mut()
+            .send_settings(SettingsAction::CheckBackup(path.to_string()));
+    }
+
+    fn clear_restore_check(mut self: Pin<&mut Self>) {
+        self.as_mut().set_restore_check(QString::from(""));
+        self.as_mut().set_restore_error(QString::from(""));
     }
 
     fn folder_has_notes(self: Pin<&mut Self>, directory: &QString) -> bool {
@@ -2120,10 +2156,20 @@ impl qobject::Journal {
     }
 
     /// Called on the GUI thread when a search answer arrives.
-    /// Answer the settings page: what happened, and the backups there are now.
-    fn apply_settings(mut self: Pin<&mut Self>, note: String, backups: String) {
+    /// Answer the settings page: what happened, the backups there are now, and any check warning.
+    fn apply_settings(mut self: Pin<&mut Self>, note: String, backups: String, warning: String) {
         self.as_mut().set_note(QString::from(note.as_str()));
         self.as_mut().set_backups(QString::from(backups.as_str()));
+        self.as_mut()
+            .set_backup_warning(QString::from(warning.as_str()));
+    }
+
+    /// The answer to a restore check: waiting for confirmation, or refused with a message.
+    fn apply_restore_check(mut self: Pin<&mut Self>, state: String, error: String) {
+        self.as_mut()
+            .set_restore_check(QString::from(state.as_str()));
+        self.as_mut()
+            .set_restore_error(QString::from(error.as_str()));
     }
 
     fn apply_search(mut self: Pin<&mut Self>, json: String) {
@@ -2235,6 +2281,10 @@ impl qobject::Journal {
         self.as_mut().set_view_query(QString::from(query));
         if let Some(note) = &outcome.note {
             self.as_mut().set_note(QString::from(note.as_str()));
+        }
+        if !outcome.backup_warning.is_empty() {
+            self.as_mut()
+                .set_backup_warning(QString::from(outcome.backup_warning.as_str()));
         }
         if let Some(state) = &outcome.dump_state {
             self.as_mut().set_dump_state(QString::from(state.as_str()));
@@ -2572,13 +2622,20 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             diagrams.images.beside_database(path);
                             diagrams.images.prune(&opened);
                         }
-                        let outcome = snapshot(
+                        let mut outcome = snapshot(
                             &mut opened,
                             &dates,
                             &mode,
                             &mut diagrams,
                             current_remote_calendar_offset,
                         );
+                        outcome.backup_warning = backup_warning_json();
+                        if !outcome.backup_warning.is_empty() {
+                            // Once per launch, on the existing note line: no modal dialog.
+                            outcome.note = Some(
+                                "A backup copy failed its check — Settings › Backups.".to_string(),
+                            );
+                        }
                         store = Some(opened);
                         deliver(queue, outcome);
                     }
@@ -2603,6 +2660,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 search_rows: Vec::new(),
                                 page_favourite: false,
                                 note: None,
+                                backup_warning: String::new(),
                                 page_names: "[]".to_string(),
                                 board_names: "[]".to_string(),
                                 dump_state: None,
@@ -2630,10 +2688,10 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 };
                 let (note, next) = apply_page_action(store, &mode, action);
 
-                let backups = backups_json();
+                let (backups, warning) = settings_state();
                 let queued = note.clone();
                 let _ = queue.clone().queue(move |journal: Pin<&mut Journal>| {
-                    journal.apply_settings(queued, backups)
+                    journal.apply_settings(queued, backups, warning)
                 });
                 if let Some(next) = next {
                     let outcome = snapshot(
@@ -2681,6 +2739,27 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
             } => {
                 current_dates = dates.clone();
                 current_mode = mode.clone();
+                if let SettingsAction::CheckBackup(backup) = &action {
+                    let chosen = Path::new(backup.as_str());
+                    let name = chosen
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| backup.clone());
+                    if let Err(error) = crate::backup::check_file(chosen) {
+                        crate::diagnostics::warn(&format!(
+                            "restore check refused {}: {error}",
+                            chosen.display()
+                        ));
+                        let _ = queue.queue(move |journal: Pin<&mut Journal>| {
+                            journal.apply_restore_check("failed".to_string(), name)
+                        });
+                    } else {
+                        let _ = queue.queue(move |journal: Pin<&mut Journal>| {
+                            journal.apply_restore_check("ok".to_string(), String::new())
+                        });
+                    }
+                    continue;
+                }
                 if let SettingsAction::Restore(backup) = &action {
                     let Some(database) = DATABASE_PATH.get() else {
                         continue;
@@ -2763,11 +2842,15 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                     } else {
                                         crate::diagnostics::error(&note);
                                     }
-                                    let backups = backups_json();
-                                    let _ =
-                                        queue.clone().queue(move |journal: Pin<&mut Journal>| {
-                                            journal.apply_settings(note, backups)
-                                        });
+                                    let (backups, warning) = settings_state();
+                                    let _ = queue.clone().queue(
+                                        move |mut journal: Pin<&mut Journal>| {
+                                            journal.as_mut().apply_settings(note, backups, warning);
+                                            journal
+                                                .as_mut()
+                                                .apply_restore_check(String::new(), String::new());
+                                        },
+                                    );
                                     if let Some(path) = DATABASE_PATH.get() {
                                         diagrams.images.beside_database(path);
                                         if let Some(opened) = store.as_ref() {
@@ -2794,14 +2877,29 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             }
                         }
                         Err(error) => {
+                            let check_failed =
+                                matches!(error, lognotes_core::Error::BackupCheckFailed(..));
+                            let refusal = match &error {
+                                lognotes_core::Error::BackupCheckFailed(name, _) => name.clone(),
+                                _ => String::new(),
+                            };
                             let note = format!("could not restore: {error}");
                             crate::diagnostics::error(&note);
                             if store.is_some() {
                                 // The current store was never touched: say so where the user asked.
-                                let backups = backups_json();
-                                let _ = queue.clone().queue(move |journal: Pin<&mut Journal>| {
-                                    journal.apply_settings(note, backups)
-                                });
+                                let (backups, warning) = settings_state();
+                                let _ =
+                                    queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
+                                        journal.as_mut().apply_settings(note, backups, warning);
+                                        journal.as_mut().apply_restore_check(
+                                            if check_failed {
+                                                "failed".to_string()
+                                            } else {
+                                                String::new()
+                                            },
+                                            refusal,
+                                        );
+                                    });
                             } else {
                                 deliver(queue, failed_outcome(note));
                             }
@@ -2871,12 +2969,14 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         // Imported notes are notes: show them without asking for a restart.
                         (note, true)
                     }
-                    SettingsAction::Restore(_) => (String::new(), false),
+                    SettingsAction::Restore(_) | SettingsAction::CheckBackup(_) => {
+                        (String::new(), false)
+                    }
                 };
-                let backups = backups_json();
-                let _ = queue
-                    .clone()
-                    .queue(move |journal: Pin<&mut Journal>| journal.apply_settings(note, backups));
+                let (backups, warning) = settings_state();
+                let _ = queue.clone().queue(move |journal: Pin<&mut Journal>| {
+                    journal.apply_settings(note, backups, warning)
+                });
                 if reload {
                     let outcome = snapshot(
                         store,
@@ -3085,6 +3185,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         search_rows: Vec::new(),
                         page_favourite: false,
                         note: None,
+                        backup_warning: String::new(),
                         page_names: page_names_json(store),
                         board_names: board_names_json(store),
                         dump_state: None,
@@ -3162,13 +3263,64 @@ fn backups_json() -> String {
             out.push(',');
         }
         out.push_str(&format!(
-            "{{\"name\": \"{name}\", \"bytes\": {bytes}, \"kind\": \"{}\", \"path\": {}}}",
+            "{{\"name\": \"{name}\", \"bytes\": {bytes}, \"kind\": \"{}\", \"failedCheck\": {}, \"path\": {}}}",
             copy.kind.label(),
+            copy.failed_check,
             json_string(&copy.path.to_string_lossy())
         ));
     }
     out.push(']');
     out
+}
+
+/// The backups list and the persistent check warning, computed together on the worker.
+fn settings_state() -> (String, String) {
+    (backups_json(), backup_warning_json())
+}
+
+/// The failed-check warning as one JSON value: the copy that failed, the newest copy that has not
+/// failed, and whether the byte ceiling is currently crossed while pruning is frozen.
+fn backup_warning_json() -> String {
+    let Some(database) = DATABASE_PATH.get() else {
+        return String::new();
+    };
+    let dir = crate::backup::directory(database);
+    let Some(failure) = crate::backup::CheckFailure::read(&dir) else {
+        return String::new();
+    };
+    let copies = crate::backup::copies(&dir);
+    let last_good = copies
+        .iter()
+        .rev()
+        .find(|copy| {
+            !copy.failed_check
+                && copy
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_none_or(|name| name != failure.copy)
+        })
+        .and_then(|copy| copy.path.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let failed_kind = copies
+        .iter()
+        .find(|copy| {
+            copy.path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == failure.copy)
+        })
+        .map(|copy| copy.kind.label())
+        .unwrap_or("daily");
+    let ceiling_exceeded = crate::backup::folder_bytes(&dir) > crate::backup::BACKUP_CEILING_BYTES;
+    format!(
+        "{{\"failed\": {}, \"failedKind\": {}, \"lastGood\": {}, \"ceilingExceeded\": {}}}",
+        json_string(&failure.copy),
+        json_string(failed_kind),
+        json_string(last_good),
+        ceiling_exceeded
+    )
 }
 
 fn failed_outcome(error: String) -> Outcome {
@@ -3189,6 +3341,7 @@ fn failed_outcome(error: String) -> Outcome {
         search_rows: Vec::new(),
         page_favourite: false,
         note: None,
+        backup_warning: String::new(),
         page_names: "[]".to_string(),
         board_names: "[]".to_string(),
         dump_state: None,
@@ -3527,6 +3680,7 @@ fn search_outcome(store: &Store, query: &str, calendar_offset: i32) -> Outcome {
         search_rows: rows,
         page_favourite: false,
         note: bundle.notice.clone(),
+        backup_warning: String::new(),
         page_names: page_names_json(store),
         board_names: board_names_json(store),
         dump_state: None,
@@ -3633,6 +3787,7 @@ fn snapshot(
                 (None, None) => false,
             },
             note: bundle.notice.clone(),
+            backup_warning: String::new(),
             page_names: page_names_json(store),
             board_names: board_names_json(store),
             dump_state: None,
@@ -3696,6 +3851,7 @@ fn snapshot(
         search_rows: Vec::new(),
         page_favourite: false,
         note: bundle.notice.clone(),
+        backup_warning: String::new(),
         page_names: page_names_json(store),
         board_names: board_names_json(store),
         dump_state: None,
@@ -3821,6 +3977,7 @@ fn board_outcome(store: &mut Store, name: &str, calendar_offset: i32) -> Outcome
         search_rows: Vec::new(),
         page_favourite,
         note: bundle.notice.clone(),
+        backup_warning: String::new(),
         page_names: page_names_json(store),
         board_names: board_names_json(store),
         dump_state: None,

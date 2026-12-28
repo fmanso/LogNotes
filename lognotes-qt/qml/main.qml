@@ -816,6 +816,8 @@ ApplicationWindow {
         root.pendingRestore = path
         root.pendingRestoreName = name
         confirmRestore.open()
+        // The check runs before the confirmation; a damaged copy is refused without offering Restore.
+        journal.check_backup(path)
     }
 
     function openRestoreFileDialog() {
@@ -2496,10 +2498,8 @@ ApplicationWindow {
         currentFolder: journal.backup_folder
         nameFilters: [qsTr("LogNotes backups (*.db)"), qsTr("All files (*)")]
         onAccepted: {
-            root.pendingRestore = root.localPath(selectedFile)
             const parts = selectedFile.toString().split("/")
-            root.pendingRestoreName = parts[parts.length - 1]
-            confirmRestore.open()
+            root.askRestore(root.localPath(selectedFile), parts[parts.length - 1])
         }
     }
 

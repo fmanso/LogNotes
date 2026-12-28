@@ -547,6 +547,17 @@ the caret on the empty body line, because a fence is the only way the block can 
   is written under a temporary name and swapped in only when complete; a failed copy leaves the previous
   file in place. It happens before any typing, and a failed backup is not a reason to refuse to open the
   notes.
+- **A backup is checked before it is trusted.** `PRAGMA quick_check` runs on each freshly written daily
+  copy, and on a fresh `Back up now` copy, before pruning; a passing copy clears any previous failure
+  marker. A copy that fails stays in the folder labelled `failed check` with Restore disabled, and a
+  small marker file in `backups/` naming the failed copy freezes both the count tiers and the byte
+  ceiling until a later freshly written copy passes — new backups keep being written while the freeze
+  stands. Because the marker lives on disk, the freeze survives restarts; an existing, failed, or
+  unchecked copy cannot clear it. Settings shows a persistent,
+  non-dismissable warning above the list naming the affected copy and the newest copy that has not failed,
+  with `Back up now` and `Open folder` actions; a marker sits beside the Settings button in the sidebar
+  and one note appears at startup, with no modal dialog. When the byte ceiling is crossed under the
+  freeze, one line says older backups are kept until a new copy passes.
 - **A past day nobody wrote in leaves no trace.** `shows_day` keeps the newest day — that is where the
   cursor goes — and every day before it only when it has blocks. The column is a record of what was
   written, not of the calendar, and it fills itself: while it is shorter than the window it pulls older
@@ -771,12 +782,17 @@ the note text only — the editor, rendered blocks, day headings, agenda and ref
 window's chrome keeps the app font. A family that came from another machine is kept in the store but not
 used until it is installed: the notes fall back to the app font and the row says `(not installed)`.
 
-Each backup row has a **Restore** button. Restoring asks first, then saves the current database as
-`pre-restore-<timestamp>.db`, stages the chosen file under `<db>.restoring`, opens it once to prove it is a
+Each backup row has a **Restore** button, disabled on a copy labelled `failed check`. Pressing Restore
+first checks the chosen file with `quick_check` while the dialog shows `Checking the backup…`; a damaged
+copy turns the dialog into a refusal (`This backup can't be restored`) naming the copy and saying nothing
+has changed, with `Choose another backup` and `Close` and no red confirm button. After a passing check the
+confirmation asks first, then saves the current database as `pre-restore-<timestamp>.db`, stages the chosen
+file under `<db>.restoring`, checks the staged copy again with `quick_check`, opens it once to prove it is a
 database (migrating an older copy there, not in place), and only then removes the live files and swaps the
-new one in. A file that is not a usable database is refused before anything live is touched; a failure
-while the store is open is reported in the note line and leaves the column open. A restore replaces the
-undo history, and the confirmation says the current database is saved first.
+new one in. A staged copy that fails its check is deleted before anything live is touched, and the dialog
+shows the same refusal; a file that is not a usable database is refused the same way. A failure while the
+store is open is reported in the note line and leaves the column open. A restore replaces the undo history,
+and the confirmation says the current database is saved first.
 
 Nothing on it goes through the row pipeline: these are not block edits, so they are a separate `Job` that
 answers with a note (`Copied to …`, `Restored …`, `Exported 3 pages and 12 days to …`, `could not export: …`)

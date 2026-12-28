@@ -4737,6 +4737,107 @@ fn run_backup_export_import_and_restore(
             .collect(),
     );
     shot("33-restored");
+
+    // A failed check warns persistently, disables Restore on the failed copy, and refuses a
+    // restore check before the confirmation offers a red button.
+    let backups_dir = root.join("backups");
+    let failed_name = format!(
+        "lognotes-{}T999999.db",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    let failed_copy = backups_dir.join(&failed_name);
+    let mut bytes = std::fs::read(root.join("lognotes.db")).expect("the live bytes");
+    let start = 100.min(bytes.len().saturating_sub(64));
+    for byte in &mut bytes[start..start + 64] {
+        *byte ^= 0xFF;
+    }
+    std::fs::write(&failed_copy, bytes).expect("a damaged backup copy");
+    std::fs::write(
+        backups_dir.join(crate::backup::CHECK_FAILURE_MARKER),
+        format!("{failed_name}\n"),
+    )
+    .expect("the failure marker");
+    std::fs::write(
+        backups_dir.join(crate::backup::FAILED_COPIES_FILE),
+        format!("{failed_name}\n"),
+    )
+    .expect("the failed-copies list");
+    driver::close_settings();
+    driver::click_named(&QString::from("settingsButton"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("backup_warning"))
+            .to_string()
+            .contains(&failed_name)
+    });
+    driver::settle();
+    check(
+        "Settings shows the persistent backup check warning",
+        driver::visible(&QString::from("backupWarning"))
+            && driver::named_text(&QString::from("backupWarningTitle"), 0).to_string()
+                == "A backup copy failed its check"
+            && driver::named_text(&QString::from("backupWarningBody"), 0)
+                .to_string()
+                .contains(&failed_name[8..18]),
+        format!(
+            "title={:?} body={:?}",
+            driver::named_text(&QString::from("backupWarningTitle"), 0).to_string(),
+            driver::named_text(&QString::from("backupWarningBody"), 0).to_string()
+        ),
+    );
+    check(
+        "the failed copy is labelled and its Restore disabled",
+        driver::named_text(&QString::from("backupFailedCheck"), 0).to_string() == "failed check"
+            && !driver::named_bool(&QString::from("restoreBackup"), &QString::from("enabled")),
+        format!(
+            "label={:?} enabled={}",
+            driver::named_text(&QString::from("backupFailedCheck"), 0).to_string(),
+            driver::named_bool(&QString::from("restoreBackup"), &QString::from("enabled"))
+        ),
+    );
+    check(
+        "a marker sits beside the Settings control",
+        driver::visible(&QString::from("settingsWarningMarker"))
+            && driver::named_text(&QString::from("settingsWarningMarker"), 0)
+                .to_string()
+                .contains("Backup check failed"),
+        driver::named_text(&QString::from("settingsWarningMarker"), 0).to_string(),
+    );
+    shot("34-check-warning");
+
+    driver::call_journal(
+        &QString::from("check_backup"),
+        &QString::from(failed_copy.to_string_lossy().as_ref()),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("restore_check")).to_string() == "failed"
+    });
+    check(
+        "a corrupt copy is refused before the restore confirmation",
+        driver::journal_property(&QString::from("restore_error")).to_string() == failed_name,
+        format!(
+            "state={:?} error={:?}",
+            driver::journal_property(&QString::from("restore_check")),
+            driver::journal_property(&QString::from("restore_error"))
+        ),
+    );
+    shot("35-restore-refused");
+
+    let _ = std::fs::remove_file(backups_dir.join(crate::backup::CHECK_FAILURE_MARKER));
+    let _ = std::fs::remove_file(backups_dir.join(crate::backup::FAILED_COPIES_FILE));
+    let _ = std::fs::remove_file(&failed_copy);
+    driver::close_settings();
+    driver::click_named(&QString::from("settingsButton"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("backup_warning"))
+            .to_string()
+            .is_empty()
+    });
+    driver::settle();
+    check(
+        "clearing the marker clears the warning",
+        !driver::visible(&QString::from("backupWarning")),
+        driver::journal_property(&QString::from("backup_warning")).to_string(),
+    );
 }
 
 fn run_completion_code_and_dump(
@@ -7749,6 +7850,191 @@ pub fn run_diagnostics() -> ! {
         hovered,
         "moved the mouse over the link".to_string(),
     );
+    check_qml_diagnostics(&mut check);
+    println!(
+        "{}",
+        if failures == 0 {
+            format!("all steps passed — screenshots in {}", shots.display())
+        } else {
+            format!(
+                "{failures} step(s) failed — screenshots in {}",
+                shots.display()
+            )
+        }
+    );
+    std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+
+/// A deterministic check of the failed-check warning, disabled Restore and restore refusal. It seeds
+/// the persistent marker before launch, so it also proves the startup note and sidebar marker appear
+/// without any modal dialog.
+pub fn run_backup_warning() -> ! {
+    driver::capture_messages();
+    let root = std::env::temp_dir().join("lognotes-livetest-warning");
+    let shots = root.join("shots");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&shots).expect("create the warning test directory");
+    let database = root.join("lognotes.db");
+    {
+        let mut store = Store::open(&database).expect("seed the warning database");
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let day = store.ensure_journal_page(&today).expect("today");
+        store
+            .insert_block(day, None, "notes keep working")
+            .expect("a block");
+    }
+    let backups = crate::backup::directory(&database);
+    std::fs::create_dir_all(&backups).expect("the backups folder");
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let good_name = format!("lognotes-{today}.db");
+    let good = backups.join(&good_name);
+    std::fs::copy(&database, &good).expect("a passing daily copy");
+    let failed_name = format!("lognotes-{today}T235959.db");
+    let failed = backups.join(&failed_name);
+    let mut bytes = std::fs::read(&database).expect("the database bytes");
+    let start = 100.min(bytes.len().saturating_sub(64));
+    for byte in &mut bytes[start..start + 64] {
+        *byte ^= 0xFF;
+    }
+    std::fs::write(&failed, bytes).expect("a damaged backup copy");
+    std::fs::write(
+        backups.join(crate::backup::CHECK_FAILURE_MARKER),
+        format!("{failed_name}\n"),
+    )
+    .expect("the failure marker");
+    std::fs::write(
+        backups.join(crate::backup::FAILED_COPIES_FILE),
+        format!("{failed_name}\n"),
+    )
+    .expect("the failed-copies list");
+    crate::journal::set_database_path(database);
+
+    let _app = QGuiApplication::new();
+    let mut engine = QQmlApplicationEngine::new();
+    let attached = match engine.as_mut() {
+        Some(mut engine) => {
+            engine.as_mut().load(&QUrl::from(MAIN_QML));
+            driver::wait_ms(900);
+            driver::attach(&engine)
+        }
+        None => false,
+    };
+    assert!(attached, "the QML window did not load");
+
+    let mut failures = 0u32;
+    let mut check = |label: &str, ok: bool, detail: String| {
+        println!("{} {label}: {detail}", if ok { "PASS" } else { "FAIL" });
+        if !ok {
+            failures += 1;
+        }
+    };
+    let shot = |name: &str| {
+        let path = shots.join(format!("{name}.png"));
+        let saved = driver::save_png(&QString::from(path.to_string_lossy().as_ref()));
+        println!(
+            "shot {name}: {} ({})",
+            if saved { "ok" } else { "FAILED" },
+            path.display()
+        );
+    };
+
+    wait_until(driver::journal_ready);
+    driver::settle();
+    check(
+        "a startup note names Settings without a modal dialog",
+        note() == "A backup copy failed its check — Settings › Backups.",
+        format!("note={:?}", note()),
+    );
+    check(
+        "a marker sits beside the Settings control",
+        driver::visible(&QString::from("settingsWarningMarker"))
+            && driver::named_text(&QString::from("settingsWarningMarker"), 0)
+                .to_string()
+                .contains("Backup check failed"),
+        driver::named_text(&QString::from("settingsWarningMarker"), 0).to_string(),
+    );
+
+    driver::click_named(&QString::from("settingsButton"), 0);
+    wait_until(|| driver::visible(&QString::from("backupWarning")));
+    driver::settle();
+    check(
+        "Settings shows the persistent warning naming the failed copy",
+        driver::named_text(&QString::from("backupWarningTitle"), 0).to_string()
+            == "A backup copy failed its check"
+            && driver::named_text(&QString::from("backupWarningBody"), 0)
+                .to_string()
+                .contains("Your notes keep working as before.")
+            && driver::visible(&QString::from("backupWarningBackUp"))
+            && driver::visible(&QString::from("backupWarningOpenFolder")),
+        format!(
+            "title={:?} body={:?}",
+            driver::named_text(&QString::from("backupWarningTitle"), 0).to_string(),
+            driver::named_text(&QString::from("backupWarningBody"), 0).to_string()
+        ),
+    );
+    check(
+        "the failed copy is labelled and its Restore disabled",
+        driver::named_text(&QString::from("backupFailedCheck"), 0).to_string() == "failed check"
+            && !driver::named_bool(&QString::from("restoreBackup"), &QString::from("enabled")),
+        format!(
+            "label={:?} enabled={}",
+            driver::named_text(&QString::from("backupFailedCheck"), 0).to_string(),
+            driver::named_bool(&QString::from("restoreBackup"), &QString::from("enabled"))
+        ),
+    );
+    shot("warning-01-settings");
+
+    driver::call_journal(
+        &QString::from("check_backup"),
+        &QString::from(failed.to_string_lossy().as_ref()),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("restore_check")).to_string() == "failed"
+    });
+    driver::open_named(&QString::from("confirmRestore"));
+    driver::settle();
+    check(
+        "a corrupt copy is refused with nothing changed and no red confirm",
+        driver::named_text(&QString::from("restoreRefusalText"), 0)
+            .to_string()
+            .contains("nothing has changed")
+            && driver::visible(&QString::from("chooseAnotherBackup"))
+            && driver::visible(&QString::from("closeRestoreRefusal"))
+            && !driver::visible(&QString::from("confirmRestore")),
+        driver::named_text(&QString::from("restoreRefusalText"), 0).to_string(),
+    );
+    shot("warning-02-refused");
+
+    driver::click_named(&QString::from("closeRestoreRefusal"), 0);
+    driver::settle();
+    // Leave the persistent marker standing: a fresh Back up now copy that passes its check is
+    // what lifts the freeze.
+    let _ = std::fs::remove_file(&failed);
+    let _ = std::fs::remove_file(backups.join(crate::backup::FAILED_COPIES_FILE));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 400.0);
+    driver::settle();
+    driver::click_named(&QString::from("backupWarningBackUp"), 0);
+    wait_until(|| {
+        driver::journal_property(&QString::from("backup_warning"))
+            .to_string()
+            .is_empty()
+    });
+    driver::settle();
+    let backups_json = driver::journal_property(&QString::from("backups")).to_string();
+    check(
+        "a passing fresh backup clears the warning and re-enables Restore",
+        !driver::visible(&QString::from("backupWarning"))
+            && !driver::visible(&QString::from("backupFailedCheck"))
+            && driver::visible(&QString::from("restoreBackup"))
+            && backups_json.contains("\"failedCheck\": false")
+            && !backups_json.contains("\"failedCheck\": true"),
+        format!(
+            "warning={:?} warningVisible={} backups={backups_json}",
+            driver::journal_property(&QString::from("backup_warning")),
+            driver::visible(&QString::from("backupWarning")),
+        ),
+    );
+    shot("warning-03-cleared");
     check_qml_diagnostics(&mut check);
     println!(
         "{}",

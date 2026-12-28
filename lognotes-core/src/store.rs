@@ -1744,6 +1744,18 @@ impl Store {
         Ok(())
     }
 
+    /// Run SQLite's `PRAGMA quick_check` on this connection. Returns the first problem SQLite
+    /// reports when the database is corrupt, or `Ok(())` when it reports `ok`.
+    pub fn quick_check(&self) -> Result<()> {
+        check_connection(&self.conn)
+    }
+
+    /// Run `PRAGMA quick_check` on a database file without migrating or sweeping it.
+    pub fn quick_check_file(path: impl AsRef<Path>) -> Result<()> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        check_connection(&conn)
+    }
+
     /// A stored setting, or `None` when it was never written.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
@@ -3083,6 +3095,15 @@ fn read_block_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Bl
         collapsed: row.get(offset + 6)?,
         child_count: 0,
     })
+}
+
+fn check_connection(conn: &Connection) -> Result<()> {
+    let result: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+    if result.eq_ignore_ascii_case("ok") {
+        Ok(())
+    } else {
+        Err(Error::Backup(result))
+    }
 }
 
 /// Copy an existing graph before a schema step touches it. A fresh file has nothing to copy.
