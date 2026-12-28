@@ -1019,13 +1019,17 @@ impl Store {
 
     /// Attach several images at `caret`, in order, as one undo step — what a multi-file drop does
     /// once the shell has refused the files that are not images. Every image is validated before
-    /// anything is written, so a refusal among them changes nothing.
+    /// anything is written, so a refusal among them changes nothing. An empty slice attaches
+    /// nothing and records no undo step.
     pub fn attach_images(
         &mut self,
         block_id: i64,
         caret: usize,
         images: &[(&[u8], &str)],
     ) -> Result<Vec<String>> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
         let record = block_record(&self.conn, block_id)?;
         if caret > record.content.len() || !record.content.is_char_boundary(caret) {
             return Err(Error::BadOffset(caret));
@@ -3974,17 +3978,41 @@ fn push_rows(
 
 /// A window of `text` around the first match of `needle`, cut at character boundaries and marked with
 /// ellipses where it was cut — with the match's own range inside that window.
+///
+/// The match is found in the searchable projection (image references replaced by their alt text), the
+/// same text the index read, and mapped back to raw offsets: a word from an alt text matches inside
+/// the alt, never inside a hash that happens to contain it. The window never cuts a reference in
+/// half — one the match sits in is kept whole, one it merely overlaps is left out whole — so a
+/// snippet never shows a raw fragment of `](asset:<hash>`.
 fn snippet(text: &str, needle: &str) -> (String, Option<(usize, usize)>) {
     const WINDOW: usize = 60;
 
-    let start = text.to_lowercase().find(needle).unwrap_or(0);
+    let scan = markdown::scan(text);
+    let projected = markdown::searchable_text(text);
+    let found = projected.to_lowercase().find(needle).map(|at| {
+        (
+            projection_to_raw(text, &scan, at, false),
+            projection_to_raw(text, &scan, at + needle.len(), true),
+        )
+    });
+    let (start, end) = found.unwrap_or((0, 0));
+
     let mut from = start.saturating_sub(WINDOW / 2);
     while from > 0 && !text.is_char_boundary(from) {
         from -= 1;
     }
-    let mut to = (start + needle.len() + WINDOW / 2).min(text.len());
+    let mut to = (end + WINDOW / 2).min(text.len());
     while to < text.len() && !text.is_char_boundary(to) {
         to += 1;
+    }
+    for image in &scan.images {
+        let overlaps = image.start < end && start < image.end;
+        if image.start < from && from < image.end {
+            from = if overlaps { image.start } else { image.end };
+        }
+        if image.start < to && to < image.end {
+            to = if overlaps { image.end } else { image.start };
+        }
     }
 
     let mut out = String::new();
@@ -3992,17 +4020,47 @@ fn snippet(text: &str, needle: &str) -> (String, Option<(usize, usize)>) {
         out.push('…');
     }
     let lead = out.len();
-    let body = text[from..to].trim();
-    // Trimming the window can move the match: find it again in what is actually shown.
-    let matched = body
-        .to_lowercase()
-        .find(needle)
-        .map(|at| (lead + at, lead + at + needle.len()));
+    let window = &text[from..to];
+    let body = window.trim();
+    let trimmed = window.len() - window.trim_start().len();
+    let matched =
+        found.map(|(start, end)| (lead + start - from - trimmed, lead + end - from - trimmed));
     out.push_str(body);
     if to < text.len() {
         out.push('…');
     }
     (out, matched)
+}
+
+/// Where a byte offset in the searchable projection sits in the raw text. The projection is the raw
+/// text with each reference replaced by its alt, so it walks as alternating raw gaps and alt texts;
+/// a boundary offset belongs to the segment it ends (`is_end`) or the one it starts.
+fn projection_to_raw(text: &str, scan: &markdown::Scan, offset: usize, is_end: bool) -> usize {
+    // (projection start, projection end, raw start) per segment.
+    let mut segments: Vec<(usize, usize, usize)> = Vec::new();
+    let mut projected = 0;
+    let mut cursor = 0;
+    for image in &scan.images {
+        if image.start > cursor {
+            segments.push((projected, projected + image.start - cursor, cursor));
+            projected += image.start - cursor;
+        }
+        if !image.alt.is_empty() {
+            segments.push((projected, projected + image.alt.len(), image.start + 2));
+            projected += image.alt.len();
+        }
+        cursor = image.end;
+    }
+    if cursor < text.len() {
+        segments.push((projected, projected + text.len() - cursor, cursor));
+    }
+
+    for &(from, to, raw) in &segments {
+        if offset < to || (is_end && offset == to) {
+            return raw + offset.saturating_sub(from);
+        }
+    }
+    text.len()
 }
 
 fn read_page(row: &rusqlite::Row<'_>) -> rusqlite::Result<Page> {

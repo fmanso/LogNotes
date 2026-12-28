@@ -272,7 +272,10 @@ fn read_images(directory: &Path, bullets: &mut [Bullet]) -> (Vec<(ImageInfo, Vec
             let ImageTarget::File(target) = &image.target else {
                 continue;
             };
+            // A `File` target is an `assets/` spelling by construction, so a name that does not
+            // resolve to one flat file in `assets/` is a refused reference: counted, text kept.
             let Some(file) = asset_file_name(target) else {
+                missing += 1;
                 continue;
             };
             let read = fs::read(directory.join("assets").join(&file))
@@ -294,18 +297,20 @@ fn read_images(directory: &Path, bullets: &mut [Bullet]) -> (Vec<(ImageInfo, Vec
 }
 
 /// The file an asset reference names, when it is one of the folder spellings: `../assets/<file>`,
-/// `./assets/<file>`, or `assets/<file>`. Only the final component is ever read, so a reference can
-/// never walk out of `assets/`, and `%20`-style escapes Logseq writes are undone.
+/// `./assets/<file>`, or `assets/<file>`. The name is percent-decoded first — `%20`-style escapes
+/// Logseq writes are undone — and then refused if what is left is not one flat file name: decoding
+/// after taking the final component would let `..%2F..%2Fsecret.png` decode into a path that walks
+/// out of `assets/` (with `%5C` doing the same on Windows).
 fn asset_file_name(target: &str) -> Option<String> {
     let rest = target
         .strip_prefix("../assets/")
         .or_else(|| target.strip_prefix("./assets/"))
         .or_else(|| target.strip_prefix("assets/"))?;
-    let name = rest.rsplit('/').next()?;
-    if name.is_empty() {
+    let name = percent_decode(rest);
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
         return None;
     }
-    Some(percent_decode(name))
+    Some(name)
 }
 
 fn percent_decode(text: &str) -> String {
@@ -701,6 +706,34 @@ mod tests {
             bullets.iter().map(|b| b.depth).collect::<Vec<_>>(),
             [0, 1, 2]
         );
+    }
+
+    #[test]
+    fn an_asset_name_cannot_walk_out_of_assets() {
+        assert_eq!(
+            asset_file_name("../assets/shot.png").as_deref(),
+            Some("shot.png")
+        );
+        assert_eq!(
+            asset_file_name("./assets/my%20shot.png").as_deref(),
+            Some("my shot.png"),
+            "escapes Logseq writes are undone"
+        );
+        assert_eq!(
+            asset_file_name("assets/shot.png").as_deref(),
+            Some("shot.png")
+        );
+        for target in [
+            "../assets/..%2F..%2Fsecret.png",
+            "../assets/..%5C..%5Csecret.png",
+            "../assets/%2E%2E%2Fsecret.png",
+            "../assets/sub/shot.png",
+            "../assets/..",
+            "../assets/",
+            "../images/shot.png",
+        ] {
+            assert_eq!(asset_file_name(target), None, "{target} is refused");
+        }
     }
 
     // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A date file name

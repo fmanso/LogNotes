@@ -95,7 +95,8 @@ pub enum ImageTarget {
     Asset(String),
     /// An `http(s)` URL. Rendered as its alt text; the app fetches nothing.
     Remote(String),
-    /// Anything else, as an imported folder spells it: `../assets/<file>` and its kin.
+    /// A folder path as an imported folder spells it: `../assets/<file>`, `./assets/<file>`, or
+    /// `assets/<file>`. No other path is an image reference; `![x](foo.png)` is plain text.
     File(String),
 }
 
@@ -237,44 +238,199 @@ pub fn in_fence(text: &str, byte_offset: usize) -> bool {
 ///
 /// A block at rest shows its text with the syntax marks removed, so the offset the view hit-tests is
 /// counted in the shown text while the editor counts in the raw one. Both are UTF-16 units, as a Qt text
-/// document counts them.
-pub fn raw_position(text: &str, rendered: usize) -> usize {
+/// document counts them. `stored` answers whether an `asset:` hash has bytes in the store — the same
+/// answer `to_html_block` was given — because only a stored reference is hidden from the shown text;
+/// a remote, folder, or dangling reference shows as `[alt]` and a click inside the brackets lands in
+/// the alt text.
+pub fn raw_position(text: &str, rendered: usize, stored: &dyn Fn(&str) -> bool) -> usize {
     let scan = scan(text);
-    let mut raw = 0;
-    let mut shown = 0;
-    let mut cursor = 0;
+    let hidden = omitted_ranges(text, &scan, stored);
+    let mut walker = Walker {
+        text,
+        cursor: 0,
+        raw: 0,
+        shown: 0,
+        rendered,
+    };
 
     for span in &scan.spans {
-        if span.start > cursor {
-            let gap = &text[cursor..span.start];
-            let length = gap.encode_utf16().count();
-            if shown + length > rendered {
-                return raw + prefix_utf16(gap, rendered - shown);
-            }
-            shown += length;
-            raw += length;
+        if span.start > walker.cursor
+            && let Some(found) = walker.raw_piece(walker.cursor, span.start, &hidden)
+        {
+            return found;
         }
-
-        let piece = &text[span.start..span.end];
-        let length = piece.encode_utf16().count();
-        // Syntax marks and an image's alt are both absent from the shown text: the drawn image
-        // below the line is the reference's representation there.
-        if !span.style.contains(Style::DIM) && !span.style.contains(Style::IMAGE) {
-            if shown + length > rendered {
-                return raw + prefix_utf16(piece, rendered - shown);
+        walker.advance(span.start);
+        if span.style.contains(Style::IMAGE) {
+            let image = image_of(&scan, span);
+            if image.is_some_and(|image| is_omitted(image, stored)) {
+                walker.advance(span.end);
+            } else if let Some(found) = walker.bracket_piece(span) {
+                return found;
             }
-            shown += length;
+        } else if span.style.contains(Style::DIM) {
+            walker.advance(span.end);
+        } else if let Some(found) = walker.raw_piece(span.start, span.end, &hidden) {
+            return found;
         }
-        raw += length;
-        cursor = span.end;
     }
 
-    let tail = &text[cursor..];
-    let length = tail.encode_utf16().count();
-    if shown + length > rendered {
-        return raw + prefix_utf16(tail, rendered - shown);
+    if walker.cursor < text.len()
+        && let Some(found) = walker.raw_piece(walker.cursor, text.len(), &hidden)
+    {
+        return found;
     }
-    raw + length
+    walker.advance(text.len());
+    walker.raw
+}
+
+/// The shown-text walk behind `raw_position`: `cursor`/`raw` track the raw byte offset and its UTF-16
+/// count, `shown` the UTF-16 units the rendered line has emitted so far.
+struct Walker<'a> {
+    text: &'a str,
+    cursor: usize,
+    raw: usize,
+    shown: usize,
+    rendered: usize,
+}
+
+impl Walker<'_> {
+    fn advance(&mut self, to: usize) {
+        if to > self.cursor {
+            self.raw += self.text[self.cursor..to].encode_utf16().count();
+            self.cursor = to;
+        }
+    }
+
+    /// A piece of raw text shown as itself, minus any hidden ranges inside it. Returns the raw
+    /// position when the rendered caret falls inside the piece.
+    fn raw_piece(&mut self, start: usize, end: usize, hidden: &[(usize, usize)]) -> Option<usize> {
+        for (from, to) in visible_subranges(start, end, hidden) {
+            self.advance(from);
+            let piece = &self.text[from..to];
+            let length = piece.encode_utf16().count();
+            if self.shown + length > self.rendered {
+                return Some(self.raw + prefix_utf16(piece, self.rendered - self.shown));
+            }
+            self.shown += length;
+            self.advance(to);
+        }
+        None
+    }
+
+    /// An image shown as `[alt]` (or `[Image]`): the opening bracket lands on the `!`, a click in the
+    /// alt lands in the alt, and the closing bracket lands just past it.
+    fn bracket_piece(&mut self, span: &Span) -> Option<usize> {
+        self.advance(span.start);
+        let alt = &self.text[span.start..span.end];
+        let name = if alt.trim().is_empty() { "Image" } else { alt };
+        let length = 2 + name.encode_utf16().count();
+        if self.shown + length > self.rendered {
+            let offset = self.rendered - self.shown;
+            return Some(match offset {
+                // `![` is two ASCII units before the alt.
+                0 => self.raw - 2,
+                _ if offset <= name.encode_utf16().count() => {
+                    self.raw + prefix_utf16(alt, offset - 1)
+                }
+                _ => self.raw + alt.encode_utf16().count(),
+            });
+        }
+        self.shown += length;
+        self.advance(span.end);
+        None
+    }
+}
+
+/// The image an alt span belongs to: the alt starts two bytes (`![`) after the reference does.
+fn image_of<'a>(scan: &'a Scan, span: &Span) -> Option<&'a ImageRef> {
+    scan.images
+        .iter()
+        .find(|image| image.start + 2 == span.start)
+}
+
+/// Whether a block at rest hides this reference: only a stored asset, whose drawn image below the
+/// line represents it. Remote, folder, and dangling references stay visible as `[alt]`.
+fn is_omitted(image: &ImageRef, stored: &dyn Fn(&str) -> bool) -> bool {
+    matches!(&image.target, ImageTarget::Asset(hash) if stored(hash))
+}
+
+/// The raw ranges a block at rest does not show for its omitted references: the references
+/// themselves, plus enough of the spaces around them that the shown line keeps exactly one space at
+/// the join — HTML would collapse a double space anyway, and then the shown text the view counts
+/// would disagree with this mapping by one. A reference at a line's edge takes its edge spaces with
+/// it, so an image-only block shows an empty line. Consecutive omitted references with only spaces
+/// between them join as one.
+fn omitted_ranges(text: &str, scan: &Scan, stored: &dyn Fn(&str) -> bool) -> Vec<(usize, usize)> {
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    for image in scan.images.iter().filter(|image| is_omitted(image, stored)) {
+        match groups.last_mut() {
+            Some((_, end)) if text[*end..image.start].chars().all(|c| c == ' ') => {
+                *end = image.end;
+            }
+            _ => groups.push((image.start, image.end)),
+        }
+    }
+
+    let mut hidden = Vec::new();
+    for (start, end) in groups {
+        let before = text[..start].len() - text[..start].trim_end_matches(' ').len();
+        let after = text[end..].len() - text[end..].trim_start_matches(' ').len();
+        let line_start = text[..start - before]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c == '\n');
+        let line_end = text[end + after..].chars().next().is_none_or(|c| c == '\n');
+        match (before > 0, after > 0) {
+            // Spaces both sides: keep the one just before the reference, hide the rest.
+            (true, true) => {
+                if before > 1 {
+                    hidden.push((start - before, start - 1));
+                }
+                hidden.push((start, end + after));
+            }
+            (true, false) if line_end => hidden.push((start - before, end)),
+            (true, false) => {
+                if before > 1 {
+                    hidden.push((start - before, start - 1));
+                }
+                hidden.push((start, end));
+            }
+            (false, true) if line_start => hidden.push((start, end + after)),
+            (false, true) => {
+                hidden.push((start, end));
+                if after > 1 {
+                    hidden.push((end + 1, end + after));
+                }
+            }
+            (false, false) => hidden.push((start, end)),
+        }
+    }
+    hidden
+}
+
+/// The parts of `[start, end)` outside every hidden range, in order.
+fn visible_subranges(start: usize, end: usize, hidden: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut cursor = start;
+    for &(from, to) in hidden {
+        if to <= cursor {
+            continue;
+        }
+        if from >= end {
+            break;
+        }
+        if from > cursor {
+            out.push((cursor, from.min(end)));
+        }
+        cursor = cursor.max(to);
+        if cursor >= end {
+            return out;
+        }
+    }
+    if cursor < end {
+        out.push((cursor, end));
+    }
+    out
 }
 
 /// How many UTF-16 units the first `units` of `text` take, stopping at a character boundary.
@@ -410,15 +566,16 @@ pub fn open_completion(text: &str, byte_offset: usize) -> Option<OpenCompletion>
 /// Every character of the note is escaped, so a block that contains markup shows that markup instead of
 /// becoming it.
 pub fn to_html(text: &str, colours: &Ink) -> String {
-    render(text, false, Some(colours), None)
+    render_with(text, false, Some(colours), None, ImageMode::Bracket)
 }
 
-/// How a rendering treats an image reference: a block at rest omits it (the drawn image below the
-/// line represents it), while a one-line summary or a board card shows the alt text in brackets.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ImageMode {
-    Omit,
+/// How a rendering treats an image reference: a block at rest omits a stored one (the drawn image
+/// below the line represents it) and brackets the rest, while a one-line summary or a board card
+/// brackets every reference's alt text.
+#[derive(Clone, Copy)]
+enum ImageMode<'a> {
     Bracket,
+    OmitStored(&'a dyn Fn(&str) -> bool),
 }
 
 /// The colours the rendered HTML uses: a fence's tokens, and links. Passed in rather than owned here —
@@ -437,8 +594,20 @@ pub struct Ink<'a> {
 
 /// The same rendering for a block that is not being edited: line breaks are kept, so a fence stays a
 /// block of code instead of collapsing into one line, and a fence whose language is known is coloured.
-pub fn to_html_block(text: &str, colours: &Ink) -> String {
-    render(text, true, Some(colours), None)
+///
+/// Only a reference whose bytes are stored is omitted from the line — the drawn image below it
+/// represents it, and the spaces at the join collapse to one. A remote, folder, or dangling reference
+/// has no picture below, so it shows as `[alt]` (`[Image]` when the alt is empty) rather than
+/// vanishing from the sentence. `stored` answers whether an `asset:` hash is in the store; the
+/// bridge builds it from the block's `block_images`.
+pub fn to_html_block(text: &str, colours: &Ink, stored: &dyn Fn(&str) -> bool) -> String {
+    render_with(
+        text,
+        true,
+        Some(colours),
+        None,
+        ImageMode::OmitStored(stored),
+    )
 }
 
 /// The block rendering for a board card: line breaks kept, but an image reference shows its alt text
@@ -451,22 +620,7 @@ pub fn to_html_card(text: &str, colours: &Ink) -> String {
 /// why it matched. The range is marked where the text is escaped, not by cutting the string first: a
 /// match inside a `[[link]]` must not split it into two unclosed halves.
 pub fn to_html_marked(text: &str, mark: (usize, usize), colours: &Ink) -> String {
-    render(text, false, Some(colours), Some(mark))
-}
-
-fn render(
-    text: &str,
-    keep_lines: bool,
-    colours: Option<&Ink>,
-    mark: Option<(usize, usize)>,
-) -> String {
-    // A summary row brackets the alt; a block at rest omits the reference entirely.
-    let images = if keep_lines {
-        ImageMode::Omit
-    } else {
-        ImageMode::Bracket
-    };
-    render_with(text, keep_lines, colours, mark, images)
+    render_with(text, false, Some(colours), Some(mark), ImageMode::Bracket)
 }
 
 fn render_with(
@@ -477,31 +631,37 @@ fn render_with(
     images: ImageMode,
 ) -> String {
     let scan = scan(text);
+    let hidden = match images {
+        ImageMode::Bracket => Vec::new(),
+        ImageMode::OmitStored(stored) => omitted_ranges(text, &scan, stored),
+    };
     let mut html = String::new();
     let mut cursor = 0;
 
     for span in &scan.spans {
         if span.start > cursor {
-            escape_into_marked(
-                &mut html,
-                &text[cursor..span.start],
-                keep_lines,
-                cursor,
-                mark,
-                colours,
+            emit_text(
+                &mut html, text, cursor, span.start, keep_lines, mark, colours, &hidden,
             );
         }
         if span.style.contains(Style::IMAGE) {
-            if images == ImageMode::Bracket {
-                // The alt text in brackets, or "Image" when there is none: a summary must say a
-                // picture sits there, in words.
+            let omitted = match images {
+                ImageMode::Bracket => false,
+                ImageMode::OmitStored(stored) => {
+                    image_of(&scan, span).is_some_and(|image| is_omitted(image, stored))
+                }
+            };
+            if !omitted {
+                // The alt text in brackets, or "Image" when there is none: the line must say a
+                // picture sits there, in words. The mark applies inside the alt, so a search for a
+                // word from it highlights where it matched.
                 let alt = &text[span.start..span.end];
                 html.push('[');
-                escape_into(
-                    &mut html,
-                    if alt.trim().is_empty() { "Image" } else { alt },
-                    keep_lines,
-                );
+                if alt.trim().is_empty() {
+                    escape_into(&mut html, "Image", keep_lines);
+                } else {
+                    escape_into_marked(&mut html, alt, keep_lines, span.start, mark, colours);
+                }
                 html.push(']');
             }
         } else if !span.style.contains(Style::DIM) {
@@ -515,13 +675,8 @@ fn render_with(
                 (Some(language), Some(colours)) => {
                     write_code(&mut html, &text[span.start..span.end], language, colours)
                 }
-                _ => escape_into_marked(
-                    &mut html,
-                    &text[span.start..span.end],
-                    keep_lines,
-                    span.start,
-                    mark,
-                    colours,
+                _ => emit_text(
+                    &mut html, text, span.start, span.end, keep_lines, mark, colours, &hidden,
                 ),
             }
             close_tags(&mut html, span.style);
@@ -530,13 +685,15 @@ fn render_with(
     }
 
     if cursor < text.len() {
-        escape_into_marked(
+        emit_text(
             &mut html,
-            &text[cursor..],
-            keep_lines,
+            text,
             cursor,
+            text.len(),
+            keep_lines,
             mark,
             colours,
+            &hidden,
         );
     }
 
@@ -552,6 +709,26 @@ fn render_with(
     }
 
     html
+}
+
+/// Emit `text[start..end]` escaped, skipping the hidden ranges an omitted reference left behind.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one rendering piece, threaded through"
+)]
+fn emit_text(
+    html: &mut String,
+    text: &str,
+    start: usize,
+    end: usize,
+    keep_lines: bool,
+    mark: Option<(usize, usize)>,
+    colours: Option<&Ink>,
+    hidden: &[(usize, usize)],
+) {
+    for (from, to) in visible_subranges(start, end, hidden) {
+        escape_into_marked(html, &text[from..to], keep_lines, from, mark, colours);
+    }
 }
 
 /// The language a code span belongs to, when it sits inside a fence whose language is known.
@@ -785,21 +962,30 @@ fn scan_inline(out: &mut Scan, text: &str, from: usize, to: usize, base: Style, 
             if let Some((alt_end, image_end)) = markdown_link(text, i + 1, to) {
                 let alt = &text[i + 2..alt_end];
                 let target = text[alt_end + 2..image_end - 1].trim();
-                if let Some(target) = image_target(target) {
-                    push_plain(out, plain, i, base);
-                    out.push(i, i + 2, Style::DIM);
-                    out.push(i + 2, alt_end, base | Style::IMAGE);
-                    out.push(alt_end, image_end, Style::DIM);
-                    out.images.push(ImageRef {
-                        alt: alt.to_string(),
-                        target,
-                        start: i,
-                        end: image_end,
-                    });
-                    i = image_end;
-                    plain = i;
-                    handled = true;
+                match image_target(target) {
+                    Some(target) => {
+                        push_plain(out, plain, i, base);
+                        out.push(i, i + 2, Style::DIM);
+                        out.push(i + 2, alt_end, base | Style::IMAGE);
+                        out.push(alt_end, image_end, Style::DIM);
+                        out.images.push(ImageRef {
+                            alt: alt.to_string(),
+                            target,
+                            start: i,
+                            end: image_end,
+                        });
+                        i = image_end;
+                        plain = i;
+                    }
+                    None => {
+                        // Not an image this app reads — a malformed `asset:` hash, a target with
+                        // spaces, a path outside `assets/`. The whole construction is plain text:
+                        // consume it without scanning inside, so it never becomes a link the view
+                        // would offer to open. Leaving `plain` where it is keeps it in the plain run.
+                        i = image_end;
+                    }
                 }
+                handled = true;
             }
         } else if character == '[' {
             if rest.starts_with("[[") {
@@ -961,7 +1147,9 @@ fn markdown_link(text: &str, i: usize, to: usize) -> Option<(usize, usize)> {
 }
 
 /// What an image reference's target names, or `None` when it is not a reference this app reads: an
-/// `asset:` target must carry a whole hash, and a target with whitespace is not a target at all.
+/// `asset:` target must carry a whole hash, a target with whitespace is not a target at all, and a
+/// folder path must be one of the `assets/` spellings import resolves — any other path
+/// (`foo.png`, `./images/a.png`) is plain text, not an image and not a link.
 fn image_target(target: &str) -> Option<ImageTarget> {
     if target.is_empty() || target.chars().any(char::is_whitespace) {
         return None;
@@ -972,7 +1160,12 @@ fn image_target(target: &str) -> Option<ImageTarget> {
     if target.starts_with("http://") || target.starts_with("https://") {
         return Some(ImageTarget::Remote(target.to_string()));
     }
-    Some(ImageTarget::File(target.to_string()))
+    for prefix in ["../assets/", "./assets/", "assets/"] {
+        if let Some(file) = target.strip_prefix(prefix) {
+            return (!file.is_empty()).then(|| ImageTarget::File(target.to_string()));
+        }
+    }
+    None
 }
 
 fn push_plain(out: &mut Scan, start: usize, end: usize, style: Style) {
@@ -1287,18 +1480,18 @@ mod tests {
         let text = "**bold** and `code`";
 
         // The shown text is "bold and code": `and` starts at 5 there and at 9 in the raw text.
-        assert_eq!(raw_position(text, 5), 9);
+        assert_eq!(raw_position(text, 5, &|_| false), 9);
         assert_eq!(
-            raw_position(text, 9),
+            raw_position(text, 9, &|_| false),
             14,
             "the c of code, past its backtick"
         );
-        assert_eq!(raw_position(text, 10), 15);
+        assert_eq!(raw_position(text, 10, &|_| false), 15);
         // A click on the first shown character lands before it — inside the marks, where that
         // character starts.
-        assert_eq!(raw_position(text, 0), 2);
+        assert_eq!(raw_position(text, 0, &|_| false), 2);
         assert_eq!(
-            raw_position(text, usize::MAX / 2),
+            raw_position(text, usize::MAX / 2, &|_| false),
             text.len(),
             "past the end"
         );
@@ -1309,15 +1502,18 @@ mod tests {
         let text = "🎉 **bold**";
 
         // The emoji is two UTF-16 units, so `b` is at 3 in the shown text and at 5 in the raw one.
-        assert_eq!(raw_position(text, 3), 5);
+        assert_eq!(raw_position(text, 3, &|_| false), 5);
     }
 
     #[test]
     fn a_block_at_rest_keeps_its_line_breaks() {
-        let html = to_html_block("```mermaid\ngraph TD\n  A --> B\n```", &INK);
+        let html = to_html_block("```mermaid\ngraph TD\n  A --> B\n```", &INK, &|_| false);
 
         assert_eq!(html, "<code>graph TD</code><br><code>  A --&gt; B</code>");
-        assert_eq!(to_html_block("first\nsecond", &INK), "first<br>second");
+        assert_eq!(
+            to_html_block("first\nsecond", &INK, &|_| false),
+            "first<br>second"
+        );
         assert_eq!(
             to_html("first\nsecond", &INK),
             "first second",
@@ -1327,7 +1523,7 @@ mod tests {
 
     #[test]
     fn a_fence_of_a_known_language_is_coloured() {
-        let html = to_html_block("```python\ndef f():\n    return 1\n```", &INK);
+        let html = to_html_block("```python\ndef f():\n    return 1\n```", &INK, &|_| false);
 
         assert!(
             html.contains("<span style=\"color:#k\">def</span>"),
@@ -1341,7 +1537,7 @@ mod tests {
 
     #[test]
     fn a_fence_of_an_unknown_language_stays_plain() {
-        let html = to_html_block("```mermaid\ngraph TD\n```", &INK);
+        let html = to_html_block("```mermaid\ngraph TD\n```", &INK, &|_| false);
 
         assert!(
             !html.contains("<span style=\"color:"),
@@ -1352,7 +1548,9 @@ mod tests {
 
     #[test]
     fn code_inside_a_fence_is_escaped_before_it_is_coloured() {
-        let html = to_html_block("```html\n<script>alert('x')</script>\n```", &INK);
+        let html = to_html_block("```html\n<script>alert('x')</script>\n```", &INK, &|_| {
+            false
+        });
 
         assert!(html.contains("&lt;script"), "not escaped: {html}");
         assert!(!html.contains("<script>"), "raw markup leaked: {html}");
@@ -1463,6 +1661,11 @@ mod tests {
     }
     const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+    /// The stored-answer for tests whose reference names `HASH`.
+    fn stored(hash: &str) -> bool {
+        hash == HASH
+    }
+
     // Covers add-block-images: block-images / An image is Markdown in the block text / Two images in one block
     #[test]
     fn images_are_found_in_order_and_are_not_links() {
@@ -1499,17 +1702,72 @@ mod tests {
             ImageTarget::Remote("https://example.com/x.png".to_string())
         );
         assert_eq!(to_html(text, &INK), "see [diagram] here");
-        assert_eq!(to_html_block(text, &INK), "see  here");
+        // At rest too: nothing is drawn below a remote image, so the alt stays in the sentence.
+        assert_eq!(to_html_block(text, &INK, &|_| false), "see [diagram] here");
+        assert_eq!(
+            to_html_block("see ![](https://example.com/x.png) here", &INK, &|_| false),
+            "see [Image] here",
+            "an empty alt reads Image"
+        );
+        // A click inside the brackets lands in the alt text.
+        let shown = "see [diagram] here";
+        assert_eq!(
+            raw_position(text, shown.find("diagram").expect("diagram"), &|_| false),
+            text.find("diagram").expect("diagram")
+        );
+        assert_eq!(
+            raw_position(text, shown.find('[').expect("bracket"), &|_| false),
+            text.find('!').expect("bang")
+        );
     }
 
     #[test]
     fn a_malformed_asset_reference_is_plain_text() {
-        assert!(scan("![x](asset:notahash)").images.is_empty());
-        assert!(scan("![x](asset:)").images.is_empty());
-        assert!(scan("![x](two words.png)").images.is_empty());
+        for text in [
+            "![x](asset:notahash)",
+            "![x](asset:)",
+            "![x](two words.png)",
+            "![x](foo.png)",
+            "![x](./images/a.png)",
+            "![x](../assets/)",
+        ] {
+            let scan = scan(text);
+            assert!(scan.images.is_empty(), "{text} is not an image");
+            assert!(scan.links.is_empty(), "{text} must not become a link");
+            assert_eq!(to_html(text, &INK), text, "{text} shows literally");
+            assert_eq!(
+                to_html_block(text, &INK, &|_| false),
+                text,
+                "{text} shows literally at rest"
+            );
+        }
+        // The folder spellings import resolves are images; a tag after plain text still scans.
+        for target in ["../assets/shot.png", "./assets/shot.png", "assets/shot.png"] {
+            let text = format!("![x]({target})");
+            assert_eq!(
+                scan(&text).images[0].target,
+                ImageTarget::File(target.to_string())
+            );
+        }
+        assert_eq!(targets("![x](foo.png) and #idea"), ["idea"]);
+    }
+
+    #[test]
+    fn only_a_stored_reference_leaves_the_block_line() {
+        // A dangling asset and a folder path have no picture below the line: the alt shows.
+        let dangling = format!("see ![lost shot](asset:{HASH}) here");
         assert_eq!(
-            scan("![x](../assets/shot.png)").images[0].target,
-            ImageTarget::File("../assets/shot.png".to_string())
+            to_html_block(&dangling, &INK, &|_| false),
+            "see [lost shot] here"
+        );
+        assert_eq!(
+            to_html_block("see ![gone](../assets/gone.png) here", &INK, &|_| false),
+            "see [gone] here"
+        );
+        assert_eq!(
+            to_html_block(&dangling, &INK, &stored),
+            "see here",
+            "stored: omitted, one space at the join"
         );
     }
 
@@ -1518,22 +1776,62 @@ mod tests {
     fn the_block_line_hides_the_reference_and_the_caret_maps_across_it() {
         let text = format!("the error dialog ![dialog](asset:{HASH}) from Tuesday");
 
-        assert_eq!(to_html_block(&text, &INK), "the error dialog  from Tuesday");
+        // One space at the join: the shown line is what the view counts, with no double space for
+        // HTML to collapse out from under the caret mapping.
+        assert_eq!(
+            to_html_block(&text, &INK, &stored),
+            "the error dialog from Tuesday"
+        );
         assert_eq!(
             to_html(&text, &INK),
             "the error dialog [dialog] from Tuesday"
         );
+
+        let shown_tuesday = "the error dialog from ".len();
         assert_eq!(
-            to_html_card(&text, &INK),
-            "the error dialog [dialog] from Tuesday"
+            raw_position(&text, shown_tuesday, &stored),
+            text.find("Tuesday").expect("Tuesday")
+        );
+        // The join space itself is the space before the reference.
+        assert_eq!(
+            raw_position(&text, "the error dialog".len(), &stored),
+            "the error dialog".len()
         );
 
-        // Shown: "the error dialog  from Tuesday"; in the raw
-        // text it sits past the whole reference.
-        let shown_tuesday = "the error dialog  from ".len();
+        // Edge and doubled joins collapse the same way.
         assert_eq!(
-            raw_position(&text, shown_tuesday),
-            text.find("Tuesday").expect("Tuesday")
+            to_html_block(
+                &format!("![dialog](asset:{HASH}) from Tuesday"),
+                &INK,
+                &stored
+            ),
+            "from Tuesday"
+        );
+        assert_eq!(
+            to_html_block(
+                &format!("the dialog ![dialog](asset:{HASH})"),
+                &INK,
+                &stored
+            ),
+            "the dialog"
+        );
+        assert_eq!(
+            to_html_block(
+                &format!("a  ![one](asset:{HASH})  ![two](asset:{HASH})  b"),
+                &INK,
+                &stored
+            ),
+            "a b"
+        );
+    }
+
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A board card carrying an image
+    #[test]
+    fn a_board_card_shows_the_alt_in_brackets() {
+        let text = format!("the error dialog ![dialog](asset:{HASH})\nfrom Tuesday");
+        assert_eq!(
+            to_html_card(&text, &INK),
+            "the error dialog [dialog]<br>from Tuesday"
         );
     }
 
@@ -1541,7 +1839,12 @@ mod tests {
     #[test]
     fn an_image_only_block_has_an_empty_line_and_a_bracketed_summary() {
         let text = format!("![dialog](asset:{HASH})");
-        assert_eq!(to_html_block(&text, &INK), "");
+        assert_eq!(to_html_block(&text, &INK, &stored), "");
+        assert_eq!(
+            to_html_block(&text, &INK, &|_| false),
+            "[dialog]",
+            "dangling: the alt is the line"
+        );
         assert_eq!(to_html(&text, &INK), "[dialog]");
     }
 
@@ -1552,7 +1855,19 @@ mod tests {
         let scan = scan(&text);
         assert_eq!(scan.images[0].name(), "Image");
         assert_eq!(to_html(&text, &INK), "[Image]");
-        assert_eq!(to_html_block(&text, &INK), "");
+        assert_eq!(to_html_block(&text, &INK, &stored), "");
+        assert_eq!(to_html_block(&text, &INK, &|_| false), "[Image]");
+    }
+
+    #[test]
+    fn a_mark_inside_the_alt_text_is_highlighted() {
+        let text = format!("the ![error dialog](asset:{HASH}) from Tuesday");
+        let start = text.find("error").expect("error");
+        let html = to_html_marked(&text, (start, start + "error dialog".len()), &INK);
+        assert_eq!(
+            html,
+            "the [<span style=\"background-color:#f3e6c8\">error dialog</span>] from Tuesday"
+        );
     }
 
     #[test]

@@ -167,7 +167,7 @@ ever visible.
 | `is_date_name(name)` | Whether a name is a strict `YYYY-MM-DD` and therefore a journal day. Used by the view to open a day without writing a row. |
 | `insert_block(page, after, content)` | New block as the next sibling of `after` (or last child), with a key between its neighbours. A page with a board row is refused with `BlockOnBoard`: a board holds no blocks. |
 | `update_content(block, content)` | Re-extracts links and reindexes text. |
-| `attach_image(block, caret, bytes, alt)` | Validates the bytes by magic (PNG, JPEG, WebP, GIF; never SVG, never by extension), refuses over 20 MiB or 50 megapixels with a named error, reads the pixel size from the header without decoding, stores the bytes under their SHA-256 (deduplicated), and inserts `![alt](asset:<hash>)` at the caret — one transaction, one undo step. The alt is sanitised (`[`, `]`, newlines become spaces). Returns the hash. `attach_images` is the same for several images at once, all validated before anything is written. A refusal changes nothing. |
+| `attach_image(block, caret, bytes, alt)` | Validates the bytes by magic first (PNG, JPEG, WebP, GIF; never SVG, never by extension — an oversized non-image is `UnsupportedImage`, only an oversized real image is `ImageTooBig`), refuses over 20 MiB or 50 megapixels with a named error, reads the pixel size from the header without decoding, stores the bytes under their SHA-256 (deduplicated), and inserts `![alt](asset:<hash>)` at the caret — one transaction, one undo step. The alt is sanitised (`[`, `]`, newlines become spaces). Returns the hash. `attach_images` is the same for several images at once, all validated before anything is written; an empty slice attaches nothing and records no undo step. A refusal changes nothing. |
 | `split_block(block, offset)` | One command for Enter mid-block: keeps the text before `offset`, moves the rest into a new sibling. Splitting and inserting separately would show up as two undo steps. |
 | `set_marker(block, marker)` | Sets or clears the marker directly. Clearing it (`None`) also clears the scheduled date in the same undo step, so `Remove task` returns the block to plain in one step. |
 | `set_marker_with_content(block, marker, text)` | The marker and a rewritten text, as one undo step: what a slash command does when it takes the token it replaced out of the text at the same time. Clearing the marker also clears the scheduled date in that same step. |
@@ -219,7 +219,7 @@ mentions do not block. Journal days are never renamed or deleted.
 | `setting(key)` / `set_setting(key, value)` | The app's own settings: `theme`, `font_family`, and `note_size` today. A missing key is `None`, not an error. `note_size` is a whole number of DIP from 12 to 24; a missing or unreadable value means 16, and a value outside the range is clamped when read. |
 | `board_of_page(page)` / `board_by_name(name)` | The board row — page id, document, background, timestamps — or none. A page without a board is not a board. |
 | `board_blocks(ids, ink)` | One `CardBlock` or `None` per id, in the order asked. |
-| `block_images(block)` | The block's image references in text order: alt, hash, and whether the bytes are stored (with mime and pixel size when they are). A dangling reference reports `stored: false`; the block stays editable. |
+| `block_images(block)` | The block's `asset:` references in text order, duplicates included: alt, hash, and whether the bytes are stored (with mime and pixel size when they are). A dangling reference reports `stored: false`; the block stays editable. Remote and folder references are not listed — nothing is drawn for them, and their alt shows in the text line instead. |
 | `asset(hash)` | One stored image with its bytes, or none — what the bridge materialises for the view. |
 
 ## Boards
@@ -373,12 +373,22 @@ same answer narrowed to links. A `#` inside an unclosed `[[` stays part of that 
 
 An image reference `![alt](target)` outside code is scanned as its own span kind: the marks are dim and
 the alt carries the image flag. `scan` returns the references in order, classified as stored
-(`asset:<sha256>` — a malformed hash is plain text), remote (`http(s)`, rendered as its alt and never
-fetched), or a folder path (`../assets/<file>` and its kin, which import resolves). A block at rest
-(`to_html_block`) omits the reference entirely — the drawn image below the line represents it, and
-`raw_position` maps a caret across the hidden span — while a one-line summary (`to_html`) and a board
-card (`to_html_card`, line breaks kept) show `[alt]`, or `[Image]` when the alt is empty.
-`searchable_text` is the projection the index reads: the text with each reference replaced by its alt.
+(`asset:<sha256>`), remote (`http(s)`, rendered as its alt and never fetched), or a folder path
+(`../assets/<file>`, `./assets/<file>`, `assets/<file>` — the spellings import resolves). A
+`![alt](target)` whose target is none of those — a malformed `asset:` hash, a target with spaces, a
+path outside `assets/` such as `foo.png` — is plain text, consumed whole: it is not an image, not a
+link, and shows literally. A block at rest omits only a reference whose bytes are stored — the drawn
+image below the line represents it, and the spaces at the join collapse to one — while a remote,
+folder, or dangling reference shows `[alt]` in the line (`[Image]` when the alt is empty), since no
+picture below represents it. That is why `to_html_block(text, colours, stored)` and
+`raw_position(text, rendered, stored)` take a `stored: &dyn Fn(&str) -> bool` predicate answering
+whether an `asset:` hash is in the store (the bridge builds it from `block_images`): the rendering
+and the caret mapping must agree on which references are hidden, and a click inside a bracketed alt
+lands in the alt text. A one-line summary (`to_html`), a search row (`to_html_marked`, whose mark
+applies inside the alt), and a board card (`to_html_card`, line breaks kept) bracket every reference.
+`searchable_text` is the projection the index reads: the text with each reference replaced by its alt;
+a search snippet finds its match in that projection, maps it back to raw offsets, and never cuts a
+reference in half.
 
 Offsets are bytes, as Rust slices are. UTF-16 positions — what a Qt text document counts in — are the
 bridge's business, not this crate's.
@@ -447,8 +457,10 @@ Images travel with the folder: export writes each referenced asset once as `asse
 rewrites the reference to `../assets/<hash>.<ext>`; a dangling reference is written unchanged, an
 unreferenced asset is not written, and both outcomes are counted in `Moved` (`images`,
 `images_missing`). Import resolves `../assets/<file>` (and `./assets/`, `assets/`) against the folder
-with the same validation as a paste — only the final path component is read, and `%20`-style escapes
-are undone — rewrites a stored image to `asset:<hash>`, and keeps a missing or refused file's original
+with the same validation as a paste — the file name is percent-decoded first (`%20`-style escapes
+Logseq writes are undone) and then refused unless it is one flat file name, so `..%2F`/`..%5C`
+spellings cannot walk out of `assets/` — rewrites a stored image to `asset:<hash>`, and keeps a
+missing or refused file's original
 text, counted and never fatal. The bytes land inside the import transaction, before the blocks that
 reference them.
 
@@ -539,12 +551,16 @@ from the hits and from the total while the board stays a page hit, an empty answ
 nothing, a long block shown as a window around the match, and a query full of punctuation that must answer
 rather than fail — the query is quoted, so none of it becomes FTS syntax.
 
-Images have their own file: attaching inserts the reference and stores the bytes once, a refusal
-(renamed file, SVG, oversized, too many pixels, a bad caret) changes nothing, undo removes the
-reference while the bytes wait for the startup sweep, delete-and-undo keeps the image, the alt text is
-searchable and the hash is not, a dangling reference stays editable and reports missing, derived rows
-follow a split and a rename, the backup carries the bytes, export writes `assets/` and counts the
-dangling, the round trip preserves the image, and a Logseq folder imports with missing and refused
-files counted. The scanner and the header validation are unit-tested beside their code: reference
-order, code exclusion, remote alt rendering, the hidden reference and its caret mapping, empty alt,
-and each format's dimensions read from its header.
+Images have their own file: attaching inserts the reference and stores the bytes once, attaching
+nothing records no undo step, a refusal (renamed file, SVG, oversized, too many pixels, a bad caret)
+changes nothing, undo removes the reference while the bytes wait for the startup sweep,
+delete-and-undo keeps the image, the alt text is searchable and the hash is not with the snippet
+highlighting the alt and never cutting a reference, a dangling reference stays editable and reports
+missing, derived rows follow a split, a rename, and an edit to another hash (the old image then
+sweeps on reopen), `block_images` keeps text order and duplicates, the backup carries the bytes,
+export writes `assets/` and counts the dangling, the round trip preserves the image, and a Logseq
+folder imports with missing, refused, and traversal-spelled files counted. The scanner and the header
+validation are unit-tested beside their code: reference order, code exclusion, remote, folder, and
+dangling alt rendering at rest, a malformed or non-`assets/` target as plain text with no link, the
+hidden stored reference with its one-space join and caret mapping, empty alt, the board card's
+bracketed alt, and each format's dimensions read from its header.

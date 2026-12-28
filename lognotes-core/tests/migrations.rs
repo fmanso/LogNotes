@@ -636,7 +636,7 @@ fn a_failed_v7_step_rolls_back_to_v6_and_the_next_open_retries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: note-storage / Schema v9 stores image assets / Version 8 upgrades
+// Covers add-block-images: note-storage / Schema v9 stores image assets in the database / A version 8 database upgrades
 #[test]
 fn a_v8_database_upgrades_to_v9_with_boards_settings_and_the_projection_backfilled() {
     let dir = temp("v8-images");

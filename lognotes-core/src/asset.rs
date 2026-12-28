@@ -103,17 +103,18 @@ pub fn is_hash(text: &str) -> bool {
 
 /// Validate image bytes by their magic and header, without decoding them. Refuses anything that is
 /// not PNG, JPEG, WebP, or GIF (SVG is XML, so its magic refuses it), anything over the size cap, and
-/// anything declaring more pixels than the cap allows.
+/// anything declaring more pixels than the cap allows. The magic is read first, so an oversized file
+/// that is not an image at all is refused as unsupported, not as a too-big image.
 pub fn validate_image(bytes: &[u8]) -> Result<ImageInfo> {
+    let (mime, width, height) = sniff(bytes).ok_or(Error::UnsupportedImage)?;
+    if width == 0 || height == 0 {
+        return Err(Error::UnsupportedImage);
+    }
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(Error::ImageTooBig {
             bytes: bytes.len(),
             limit: MAX_IMAGE_BYTES,
         });
-    }
-    let (mime, width, height) = sniff(bytes).ok_or(Error::UnsupportedImage)?;
-    if width == 0 || height == 0 {
-        return Err(Error::UnsupportedImage);
     }
     if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
         return Err(Error::ImageTooManyPixels {
@@ -354,9 +355,13 @@ mod tests {
 
     #[test]
     fn the_caps_refuse_by_name() {
+        // Oversized and not an image: unsupported, because the magic is read before the size cap.
         let big = vec![0u8; MAX_IMAGE_BYTES + 1];
+        assert!(matches!(validate_image(&big), Err(Error::UnsupportedImage)));
+        let mut big_png = png_bytes(10, 10);
+        big_png.resize(MAX_IMAGE_BYTES + 1, 0);
         assert!(matches!(
-            validate_image(&big),
+            validate_image(&big_png),
             Err(Error::ImageTooBig { .. })
         ));
         assert!(matches!(
