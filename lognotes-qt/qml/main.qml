@@ -933,8 +933,23 @@ ApplicationWindow {
                 root.pendingViewFocus = false
                 root.beginEdit(root.firstBlockRow(), 0)
             }
-            // Every applied snapshot means the pending text has been written.
+            // A snapshot answers a command dispatched earlier; text typed since (the
+            // debounce has not saved it yet) is not in it, and rebuilding the delegate
+            // would take it. Keep any unsaved entry the snapshot does not already carry
+            // and put it back into its editor once the rebuild lands, saving it then.
+            const typedSince = root.unsaved
             root.unsaved = ({})
+            Qt.callLater(function () {
+                for (const row in typedSince) {
+                    const item = list.itemAtIndex(Number(row))
+                    if (item && item.blockEditor && item.rowText !== typedSince[row]) {
+                        item.blockEditor.text = typedSince[row]
+                        root.unsaved = Object.assign({}, root.unsaved,
+                                                     { [row]: typedSince[row] })
+                        journal.save_now(Number(row), typedSince[row])
+                    }
+                }
+            })
 
             if (root.focusRow < 0) {
                 // Nothing has asked for the caret yet: the app opens ready to type.
@@ -1697,15 +1712,19 @@ ApplicationWindow {
             text = text.substring(0, editor.selectionStart)
                     + text.substring(editor.selectionEnd)
         }
-        if (!journal.paste_image(row, text, caret)) {
+        const reference = journal.paste_image(row, text, caret)
+        if (reference === 0) {
             return false
+        }
+        if (reference < 0) {
+            // Refused before dispatch, note already shown: claim the press so the editor
+            // does not also try, and leave the typed text exactly as it is.
+            return true
         }
         root.dropUnsavedRow(row)
         root.editingRow = row
         root.focusRow = row
-        // Past the reference: "![Pasted image YYYY-MM-DD](asset:" plus the 64-character hash
-        // and the closing paren.
-        root.focusCursor = caret + 98
+        root.focusCursor = caret + reference
         root.wantsFocus = true
         root.rebuilding = true
         return true
@@ -1790,16 +1809,14 @@ ApplicationWindow {
         }
         const rewritten = pending.text.substring(0, pending.start)
                 + pending.text.substring(pending.end)
-        const parts = path.split("/")
-        const stem = parts[parts.length - 1].replace(/\.[^.]*$/, "")
         root.dropUnsavedRow(pending.row)
         root.editingRow = pending.row
         root.focusRow = pending.row
-        // Past the reference: "![" + alt + "](asset:" plus the hash and the closing paren.
-        root.focusCursor = pending.start + stem.trim().length + 75
         root.wantsFocus = true
         root.rebuilding = true
-        journal.attach_image_file(pending.row, rewritten, pending.start, path)
+        // The bridge answers the reference's real length, alt sanitised as inserted.
+        root.focusCursor = pending.start
+                + journal.attach_image_file(pending.row, rewritten, pending.start, path)
     }
 
     function cancelImagePick() {

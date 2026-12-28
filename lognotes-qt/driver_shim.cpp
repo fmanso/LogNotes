@@ -839,16 +839,11 @@ int lognotes_named_font_size(const QString& name, int index) {
     return item ? item->property("font").value<QFont>().pixelSize() : -1;
 }
 
-QString lognotes_named_size(const QString& name) {
-    if (!g_root) {
+QString lognotes_named_size(const QString& name, int index) {
+    QQuickItem* item = visible_named(name, index);
+    if (!item) {
         return QString();
     }
-    QList<QQuickItem*> matches;
-    collect_named(window()->contentItem(), name, matches);
-    if (matches.isEmpty()) {
-        return QString();
-    }
-    QQuickItem* item = matches.first();
     return QStringLiteral("%1x%2").arg(item->width()).arg(item->height());
 }
 

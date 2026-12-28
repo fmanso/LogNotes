@@ -293,10 +293,12 @@ pub mod qobject {
         fn remove(self: Pin<&mut Self>, row: i32);
 
         /// Paste an image-only clipboard into the block at `row`, at the caret in its live text.
-        /// Answers whether the clipboard held such an image; false leaves the paste to the
-        /// editor, which is what a text (or image-plus-text) clipboard has always done.
+        /// Answers the inserted reference's length in characters, 0 when the clipboard held no
+        /// such image (the paste stays the editor's, as a text or image-plus-text clipboard has
+        /// always done), or -1 when the image was refused here, before dispatch, so the typing
+        /// it was carrying is never at risk from a snapshot rebuild.
         #[qinvokable]
-        fn paste_image(self: Pin<&mut Self>, row: i32, text: &QString, caret: i32) -> bool;
+        fn paste_image(self: Pin<&mut Self>, row: i32, text: &QString, caret: i32) -> i32;
 
         /// Attach image files dropped on the block at `row`, appended to its live text in drop
         /// order as one undo step. `paths` is a JSON array of local paths; a file that is not a
@@ -317,6 +319,8 @@ pub mod qobject {
         fn image_file_refusal(self: Pin<&mut Self>, path: &QString) -> QString;
 
         /// Attach the one file `/Image` picked, at the caret in the text the command rewrote.
+        /// Answers the inserted reference's length in characters, computed from the alt as
+        /// sanitised, so the shell can put the caret past it without guessing.
         #[qinvokable]
         fn attach_image_file(
             self: Pin<&mut Self>,
@@ -324,7 +328,7 @@ pub mod qobject {
             text: &QString,
             caret: i32,
             path: &QString,
-        );
+        ) -> i32;
 
         /// Persist whether the block at `row` has its children folded.
         #[qinvokable]
@@ -1448,17 +1452,26 @@ impl qobject::Journal {
         Some((destination(&self.mode, target), target.block_id))
     }
 
-    fn paste_image(mut self: Pin<&mut Self>, row: i32, text: &QString, caret: i32) -> bool {
+    fn paste_image(mut self: Pin<&mut Self>, row: i32, text: &QString, caret: i32) -> i32 {
         let bytes = crate::clipboard::image_png();
         if bytes.is_empty() {
-            return false;
+            return 0;
+        }
+        // Pre-validate on the GUI thread, like drop and /Image: a refused paste dispatches
+        // nothing, so no snapshot rebuild can take the typed text the debounce had not saved.
+        if let Err(error) = lognotes_core::validate_image(&bytes) {
+            self.as_mut().set_note(QString::from(
+                format!("could not attach image: {error}").as_str(),
+            ));
+            return -1;
         }
         let Some((destination, block_id)) = self.image_target(row) else {
-            return false;
+            return 0;
         };
         let content = text.to_string();
         let caret = byte_offset(&content, caret.max(0) as u32);
         let alt = format!("Pasted image {}", chrono::Local::now().format("%Y-%m-%d"));
+        let reference = reference_len(&alt);
         self.as_mut().dispatch(Some(Command::AttachImage {
             destination,
             block_id,
@@ -1467,7 +1480,7 @@ impl qobject::Journal {
             bytes,
             alt,
         }));
-        true
+        reference
     }
 
     fn attach_image_files(
@@ -1484,6 +1497,12 @@ impl qobject::Journal {
     }
 
     fn image_file_refusal(self: Pin<&mut Self>, path: &QString) -> QString {
+        // GUI thread: size from metadata and a bounded header read, never the whole file.
+        // The header carries the magic and the declared size for every accepted format
+        // except a JPEG whose frame header sits past the bound; that one passes here and
+        // the worker's full validation decides. A small file is read whole, so a renamed
+        // text file is still refused by name before anything is dispatched.
+        const HEADER_BYTES: u64 = 256 * 1024;
         let path = path.to_string();
         let refusal = match std::fs::metadata(&path) {
             Ok(meta) if meta.len() > lognotes_core::MAX_IMAGE_BYTES as u64 => format!(
@@ -1491,13 +1510,27 @@ impl qobject::Journal {
                 meta.len(),
                 lognotes_core::MAX_IMAGE_BYTES
             ),
-            Ok(_) => match std::fs::read(&path) {
-                Ok(bytes) => lognotes_core::validate_image(&bytes)
-                    .err()
-                    .map(|error| error.to_string())
-                    .unwrap_or_default(),
-                Err(error) => error.to_string(),
-            },
+            Ok(meta) => {
+                use std::io::Read;
+                let header = std::fs::File::open(&path).and_then(|file| {
+                    let mut bytes = Vec::new();
+                    file.take(HEADER_BYTES).read_to_end(&mut bytes)?;
+                    Ok(bytes)
+                });
+                match header {
+                    Ok(bytes) => match lognotes_core::validate_image(&bytes) {
+                        Ok(_) => String::new(),
+                        Err(error) if meta.len() <= HEADER_BYTES => error.to_string(),
+                        // Past the bound only a pixel-count refusal is already certain;
+                        // anything else may be a header the prefix cut short.
+                        Err(error @ lognotes_core::Error::ImageTooManyPixels { .. }) => {
+                            error.to_string()
+                        }
+                        Err(_) => String::new(),
+                    },
+                    Err(error) => error.to_string(),
+                }
+            }
             Err(error) => error.to_string(),
         };
         QString::from(refusal.as_str())
@@ -1509,9 +1542,16 @@ impl qobject::Journal {
         text: &QString,
         caret: i32,
         path: &QString,
-    ) {
-        self.as_mut()
-            .attach_files(row, text, caret, vec![path.to_string()]);
+    ) -> i32 {
+        let path = path.to_string();
+        let alt = std::path::Path::new(&path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .filter(|stem| !stem.trim().is_empty())
+            .unwrap_or_else(|| "Image".to_string());
+        let reference = reference_len(&alt);
+        self.as_mut().attach_files(row, text, caret, vec![path]);
+        reference
     }
 
     fn attach_files(
@@ -3226,6 +3266,12 @@ fn run_command(store: &mut Store, command: Command) -> Result<Option<String>, St
         }
         command => run_plain_command(store, command).map(|()| None),
     }
+}
+
+/// The length in characters of the reference an alt will be inserted as:
+/// `![<sanitised alt>](asset:<64 hex>)`. The shell puts the caret past it.
+fn reference_len(alt: &str) -> i32 {
+    (lognotes_core::markdown::sanitise_alt(alt).chars().count() + 75) as i32
 }
 
 /// Attach validated-or-not image bytes to a block (or materialise its placeholder), answering
