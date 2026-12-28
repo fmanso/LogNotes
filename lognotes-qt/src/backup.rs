@@ -21,6 +21,73 @@ pub const WEEKLY_KEEP: usize = 3;
 pub const SAFETY_KEEP: usize = 3;
 /// Ceiling on the total bytes of every regular file in the backups folder (~4 GB).
 pub const BACKUP_CEILING_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Marker file in the backups folder: its presence freezes pruning, and its text names the copy
+/// whose check failed. A later daily copy that passes its check removes it.
+pub const CHECK_FAILURE_MARKER: &str = ".backup-check-failed";
+/// Names of copies that failed `quick_check`, kept so a failed copy stays labelled after the freeze lifts.
+pub const FAILED_COPIES_FILE: &str = ".backup-failed-copies";
+
+/// The persistent record of a failed daily check. Stored in the backups folder so the prune freeze
+/// survives restarts without a schema change or an in-memory flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckFailure {
+    pub copy: String,
+}
+
+impl CheckFailure {
+    pub fn read(dir: &Path) -> Option<Self> {
+        let text = fs::read_to_string(dir.join(CHECK_FAILURE_MARKER)).ok()?;
+        let copy = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+        (!copy.is_empty()).then(|| Self {
+            copy: copy.to_string(),
+        })
+    }
+
+    pub fn write(dir: &Path, copy: &str) -> io::Result<()> {
+        fs::write(dir.join(CHECK_FAILURE_MARKER), format!("{copy}\n"))
+    }
+
+    pub fn clear(dir: &Path) {
+        let _ = fs::remove_file(dir.join(CHECK_FAILURE_MARKER));
+    }
+}
+
+/// Names of copies that failed `quick_check`, in the order they failed.
+pub fn failed_copies(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join(FAILED_COPIES_FILE))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn record_failed_copy(dir: &Path, name: &str) {
+    let mut names = failed_copies(dir);
+    if !names.iter().any(|existing| existing == name) {
+        names.push(name.to_string());
+        let _ = fs::write(
+            dir.join(FAILED_COPIES_FILE),
+            format!("{}\n", names.join("\n")),
+        );
+    }
+}
+
+fn prune_failed_copies(dir: &Path) {
+    let names: Vec<String> = failed_copies(dir)
+        .into_iter()
+        .filter(|name| dir.join(name).exists())
+        .collect();
+    if names.is_empty() {
+        let _ = fs::remove_file(dir.join(FAILED_COPIES_FILE));
+    } else {
+        let _ = fs::write(
+            dir.join(FAILED_COPIES_FILE),
+            format!("{}\n", names.join("\n")),
+        );
+    }
+}
 
 /// What a file in the backups folder is for. Retention is per kind so a burst of manual copies cannot
 /// evict the daily history or the pre-migration safety net.
@@ -50,6 +117,7 @@ impl CopyKind {
 pub struct Copy {
     pub path: PathBuf,
     pub kind: CopyKind,
+    pub failed_check: bool,
 }
 
 /// The directory the copies live in: beside the database, so backing up is a copy of one folder.
@@ -57,7 +125,14 @@ pub fn directory(database: &Path) -> PathBuf {
     database.parent().unwrap_or(Path::new(".")).join("backups")
 }
 
-/// Write today's copy if it is not there yet, then prune the older copies.
+/// Run `quick_check` on a backup file, without migrating or sweeping it.
+pub fn check_file(path: &Path) -> Result<()> {
+    Store::quick_check_file(path)
+}
+
+/// Write today's copy if it is not there yet, verify it with `quick_check`, then prune the older
+/// copies. A failed check keeps the copy listed, writes the persistent failure marker and leaves
+/// older copies alone; a passing check clears the marker so pruning resumes.
 ///
 /// Returns the copy for today, or `None` when the filesystem would not cooperate — a failed backup is not a
 /// reason to refuse to open the notes.
@@ -68,9 +143,37 @@ pub fn daily(store: &Store, database: &Path, today: &str) -> Option<PathBuf> {
     let path = dir.join(format!("lognotes-{today}.db"));
     if !path.exists() {
         store.backup_into(&path).ok()?;
+        if !verify_copy(&dir, &path) {
+            return Some(path);
+        }
     }
     prune(&dir);
     Some(path)
+}
+
+/// Check a freshly written copy, persisting the failure marker when it is damaged. Returns whether
+/// the copy passed; only a passing freshly written copy clears the freeze.
+fn verify_copy(dir: &Path, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    match check_file(path) {
+        Ok(()) => {
+            CheckFailure::clear(dir);
+            true
+        }
+        Err(error) => {
+            crate::diagnostics::error(&format!(
+                "daily backup {} failed quick_check: {error}",
+                path.display()
+            ));
+            if let Err(error) = CheckFailure::write(dir, name) {
+                crate::diagnostics::warn(&format!("could not write backup check marker: {error}"));
+            }
+            record_failed_copy(dir, name);
+            false
+        }
+    }
 }
 
 /// Write a copy now, named with the time so it does not collide with the day's automatic copy.
@@ -81,15 +184,20 @@ pub fn now(store: &Store, database: &Path) -> Option<PathBuf> {
     let stamp = chrono::Local::now().format("%Y-%m-%dT%H%M%S").to_string();
     let path = dir.join(format!("lognotes-{stamp}.db"));
     store.backup_into(&path).ok()?;
+    if !verify_copy(&dir, &path) {
+        return Some(path);
+    }
     prune(&dir);
     Some(path)
 }
 
-/// The copies there are, oldest first, each with what it is for.
+/// The copies there are, oldest first, each with what it is for and whether its check failed.
 pub fn copies(dir: &Path) -> Vec<Copy> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
+    let failed = failed_copies(dir);
+    let marked = CheckFailure::read(dir).map(|failure| failure.copy);
     let mut found: Vec<Copy> = entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
@@ -97,7 +205,13 @@ pub fn copies(dir: &Path) -> Vec<Copy> {
         .filter_map(|path| {
             let name = path.file_name()?.to_str()?;
             let kind = kind_of(name)?;
-            Some(Copy { path, kind })
+            let failed_check =
+                failed.iter().any(|failed| failed == name) || marked.as_deref() == Some(name);
+            Some(Copy {
+                path,
+                kind,
+                failed_check,
+            })
         })
         .collect();
     classify(&mut found);
@@ -166,7 +280,7 @@ fn classify(found: &mut [Copy]) {
 }
 
 /// Total bytes of every regular file in the backups folder, leftover temporary files included.
-fn folder_bytes(dir: &Path) -> u64 {
+pub fn folder_bytes(dir: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
@@ -191,6 +305,10 @@ fn remove_file(path: &Path) -> io::Result<()> {
 
 fn prune_with(dir: &Path, ceiling: u64, remove: &dyn Fn(&Path) -> io::Result<()>) -> Vec<PathBuf> {
     let mut failed = Vec::new();
+    // A failed check freezes both the count tiers and the byte ceiling until a new daily copy passes.
+    if CheckFailure::read(dir).is_some() {
+        return failed;
+    }
     let found = copies(dir);
 
     let mut doomed: Vec<&Copy> = Vec::new();
@@ -233,6 +351,7 @@ fn prune_with(dir: &Path, ceiling: u64, remove: &dyn Fn(&Path) -> io::Result<()>
             total = folder_bytes(dir);
         }
     }
+    prune_failed_copies(dir);
     failed
 }
 
@@ -332,10 +451,6 @@ pub fn restore_database(
     let stamp = chrono::Local::now().format("%Y-%m-%dT%H%M%S").to_string();
     let pre_restore = backups.join(format!("pre-restore-{stamp}-{}.db", std::process::id()));
 
-    if let Some(store) = store {
-        store.backup_into(&pre_restore)?;
-    }
-
     let name = live
         .file_name()
         .and_then(|name| name.to_str())
@@ -346,17 +461,34 @@ pub fn restore_database(
     }
     fs::copy(chosen, &staged).map_err(|error| Error::Backup(error.to_string()))?;
 
+    // Check the staged copy before anything live is removed: opening it migrates and writes, so a
+    // damaged file must never reach that call. A refused restore leaves no staged file behind.
+    if let Err(error) = check_file(&staged) {
+        remove_staged(&staged);
+        let name = chosen
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| chosen.display().to_string());
+        return Err(Error::BackupCheckFailed(name, error.to_string()));
+    }
+
     // Open the copy before anything live is removed. This also migrates a backup made by an older
     // version, so the swap always installs a usable file.
     match Store::open_with_migration_backup(&staged, backups) {
         Ok(candidate) => drop(candidate),
         Err(error) => {
-            let _ = fs::remove_file(&staged);
+            remove_staged(&staged);
             return Err(Error::Backup(format!(
                 "{} is not a usable database: {error}",
                 chosen.display()
             )));
         }
+    }
+
+    // Only save a pre-restore copy once the chosen copy has passed its checks: a refused restore
+    // changes nothing, not even the backups folder.
+    if let Some(store) = store {
+        store.backup_into(&pre_restore)?;
     }
 
     Ok(Restore {
@@ -365,6 +497,13 @@ pub fn restore_database(
         pre_restore,
         had_store: store.is_some(),
     })
+}
+
+fn remove_staged(staged: &Path) {
+    let _ = fs::remove_file(staged);
+    for suffix in ["-wal", "-shm"] {
+        let _ = fs::remove_file(sidecar(staged, suffix));
+    }
 }
 
 fn sidecar(path: &Path, suffix: &str) -> PathBuf {
@@ -424,6 +563,19 @@ mod tests {
             .expect("copy.path.file_name")
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// Corrupt a copy's pages so `quick_check` reports damage.
+    fn corrupt_copy(path: &Path) {
+        let mut bytes = fs::read(path).expect("the copy's bytes");
+        if bytes.len() < 164 {
+            bytes = vec![b'x'; 128];
+        }
+        let start = 100.min(bytes.len() - 64);
+        for byte in &mut bytes[start..start + 64] {
+            *byte ^= 0xFF;
+        }
+        fs::write(path, bytes).expect("the corrupt copy");
     }
 
     fn failing_remover(locked: PathBuf) -> impl Fn(&Path) -> io::Result<()> {
@@ -903,6 +1055,271 @@ mod tests {
         assert!(
             Store::open(&saved).is_err(),
             "it is still the unopenable file"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / A backup write never destroys the previous copy / Successful backup
+    #[test]
+    fn a_daily_copy_that_passes_quick_check_prunes_normally_and_clears_a_marker() {
+        let dir = temp_dir("lognotes-check-pass");
+        let database = dir.join("lognotes.db");
+        let mut store = Store::open(&database).expect("a store");
+        store.ensure_page("Something").expect("a page");
+        let backups = directory(&database);
+        fs::create_dir_all(&backups).expect("the backups folder");
+        CheckFailure::write(&backups, "lognotes-2026-11-01.db").expect("a marker");
+
+        let copy = daily(&store, &database, "2026-11-02").expect("a daily copy");
+        assert!(check_file(&copy).is_ok(), "the new copy is healthy");
+        assert_eq!(CheckFailure::read(&backups), None, "the marker went");
+        assert_eq!(copies(&backups).len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Covers delta: note-storage / Backups are verified before they are trusted / Daily backup passes its check
+    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / Daily backup fails its check
+    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / The freeze survives a restart
+    #[test]
+    fn a_failed_daily_check_freezes_pruning_across_a_fresh_prune() {
+        let dir = temp_dir("lognotes-check-freeze");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("the backups folder");
+        let start = NaiveDate::from_ymd_opt(2026, 10, 1).expect("a date");
+        let paths: Vec<PathBuf> = (0..35)
+            .map(|day| write_copy(&backups, &daily_name(start + Duration::days(day)), 10))
+            .collect();
+        let failed = paths.last().expect("today's copy").clone();
+        corrupt_copy(&failed);
+        assert!(
+            check_file(&failed).is_err(),
+            "the damaged copy does not pass quick_check"
+        );
+
+        assert!(
+            !verify_copy(&backups, &failed),
+            "the failed check is detected"
+        );
+        assert_eq!(
+            CheckFailure::read(&backups),
+            Some(CheckFailure {
+                copy: daily_name(start + Duration::days(34)),
+            }),
+            "the marker names the failed copy"
+        );
+        assert!(
+            prune(&backups).is_empty(),
+            "pruning removes nothing while the warning stands"
+        );
+        assert_eq!(copies(&backups).len(), 35, "every older copy survived");
+        assert!(
+            copies(&backups)
+                .iter()
+                .any(|copy| copy.path == failed && copy.failed_check),
+            "the failed copy is listed as failed check"
+        );
+
+        // A fresh prune in a new process reads the same marker from disk.
+        assert!(CheckFailure::read(&backups).is_some());
+        assert!(prune(&backups).is_empty());
+        assert_eq!(copies(&backups).len(), 35);
+
+        // Writing a new backup still happens while the freeze stands, and an unchecked copy
+        // cannot lift it.
+        let database = dir.join("lognotes.db");
+        let mut store = Store::open(&database).expect("a store");
+        store.ensure_page("Something").expect("a page");
+        let fresh = backups.join("lognotes-2026-11-05T120000.db");
+        store.backup_into(&fresh).expect("a fresh backup");
+        assert!(fresh.exists(), "backups keep being written");
+        assert_eq!(
+            CheckFailure::read(&backups),
+            Some(CheckFailure {
+                copy: daily_name(start + Duration::days(34)),
+            }),
+            "an unchecked copy cannot clear the marker"
+        );
+        assert!(prune(&backups).is_empty());
+        assert_eq!(
+            copies(&backups).len(),
+            36,
+            "the freeze still holds after an unchecked copy"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
+    // Covers delta: note-storage / Backup rows show their kind and state / A copy that failed its check is marked
+    #[test]
+    fn a_later_passing_daily_copy_lifts_the_freeze_and_keeps_the_failed_copy_listed() {
+        let dir = temp_dir("lognotes-check-lift");
+        let database = dir.join("lognotes.db");
+        let backups = directory(&database);
+        fs::create_dir_all(&backups).expect("the backups folder");
+        let start = NaiveDate::from_ymd_opt(2026, 10, 1).expect("a date");
+        for day in 0..35 {
+            write_copy(&backups, &daily_name(start + Duration::days(day)), 10);
+        }
+        let failed = backups.join(daily_name(start + Duration::days(34)));
+        corrupt_copy(&failed);
+        assert!(
+            !verify_copy(&backups, &failed),
+            "the failed check is detected"
+        );
+        assert!(CheckFailure::read(&backups).is_some());
+        assert!(prune(&backups).is_empty());
+
+        let mut store = Store::open(&database).expect("a store");
+        store.ensure_page("Something").expect("a page");
+        let good = daily(&store, &database, "2026-11-06").expect("a passing daily copy");
+        assert!(check_file(&good).is_ok());
+        assert_eq!(CheckFailure::read(&backups), None, "the freeze lifted");
+        assert!(failed.exists(), "the failed copy was not deleted");
+        let kept = copies(&backups);
+        assert!(
+            kept.iter()
+                .any(|copy| copy.path == failed && copy.failed_check)
+        );
+        assert!(copies(&backups).len() < 35, "older copies are pruned again");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
+    #[test]
+    fn an_unchecked_daily_copy_does_not_clear_the_freeze() {
+        let dir = temp_dir("lognotes-check-unchecked");
+        let database = dir.join("lognotes.db");
+        let backups = directory(&database);
+        fs::create_dir_all(&backups).expect("the backups folder");
+        let mut store = Store::open(&database).expect("a store");
+        store.ensure_page("Something").expect("a page");
+        let today = daily(&store, &database, "2026-11-02").expect("today's copy");
+        assert!(check_file(&today).is_ok());
+        CheckFailure::write(&backups, "lognotes-2026-11-01.db").expect("a marker");
+        write_copy(&backups, "lognotes-2026-11-01.db", 10);
+
+        let same = daily(&store, &database, "2026-11-02").expect("the same copy");
+        assert_eq!(same, today);
+        assert!(
+            CheckFailure::read(&backups).is_some(),
+            "an existing, unchecked copy cannot clear the marker"
+        );
+        assert!(
+            backups.join("lognotes-2026-11-01.db").exists(),
+            "pruning stayed frozen"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Covers delta: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
+    #[test]
+    fn a_passing_fresh_backup_lifts_the_freeze() {
+        let dir = temp_dir("lognotes-check-now");
+        let database = dir.join("lognotes.db");
+        let mut store = Store::open(&database).expect("a store");
+        store.ensure_page("Something").expect("a page");
+        let backups = directory(&database);
+        fs::create_dir_all(&backups).expect("the backups folder");
+        let failed = write_copy(&backups, "lognotes-2026-11-01.db", 10);
+        CheckFailure::write(&backups, "lognotes-2026-11-01.db").expect("a marker");
+        record_failed_copy(&backups, "lognotes-2026-11-01.db");
+        assert!(prune(&backups).is_empty());
+        assert!(failed.exists(), "the freeze held");
+
+        let fresh = now(&store, &database).expect("a fresh backup");
+        assert!(check_file(&fresh).is_ok(), "the fresh copy passed");
+        assert_eq!(CheckFailure::read(&backups), None, "the freeze lifted");
+        let kept = copies(&backups);
+        assert!(
+            kept.iter()
+                .any(|copy| copy.path == failed && copy.failed_check),
+            "the failed copy stays marked"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_failure_marker_and_failed_copy_list_parse_from_disk() {
+        let dir = temp_dir("lognotes-check-marker");
+        assert_eq!(CheckFailure::read(&dir), None);
+        assert!(failed_copies(&dir).is_empty());
+
+        CheckFailure::write(&dir, "lognotes-2026-11-02.db").expect("a marker");
+        record_failed_copy(&dir, "lognotes-2026-11-02.db");
+        record_failed_copy(&dir, "lognotes-2026-11-03.db");
+        record_failed_copy(&dir, "lognotes-2026-11-03.db");
+        assert_eq!(
+            CheckFailure::read(&dir),
+            Some(CheckFailure {
+                copy: "lognotes-2026-11-02.db".to_string(),
+            })
+        );
+        assert_eq!(
+            failed_copies(&dir),
+            vec!["lognotes-2026-11-02.db", "lognotes-2026-11-03.db"]
+        );
+
+        CheckFailure::clear(&dir);
+        assert_eq!(CheckFailure::read(&dir), None);
+        assert_eq!(
+            failed_copies(&dir).len(),
+            2,
+            "the evidence outlives the freeze"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / A backup can be restored from the app / Restore fails
+    // Covers delta: note-storage / Backups are verified before they are trusted / Restore of a corrupt backup
+    #[test]
+    fn a_restore_refuses_a_corrupt_copy_and_leaves_live_files_untouched() {
+        let dir = temp_dir("lognotes-check-restore");
+        let live = dir.join("lognotes.db");
+        let chosen = dir.join("chosen.db");
+        let backups = dir.join("backups");
+
+        let current = database(&live, "current note");
+        let chosen_store = database(&chosen, "restored note");
+        drop(chosen_store);
+        corrupt_copy(&chosen);
+        assert!(check_file(&chosen).is_err(), "the chosen copy is damaged");
+        fs::write(dir.join("lognotes.db-wal"), b"sidecar untouched").expect("a sidecar");
+
+        let result = restore_database(Some(&current), &live, &chosen, &backups);
+        let error = result.expect_err("a refused restore");
+        assert!(
+            error.to_string().contains("nothing has changed"),
+            "the error says nothing changed: {error}"
+        );
+        assert!(
+            matches!(error, Error::BackupCheckFailed(..)),
+            "the refusal is a check failure: {error:?}"
+        );
+        assert_eq!(
+            first_block(&current),
+            "current note",
+            "the live graph is intact"
+        );
+        assert_eq!(
+            fs::read(dir.join("lognotes.db-wal")).expect("the sidecar"),
+            b"sidecar untouched"
+        );
+        assert!(
+            !live.with_file_name("lognotes.db.restoring").exists(),
+            "the staged copy was deleted"
+        );
+        assert!(chosen.exists(), "the chosen corrupt copy is kept");
+        assert_eq!(
+            fs::read_dir(&backups).expect("the backups folder").count(),
+            0,
+            "a refused restore changes nothing, not even the backups folder"
         );
 
         let _ = fs::remove_dir_all(&dir);

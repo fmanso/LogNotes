@@ -81,6 +81,9 @@ pub enum Error {
 
     #[error("could not write the backup: {0}")]
     Backup(String),
+
+    #[error("the backup check failed for {0}: {1}; nothing has changed")]
+    BackupCheckFailed(String, String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

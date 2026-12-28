@@ -54,6 +54,12 @@ fn main() {
         if args.iter().any(|argument| argument == "--livetest-error") {
             livetest::run_error();
         }
+        if args
+            .iter()
+            .any(|argument| argument == "--livetest-backup-warning")
+        {
+            livetest::run_backup_warning();
+        }
         if args.iter().any(|argument| argument == "--livetest-scroll") {
             livetest::run_scroll();
         }

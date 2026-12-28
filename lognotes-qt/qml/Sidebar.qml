@@ -123,15 +123,35 @@ Rectangle {
             onClicked: host.openDatePopup(-1, "open")
         }
 
-        QuietButton {
-            id: settingsButton
-            objectName: "settingsButton"
+        Row {
             width: parent.width
             height: 28
-            activeFocusOnTab: true
-            text: qsTr("Settings")
-            variant: host.settingsOpen ? "active" : "default"
-            onClicked: host.openSettings()
+            spacing: theme.dvalue(6)
+
+            QuietButton {
+                id: settingsButton
+                objectName: "settingsButton"
+                width: parent.width - (settingsWarningMarker.visible
+                                       ? settingsWarningMarker.width + parent.spacing : 0)
+                height: 28
+                activeFocusOnTab: true
+                text: qsTr("Settings")
+                variant: host.settingsOpen ? "active" : "default"
+                onClicked: host.openSettings()
+            }
+
+            Label {
+                id: settingsWarningMarker
+                objectName: "settingsWarningMarker"
+                visible: journal.backup_warning !== ""
+                width: 90
+                height: 28
+                text: qsTr("Backup check failed")
+                color: theme.dangerText
+                font.pixelSize: theme.scaled(10)
+                wrapMode: Text.WordWrap
+                verticalAlignment: Text.AlignVCenter
+            }
         }
     }
 

@@ -587,12 +587,100 @@ function saveEditor() {
                 width: parent.width
                 spacing: theme.dvalue(8)
 
+                property var checkWarning: journal.backup_warning === ""
+                                           ? null : JSON.parse(journal.backup_warning)
+
                 Label {
                     text: qsTr("BACKUPS")
                     color: theme.textGhost
                     font.pixelSize: theme.scaled(10)
                     font.letterSpacing: 1.2
                     font.bold: true
+                }
+
+                Rectangle {
+                    id: backupWarningBlock
+                    objectName: "backupWarning"
+                    visible: parent.checkWarning !== null
+                    width: parent.width
+                    color: theme.dangerBg
+                    border.color: theme.danger
+                    border.width: 1
+                    radius: theme.dvalue(6)
+                    height: warningColumn.height + theme.dvalue(24)
+
+                    Column {
+                        id: warningColumn
+                        x: theme.dvalue(12)
+                        y: theme.dvalue(12)
+                        width: parent.width - theme.dvalue(24)
+                        spacing: theme.dvalue(8)
+
+                        Row {
+                            spacing: theme.dvalue(8)
+
+                            Label {
+                                objectName: "backupWarningIcon"
+                                text: "⚠"
+                                color: theme.dangerText
+                                font.pixelSize: theme.scaled(14)
+                                font.bold: true
+                            }
+
+                            Label {
+                                objectName: "backupWarningTitle"
+                                text: qsTr("A backup copy failed its check")
+                                color: theme.dangerText
+                                font.pixelSize: theme.scaled(13)
+                                font.bold: true
+                            }
+                        }
+
+                        Label {
+                            objectName: "backupWarningBody"
+                            width: parent.width
+                            text: {
+                                const warning = backupWarningBlock.parent.checkWarning
+                                if (!warning) return ""
+                                const good = warning.lastGood
+                                return qsTr("The copy from %1 (%2) did not pass its check, so LogNotes has stopped deleting older backups. Your notes keep working as before.%3")
+                                       .arg(host.backupLabel(warning.failed))
+                                       .arg(host.backupKindLabel(warning.failedKind))
+                                       .arg(good ? " " + qsTr("The newest copy that passed is from %1.").arg(host.backupLabel(good)) : "")
+                            }
+                            color: theme.text
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Label {
+                            objectName: "backupWarningCeiling"
+                            visible: backupWarningBlock.parent.checkWarning !== null
+                                     && backupWarningBlock.parent.checkWarning.ceilingExceeded
+                            width: parent.width
+                            text: qsTr("Older backups are kept until a new copy passes its check.")
+                            color: theme.dangerText
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Row {
+                            spacing: theme.dvalue(8)
+
+                            QuietButton {
+                                objectName: "backupWarningBackUp"
+                                text: qsTr("Back up now")
+                                variant: "primary"
+                                onClicked: journal.back_up_now()
+                            }
+
+                            QuietButton {
+                                objectName: "backupWarningOpenFolder"
+                                text: qsTr("Open folder")
+                                onClicked: Qt.openUrlExternally(journal.backup_folder)
+                            }
+                        }
+                    }
                 }
 
                 Row {
@@ -648,6 +736,14 @@ function saveEditor() {
                         }
 
                         Label {
+                            objectName: "backupFailedCheck"
+                            visible: modelData.failedCheck === true
+                            text: qsTr("failed check")
+                            color: theme.dangerText
+                            font.pixelSize: theme.scaled(11)
+                        }
+
+                        Label {
                             text: host.sizeText(modelData.bytes)
                             color: theme.textGhost
                             font.pixelSize: theme.scaled(12)
@@ -655,7 +751,10 @@ function saveEditor() {
 
                         QuietButton {
                             objectName: "restoreBackup"
+                            enabled: modelData.failedCheck !== true
                             text: qsTr("Restore")
+                            ToolTip.visible: hovered && !enabled
+                            ToolTip.text: qsTr("This copy failed its check and cannot be restored.")
                             onClicked: {
                                 host.askRestore(modelData.path, modelData.name)
                             }
