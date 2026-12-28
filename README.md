@@ -8,7 +8,7 @@ references, scheduled blocks and an agenda — as a native desktop app, on a loc
 Notes are blocks in a nested outliner on a journal day or a page. `[[brackets]]` and `#tags` link pages and
 collect references; tasks carry `TODO` / `DONE` markers and a `SCHEDULED` date, so what is due
 shows up on today's page. Markdown is rendered where it is read — bold, code, headings, links, mermaid
-diagrams — and the block you are typing in stays plain text.
+diagrams, images — and the block you are typing in stays plain text.
 
 ## What it does
 
@@ -32,6 +32,10 @@ diagrams — and the block you are typing in stays plain text.
   ```mermaid diagrams — in a block at rest; click it and you get the raw markdown, plain, to edit. Typing
   `/` opens the block's commands, including `Code block`, which starts a fence without typing three
   backticks.
+- **Images in blocks.** Paste a screenshot, drop image files on a block, or pick one with `/Image`: the
+  picture draws under the block, its bytes live in the database (deduplicated by content), and the block
+  text carries an ordinary Markdown reference. PNG, JPEG, WebP, and GIF up to 20 MiB; the export writes
+  them to the Logseq `assets/` folder and import reads them back.
 - **Boards.** A named page can be a canvas, drawn with Excalidraw: shapes, freehand, text, sticky notes,
   frames, arrows, pan, zoom, and the canvas's own undo. Any block can be placed as a read-only card, as
   many times as you like; clicking a card opens the block's page or day with the caret in it, and editing

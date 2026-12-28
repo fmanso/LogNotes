@@ -27,6 +27,7 @@ Item {
         readonly property string html: model.html ?? ""
         readonly property string diagram: model.diagram ?? ""
         readonly property string diagramError: model.diagramError ?? ""
+        readonly property string images: model.images ?? ""
         readonly property bool collapsed: model.collapsed ?? false
         readonly property bool foldable: model.foldable ?? false
         readonly property int children: model.children ?? 0
@@ -46,7 +47,7 @@ Item {
             ? 0
             : (rowItem.isHeading
                ? sectionHeading.implicitHeight + 22
-               : blockRow.height + rowItem.diagramSpace)
+               : blockRow.height + rowItem.diagramSpace + rowItem.imageSpace)
 
     property alias blockEditor: editor
     property bool isBlock: kind === "block" || kind === "placeholder"
@@ -79,6 +80,18 @@ Item {
     property bool editing: host.editingRow === index
     // A block's diagram is drawn under its line, so the row has to grow to hold it.
     property real diagramSpace: diagramArea.visible ? diagramArea.implicitHeight + 8 : 0
+    // Its images draw under the line too, in their own column beside the diagram's.
+    property real imageSpace: imageArea.visible ? imageArea.implicitHeight + 8 : 0
+    readonly property var rowImages: {
+        if (rowData.images === "") {
+            return []
+        }
+        try {
+            return JSON.parse(rowData.images)
+        } catch (error) {
+            return []
+        }
+    }
 
     HoverHandler {
         onHoveredChanged: rowItem.hovered = hovered
@@ -401,6 +414,15 @@ Item {
             // from. Anything else closes the menu and gives saving back.
             function syncSlash() {
                 const token = host.slashTokenAt(editor.text, editor.cursorPosition)
+                if (token !== null && host.slashDismissedMatches(index, token)) {
+                    if (host.slashRow === index) {
+                        host.dropSlash()
+                    }
+                    if (!editor.inputMethodComposing && editor.text !== rowData.text) {
+                        debounce.restart()
+                    }
+                    return
+                }
                 if (token !== null && host.slashMatches(token.query).length > 0) {
                     debounce.stop()
                     host.openSlash(index, token, editor.text, rowData.text,
@@ -447,6 +469,16 @@ Item {
             }
 
             Keys.onPressed: (event) => {
+                // An image-only clipboard pastes the picture at the caret; any other clipboard
+                // is the editor's own paste, untouched. The bridge answers which it was.
+                if (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier)
+                        && (event.modifiers & (Qt.ShiftModifier | Qt.AltModifier)) === 0) {
+                    if (host.pasteImage(index, editor)) {
+                        debounce.stop()
+                        event.accepted = true
+                        return
+                    }
+                }
                 // The completion list owns the navigation keys while it is up, just like the
                 // slash menu below it.
                 if (host.linkRow === index) {
@@ -502,6 +534,7 @@ Item {
                         event.accepted = true
                         return
                     } else if (event.key === Qt.Key_Escape) {
+                        host.dismissSlash(index, host.slashStart, host.slashEnd)
                         host.dropSlash()
                         if (!editor.inputMethodComposing) {
                             debounce.restart()
@@ -702,7 +735,7 @@ Item {
                         return
                     }
                     const shown = rendered.positionAt(event.position.x, event.position.y)
-                    host.beginEdit(index, journal.raw_position(rowData.text, shown))
+                    host.beginEdit(index, journal.raw_position(rowData.text, rowData.images, shown))
                 }
             }
         }
@@ -846,6 +879,106 @@ Item {
                 border.color: theme.danger
                 radius: theme.dvalue(6)
             }
+        }
+    }
+
+    // A block's images draw here, under its line and beside the diagram column: the reference
+    // does not appear in the text at rest, the picture below is its representation. The stored
+    // pixel size reserves the aspect box, so the column does not jump as the file loads, and
+    // the pictures stay drawn while the block is edited, as the diagram does.
+    Column {
+        id: imageArea
+        objectName: "imageArea"
+        visible: rowItem.rowImages.length > 0
+                 && !rowItem.isHeading && !rowItem.isCollapsedMention
+        anchors.top: diagramArea.visible ? diagramArea.bottom : blockRow.bottom
+        anchors.topMargin: 8
+        anchors.left: blockRow.left
+        anchors.leftMargin: editor.x
+        anchors.right: blockRow.right
+        spacing: theme.dvalue(6)
+
+        Repeater {
+            model: rowItem.rowImages
+            delegate: Item {
+                id: picture
+                required property var modelData
+                // Column width and 420 DIP tall are the caps; the aspect box is reserved from
+                // the stored size before a byte loads.
+                readonly property real displayWidth: modelData.width > 0 && modelData.height > 0
+                    ? Math.min(imageArea.width, modelData.width,
+                               420 * modelData.width / modelData.height)
+                    : imageArea.width
+                readonly property real displayHeight: modelData.width > 0 && modelData.height > 0
+                    ? displayWidth * modelData.height / modelData.width
+                    : 0
+                width: imageArea.width
+                height: modelData.stored ? displayHeight : missingNote.implicitHeight
+
+                Image {
+                    objectName: "blockImage"
+                    visible: picture.modelData.stored
+                    source: picture.modelData.source
+                    width: picture.displayWidth
+                    height: picture.displayHeight
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    // One accessible element, named by its alt text, and no keyboard focus:
+                    // the block text remains the editable, reachable form.
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: picture.modelData.alt
+                }
+
+                Label {
+                    id: missingNote
+                    objectName: "missingImage"
+                    visible: !picture.modelData.stored
+                    text: qsTr("image missing: %1").arg(picture.modelData.alt)
+                    color: theme.danger
+                    font.pixelSize: theme.scaled(12)
+                    width: parent.width
+                    leftPadding: theme.dvalue(10)
+                    rightPadding: theme.dvalue(10)
+                    topPadding: theme.dvalue(6)
+                    bottomPadding: theme.dvalue(6)
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                    background: Rectangle {
+                        color: theme.dangerBg
+                        border.color: theme.danger
+                        radius: theme.dvalue(6)
+                    }
+                }
+            }
+        }
+    }
+
+    // Dropping image files on a block appends them to its text. A heading or empty space has
+    // no DropArea, so a drop there does nothing and no block is invented for it.
+    DropArea {
+        anchors.fill: parent
+        enabled: rowItem.isBlock
+        onEntered: (drag) => {
+            drag.accepted = drag.hasUrls
+        }
+        onDropped: (drop) => {
+            if (!drop.hasUrls) {
+                return
+            }
+            const paths = []
+            for (let i = 0; i < drop.urls.length; i++) {
+                paths.push(host.localPath(drop.urls[i]))
+            }
+            host.dropImages(index, rowItem.editing ? editor.text : rowData.text, paths)
+            drop.accept()
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: parent.containsDrag
+            color: "transparent"
+            border.color: theme.accent
+            border.width: 1
+            radius: theme.dvalue(6)
         }
     }
 }

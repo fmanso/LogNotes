@@ -2,6 +2,10 @@
 
 #include <QAbstractItemModel>
 #include <QAccessible>
+#include <QClipboard>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMimeData>
 #include <QMetaObject>
 #include <QDebug>
 #include <QCoreApplication>
@@ -343,6 +347,70 @@ QString lognotes_editor_text(int index) {
     }
     auto* editor = editor_of(rows.at(index));
     return editor ? editor->property("text").toString() : QString();
+}
+
+int lognotes_editor_cursor(int index) {
+    const auto rows = block_rows();
+    if (index < 0 || index >= rows.size()) {
+        return -1;
+    }
+    auto* editor = editor_of(rows.at(index));
+    return editor ? editor->property("cursorPosition").toInt() : -1;
+}
+
+namespace {
+QQuickItem* rendered_of(QQuickItem* row) {
+    QList<QQuickItem*> matches;
+    collect_any(row, QStringLiteral("blockRendered"), matches);
+    return matches.isEmpty() ? nullptr : matches.first();
+}
+} // namespace
+
+QString lognotes_rendered_text(int index) {
+    const auto rows = block_rows();
+    if (index < 0 || index >= rows.size()) {
+        return {};
+    }
+    auto* rendered = rendered_of(rows.at(index));
+    if (!rendered) {
+        return QString();
+    }
+    // The RichText document is the authority: plainText stays empty until the item
+    // has been laid out on screen, which a tall row above the viewport may not have.
+    if (auto* quick = rendered->property("textDocument").value<QQuickTextDocument*>()) {
+        if (auto* document = quick->textDocument()) {
+            return document->toPlainText();
+        }
+    }
+    return rendered->property("plainText").toString();
+}
+
+bool lognotes_click_rendered_position(int index, int position) {
+    auto* w = window();
+    polish_window();
+    const auto rows = block_rows();
+    if (!w || index < 0 || index >= rows.size()) {
+        return false;
+    }
+    auto* rendered = rendered_of(rows.at(index));
+    if (!rendered) {
+        return false;
+    }
+    QRectF rect;
+    if (!QMetaObject::invokeMethod(rendered, "positionToRectangle",
+                                   Q_RETURN_ARG(QRectF, rect), Q_ARG(int, position))) {
+        return false;
+    }
+    const QPointF point =
+        rendered->mapToScene(QPointF(rect.x() + 1.0, rect.y() + rect.height() / 2.0));
+    const QPointF global = w->mapToGlobal(point.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, point, global, Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, point, global, Qt::LeftButton, Qt::NoButton,
+                        Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &release);
+    return true;
 }
 
 
@@ -880,4 +948,70 @@ bool lognotes_click_named_at_drag(const QString& name, int index, double fx, dou
 int lognotes_row_count() {
     auto* model = journal_model();
     return model ? model->rowCount() : -1;
+}
+
+
+namespace {
+QImage clipboard_picture(int width, int height) {
+    QImage image(width, height, QImage::Format_RGB32);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            image.setPixel(x, y, qRgb(x * 255 / qMax(1, width), y * 255 / qMax(1, height), 128));
+        }
+    }
+    return image;
+}
+} // namespace
+
+bool lognotes_set_clipboard_image(int width, int height) {
+    auto* mime = new QMimeData();
+    mime->setImageData(clipboard_picture(width, height));
+    QGuiApplication::clipboard()->setMimeData(mime);
+    return true;
+}
+
+bool lognotes_set_clipboard_text(const QString& text) {
+    QGuiApplication::clipboard()->setText(text);
+    return true;
+}
+
+bool lognotes_set_clipboard_image_and_text(const QString& text) {
+    auto* mime = new QMimeData();
+    mime->setImageData(clipboard_picture(64, 48));
+    mime->setText(text);
+    QGuiApplication::clipboard()->setMimeData(mime);
+    return true;
+}
+
+bool lognotes_call_host(const QString& method, const QString& argsJson) {
+    if (!g_root) {
+        return false;
+    }
+    const QJsonArray args = QJsonDocument::fromJson(argsJson.toUtf8()).array();
+    QList<QVariant> values;
+    for (const QJsonValue& arg : args) {
+        values.append(arg.toVariant());
+    }
+    const QByteArray name = method.toUtf8();
+    switch (values.size()) {
+    case 0:
+        return QMetaObject::invokeMethod(g_root, name.constData());
+    case 1:
+        return QMetaObject::invokeMethod(g_root, name.constData(), Q_ARG(QVariant, values.at(0)));
+    case 2:
+        return QMetaObject::invokeMethod(g_root, name.constData(), Q_ARG(QVariant, values.at(0)),
+                                         Q_ARG(QVariant, values.at(1)));
+    case 3:
+        return QMetaObject::invokeMethod(g_root, name.constData(), Q_ARG(QVariant, values.at(0)),
+                                         Q_ARG(QVariant, values.at(1)),
+                                         Q_ARG(QVariant, values.at(2)));
+    default:
+        return false;
+    }
+}
+
+bool lognotes_write_jpeg(const QString& path, int width, int height) {
+    QImage image(width, height, QImage::Format_RGB32);
+    image.fill(QColor(70, 120, 180));
+    return image.save(path, "JPEG");
 }

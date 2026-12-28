@@ -191,6 +191,7 @@ pub fn run() -> ! {
     run_markdown_and_search(&root, &mut check, &shot);
     run_page_actions(&root, &mut check, &shot);
     run_slash_commands(&root, &mut check, &shot);
+    run_images(&root, &mut check, &shot);
     run_settings_and_themes(&root, &mut check, &shot);
     run_backup_export_import_and_restore(&root, &mut check, &shot);
     run_completion_code_and_dump(&root, &mut check, &shot, &dump_stub);
@@ -2885,6 +2886,427 @@ fn run_slash_commands(
     );
 }
 
+/// A real PNG the view can decode: solid rows, stored (uncompressed) zlib blocks.
+fn png_file(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let mut crc_data = kind.to_vec();
+        crc_data.extend_from_slice(data);
+        out.extend_from_slice(&crc32(&crc_data).to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for _ in 0..height {
+        raw.push(0);
+        for _ in 0..width {
+            raw.extend_from_slice(&rgb);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut adler_a = 1u32;
+    let mut adler_b = 0u32;
+    for byte in &raw {
+        adler_a = (adler_a + u32::from(*byte)) % 65521;
+        adler_b = (adler_b + adler_a) % 65521;
+    }
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (index, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(index + 1 == blocks.len()));
+        let len = block.len() as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    zlib.extend_from_slice(&((adler_b << 16) | adler_a).to_be_bytes());
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+fn run_images(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
+    // ---- images: paste, drop, /Image ----------------------------------------------------------
+    // A page of its own, so the blocks are known exactly. The native picker and the drag are
+    // the two halves no harness can perform; the steps drive what follows them through the
+    // host functions those halves call.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Images Test"));
+    wait_until(|| {
+        driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Images Test"
+    });
+    driver::click_block(0);
+    driver::wait_ms(200);
+    driver::settle();
+    let page_contents = |root: &std::path::Path| -> Vec<String> {
+        // Read-only: a normal open sweeps orphaned assets, and after the undo check
+        // below the pasted image is exactly that — the app's redo must still find it.
+        let store = Store::open_read_only(root.join("lognotes.db")).expect("open the images page");
+        let Some(page) = store.page_by_name("Images Test").expect("read the page") else {
+            return Vec::new();
+        };
+        store
+            .page_blocks_all(page.id)
+            .expect("read the blocks")
+            .into_iter()
+            .map(|block| block.content)
+            .collect()
+    };
+
+    // Paste a screenshot: an image-only clipboard inserts the reference at the caret and the
+    // picture draws under the block; one undo removes the reference.
+    driver::type_text(&QString::from("the dialog "));
+    driver::settle();
+    driver::set_clipboard_image(320, 200);
+    driver::press_key(key::V, modifier::CTRL);
+    driver::settle();
+    shot("34i-image-paste");
+    let pasted = page_contents(root);
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
+    check(
+        "pasting a screenshot inserts the reference and draws the image",
+        pasted
+            .first()
+            .is_some_and(|text| text.contains("![Pasted image ") && text.contains("](asset:"))
+            && driver::visible(&QString::from("blockImage")),
+        format!("blocks={pasted:?}"),
+    );
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A wide screenshot
+    check(
+        "the drawn image is one accessible element named by its alt",
+        driver::accessible(&QString::from("blockImage"), 0, &QString::from("name"))
+            .to_string()
+            .starts_with("Pasted image")
+            && driver::accessible(&QString::from("blockImage"), 0, &QString::from("focusable"))
+                .to_string()
+                == "false",
+        format!(
+            "name={} role={}",
+            driver::accessible(&QString::from("blockImage"), 0, &QString::from("name")),
+            driver::accessible(&QString::from("blockImage"), 0, &QString::from("role"))
+        ),
+    );
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / Editing beside the image
+    check(
+        "the image stays drawn while its block is being edited",
+        driver::visible(&QString::from("blockImage"))
+            && driver::editor_text(row_with("the dialog"))
+                .to_string()
+                .contains("](asset:"),
+        format!("editor={:?}", driver::editor_text(row_with("the dialog"))),
+    );
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    check(
+        "one undo removes the pasted reference",
+        page_contents(root)
+            .first()
+            .is_some_and(|text| !text.contains("asset:")),
+        format!("blocks={:?}", page_contents(root)),
+    );
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    driver::settle();
+    // Undo/redo leave the caret before the reference; go to the block's end before splitting it.
+    driver::press_key(key::END, modifier::CTRL);
+
+    // Text paste is unchanged, and an image-plus-text clipboard pastes the text.
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::set_clipboard_text(&QString::from("plain words"));
+    driver::press_key(key::V, modifier::CTRL);
+    driver::settle();
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste text is unchanged
+    check(
+        "a text clipboard pastes the text and stores no image",
+        page_contents(root).iter().any(|text| text == "plain words"),
+        format!("blocks={:?}", page_contents(root)),
+    );
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::set_clipboard_image_and_text(&QString::from("from the browser"));
+    driver::press_key(key::V, modifier::CTRL);
+    driver::settle();
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Image and text on the clipboard paste the text
+    check(
+        "an image-plus-text clipboard pastes the text",
+        page_contents(root)
+            .iter()
+            .any(|text| text == "from the browser"),
+        format!("blocks={:?}", page_contents(root)),
+    );
+
+    // Drop several files, one of them not an image, on a resting block; and a drop on the
+    // heading does nothing.
+    let files = root.join("drop-files");
+    std::fs::create_dir_all(&files).expect("a drop folder");
+    let first = files.join("first shot.png");
+    let second = files.join("quixotic-tall.png");
+    let notes = files.join("notes.txt");
+    std::fs::write(&first, png_file(200, 120, [200, 60, 60])).expect("first png");
+    std::fs::write(&second, png_file(400, 1200, [60, 60, 200])).expect("tall png");
+    std::fs::write(&notes, b"not an image").expect("notes");
+    // dropImages takes a model row (the heading is row 0); row_with counts block rows only.
+    let resting = row_with("plain words") + 1;
+    let paths = json!([
+        first.to_string_lossy(),
+        notes.to_string_lossy(),
+        second.to_string_lossy()
+    ]);
+    driver::call_host(
+        &QString::from("dropImages"),
+        &QString::from(json!([resting, "plain words", paths]).to_string().as_str()),
+    );
+    driver::settle();
+    shot("34j-image-drop");
+    let dropped = page_contents(root);
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
+    check(
+        "dropping files appends the images in order and refuses the text file by name",
+        dropped.iter().any(|text| {
+            text.starts_with("plain words ![first shot](asset:")
+                && text.contains("![quixotic-tall](asset:")
+        }) && note().contains("notes.txt"),
+        format!("blocks={dropped:?} note={}", note()),
+    );
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A wide screenshot
+    let tall_size = driver::named_size(&QString::from("blockImage")).to_string();
+    check(
+        "a tall image is capped at 420 DIP",
+        tall_size
+            .split('x')
+            .nth(1)
+            .and_then(|height| height.parse::<f64>().ok())
+            .is_some_and(|height| height <= 420.0),
+        format!("first image size={tall_size}"),
+    );
+    driver::call_host(
+        &QString::from("dropImages"),
+        &QString::from(json!([0, "", paths]).to_string().as_str()),
+    );
+    driver::settle();
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop where no block is
+    check(
+        "dropping on the heading changes nothing",
+        page_contents(root) == dropped,
+        format!("blocks={:?}", page_contents(root)),
+    );
+
+    // /Image picks a JPEG: the token is replaced by the reference in the same undo step.
+    // The picker itself is native and modal, so the step drives the pick half directly.
+    driver::click_block(row_with("from the browser"));
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from(" /image"));
+    driver::settle();
+    check(
+        "the slash menu offers Image",
+        driver::visible(&QString::from("slashMenu"))
+            && driver::accessible(&QString::from("slashRow"), 0, &QString::from("name"))
+                .to_string()
+                .contains("Image"),
+        format!(
+            "first row={}",
+            driver::accessible(&QString::from("slashRow"), 0, &QString::from("name"))
+        ),
+    );
+    driver::call_host(&QString::from("beginImagePick"), &QString::from("[false]"));
+    driver::settle();
+    let jpeg = files.join("photo.jpg");
+    // A real JPEG the view can decode: a header-only file would draw a QML decode warning.
+    assert!(driver::write_jpeg(
+        &QString::from(jpeg.to_string_lossy().as_ref()),
+        320,
+        240
+    ));
+    driver::call_host(
+        &QString::from("pickImageFile"),
+        &QString::from(json!([jpeg.to_string_lossy()]).to_string().as_str()),
+    );
+    driver::settle();
+    shot("34k-image-slash");
+    let picked = page_contents(root);
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Slash command
+    check(
+        "/Image replaces the token with the reference",
+        picked
+            .iter()
+            .any(|text| text.contains("![photo](asset:") && !text.contains("/image")),
+        format!("blocks={picked:?}"),
+    );
+
+    // A renamed file picked through /Image is refused by name and the token stays as text.
+    driver::press_key(key::END, modifier::CTRL);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::type_text(&QString::from("/image"));
+    driver::settle();
+    driver::call_host(&QString::from("beginImagePick"), &QString::from("[false]"));
+    driver::settle();
+    let renamed = files.join("renamed.png");
+    std::fs::write(&renamed, b"plain text in a png coat").expect("renamed");
+    driver::call_host(
+        &QString::from("pickImageFile"),
+        &QString::from(json!([renamed.to_string_lossy()]).to_string().as_str()),
+    );
+    driver::settle();
+    // Covers add-block-images: block-images / Only bounded raster images are stored / A renamed file is refused
+    check(
+        "a renamed file is refused by name and the token stays",
+        note().contains("renamed.png") && page_contents(root).iter().any(|text| text == "/image"),
+        format!("blocks={:?} note={}", page_contents(root), note()),
+    );
+
+    // A block that is only an image: empty text line, picture below, still editable.
+    // The token block is the fourth block (model row 4, under the heading); beginEdit
+    // scrolls it into view and focuses it, where a click would land on the quiet note
+    // overlaying the bottom of the window.
+    driver::call_host(&QString::from("beginEdit"), &QString::from("[4, 999]"));
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::set_clipboard_image(160, 90);
+    driver::press_key(key::V, modifier::CTRL);
+    driver::settle();
+    shot("34l-image-only-block");
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A block that is only an image
+    check(
+        "an image-only block draws its picture and keeps its reference editable",
+        page_contents(root)
+            .iter()
+            .any(|text| text.starts_with("![Pasted image ") && text.ends_with(')'))
+            && driver::visible(&QString::from("blockImage")),
+        format!(
+            "blocks={:?} focus={}",
+            page_contents(root),
+            driver::focus_name()
+        ),
+    );
+
+    // A reference whose bytes are not stored: quiet missing note, no picture, and the
+    // export later counts it missing. Hand-typed onto the token block (model row 4),
+    // as a reference copied from another graph would arrive. A snapshot still in
+    // flight from the attach commands can rebuild the delegate under the typing and
+    // take the text with it, so type until it lands.
+    for _ in 0..3 {
+        driver::call_host(&QString::from("beginEdit"), &QString::from("[4, 999]"));
+        driver::settle();
+        if page_contents(root).iter().any(|text| text.contains("gone")) {
+            break;
+        }
+        driver::press_key(key::END, modifier::CTRL);
+        driver::type_text(&QString::from(format!(
+            " ![gone](asset:{})",
+            "0".repeat(64)
+        )));
+        driver::settle();
+        if page_contents(root).iter().any(|text| text.contains("gone")) {
+            break;
+        }
+    }
+    wait_until(|| driver::visible(&QString::from("missingImage")));
+    shot("34n-image-missing");
+    // Covers add-block-images: block-images / An image is Markdown in the block text / Missing image
+    check(
+        "a dangling reference shows the missing note naming its alt",
+        driver::visible(&QString::from("missingImage"))
+            && driver::named_text(&QString::from("missingImage"), 0)
+                .to_string()
+                .contains("gone"),
+        format!(
+            "note={:?} blocks={:?} focus={}",
+            driver::named_text(&QString::from("missingImage"), 0),
+            page_contents(root),
+            driver::focus_name()
+        ),
+    );
+
+    // A click after the omitted reference lands on the word clicked, against the real
+    // RichText: the two spaces around the reference collapse to one shown space, and the
+    // caret mapping must not come up one short.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Images Test"));
+    driver::settle();
+    driver::call_host(&QString::from("beginEdit"), &QString::from("[1, 999]"));
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from(" from Tuesday"));
+    driver::settle();
+    driver::call_host(&QString::from("beginEdit"), &QString::from("[2, 0]"));
+    driver::settle();
+    let dialog_row = row_with("the dialog");
+    wait_until(|| {
+        driver::rendered_text(dialog_row)
+            .to_string()
+            .contains("Tuesday")
+    });
+    let shown = driver::rendered_text(dialog_row).to_string();
+    shot("34o-image-click-caret");
+    let shown_tuesday = shown.find("Tuesday").unwrap_or(usize::MAX);
+    driver::click_rendered_position(dialog_row, shown_tuesday as i32);
+    driver::settle();
+    let raw = driver::editor_text(dialog_row).to_string();
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / The text line hides the reference
+    check(
+        "clicking a word after an omitted image puts the caret on that word",
+        shown == "the dialog from Tuesday"
+            && driver::editor_cursor(dialog_row) as usize
+                == raw.find("Tuesday").unwrap_or(usize::MAX),
+        format!(
+            "shown={shown:?} cursor={} raw={raw:?} focus={} html={:?}",
+            driver::editor_cursor(dialog_row),
+            driver::focus_name(),
+            driver::row_html(dialog_row)
+        ),
+    );
+
+    // Searching a word that only lives in alt text finds the block, and the full-results
+    // snippet highlights the word inside the bracketed alt.
+    driver::press_key(key::K, modifier::CTRL);
+    driver::wait_ms(400);
+    driver::type_text(&QString::from("quixotic"));
+    driver::settle();
+    wait_until(|| driver::search_count() > 0);
+    driver::click_named(&QString::from("searchField"), 0);
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::CTRL);
+    driver::settle();
+    shot("34m-image-search-alt");
+    let snippet = driver::named_text(&QString::from("summaryRow"), 0).to_string();
+    // Covers add-block-images: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
+    check(
+        "a search match in alt text is highlighted in the snippet",
+        snippet.contains("background-color") && snippet.contains(">quixotic</span>"),
+        format!("snippet={snippet:?}"),
+    );
+
+    // Back to the journal for the scenarios that follow.
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+}
+
 fn run_settings_and_themes(
     root: &std::path::Path,
     check: &mut impl FnMut(&str, bool, String),
@@ -3034,6 +3456,9 @@ fn run_settings_and_themes(
     );
     driver::click_named(&QString::from("applyFont"), 0);
     driver::settle();
+    // The setting lands through the worker; on a slow machine the snapshot that
+    // carries it back can trail the click by more than a settle.
+    wait_until(|| driver::journal_property(&QString::from("font_family")).to_string() == picked);
     let stored = Store::open(root.join("lognotes.db"))
         .expect("the store")
         .setting("font_family")
@@ -3806,6 +4231,19 @@ fn run_backup_export_import_and_restore(
             days.len(),
             markdown_in("pages").len()
         ),
+    );
+
+    // The images scenario ran before this export: assets land beside the pages, the note
+    // counts them, and the dangling reference is counted missing.
+    let asset_files = std::fs::read_dir(export_dir.join("assets"))
+        .map(|entries| entries.filter_map(|entry| entry.ok()).count())
+        .unwrap_or(0);
+    // Covers add-block-images: markdown-portability / Export writes images in an assets folder / Export writes the assets folder
+    // Covers add-block-images: markdown-portability / Import and export report what moved / Missing images are in the counts
+    check(
+        "export writes the assets folder and counts images and the missing one",
+        asset_files > 0 && note().contains("image") && note().contains("1 image missing"),
+        format!("assets={asset_files} note={:?}", note()),
     );
 
     // Scenario: block-tasks / Import and export speak two task states / Export keeps working with Logseq

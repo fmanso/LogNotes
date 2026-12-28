@@ -157,7 +157,20 @@ pub fn searchable_text(text: &str) -> String {
     let mut cursor = 0;
     for image in &scan.images {
         out.push_str(&text[cursor..image.start]);
+        // A reference can sit flush against a word or another reference
+        // ("shot![quixotic](…)"); without a separator the alt would fuse with its
+        // neighbour into one unsearchable token.
+        if out.chars().last().is_some_and(|c| !c.is_whitespace()) {
+            out.push(' ');
+        }
         out.push_str(&image.alt);
+        if text[image.end..]
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace())
+        {
+            out.push(' ');
+        }
         cursor = image.end;
     }
     out.push_str(&text[cursor..]);
@@ -1877,6 +1890,9 @@ mod tests {
         assert_eq!(projected, "the error dialog from [[Tuesday]]");
         assert!(!projected.contains(HASH));
         assert_eq!(searchable_text("plain [[link]]"), "plain [[link]]");
+        // Adjacent references keep their alts as separate searchable words.
+        let adjacent = format!("words ![first shot](asset:{HASH})![quixotic](asset:{HASH})");
+        assert_eq!(searchable_text(&adjacent), "words first shot quixotic");
     }
 
     #[test]

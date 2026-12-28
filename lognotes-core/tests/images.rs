@@ -129,6 +129,10 @@ fn undo_removes_the_reference_and_the_bytes_wait_for_the_sweep() {
         assert_eq!(store.block_images(block).expect("images").len(), 1);
         assert!(store.undo().expect("undo again"));
     }
+    // A read-only reader beside the app sweeps nothing: the orphan is still there.
+    let reader = Store::open_read_only(&path).expect("read-only open");
+    assert!(reader.asset(&hash).expect("an asset").is_some());
+    drop(reader);
     // Reopening sweeps the orphan: no block references it and the history is empty.
     let store = Store::open(&path).expect("reopen");
     assert!(store.asset(&hash).expect("an asset").is_none());
@@ -542,5 +546,80 @@ fn block_images_keep_text_order_and_duplicates() {
             ("again", first.as_str(), true),
         ],
         "one entry per reference, in text order, duplicates included"
+    );
+}
+
+// Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
+#[test]
+fn attaching_with_live_content_writes_the_typing_and_the_image_as_one_step() {
+    let mut store = Store::open_in_memory().expect("a store");
+    let (page, block) = block_with(&mut store, "stored");
+
+    // The editor holds unsaved typing and the caret sits inside it.
+    let hashes = store
+        .attach_images_with_content(
+            block,
+            "stored, then typed ",
+            19,
+            &[(&png(10, 10, 3), "shot")],
+        )
+        .expect("attach with content");
+    assert_eq!(
+        content_of(&store, page, block),
+        format!("stored, then typed ![shot](asset:{})", hashes[0])
+    );
+
+    // One undo takes back the image and the typing it rode in on, like a slash command's rewrite.
+    assert!(store.undo().expect("undo"));
+    assert_eq!(content_of(&store, page, block), "stored");
+
+    // A refusal writes neither the image nor the live text.
+    assert!(
+        store
+            .attach_images_with_content(block, "typed but refused", 0, &[(b"not an image", "x")])
+            .is_err()
+    );
+    assert_eq!(content_of(&store, page, block), "stored");
+}
+
+// Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
+#[test]
+fn inserting_a_block_with_images_is_one_undo_step() {
+    let mut store = Store::open_in_memory().expect("a store");
+    let page = store.ensure_page("Notes").expect("a page");
+
+    let block = store
+        .insert_block_with_images(page, "", 0, &[(&png(10, 10, 4), "first")])
+        .expect("insert with image");
+    assert_eq!(store.block_images(block).expect("images").len(), 1);
+    assert_eq!(store.stored_asset_hashes().expect("hashes").len(), 1);
+
+    assert!(store.undo().expect("undo"));
+    assert!(
+        store.page_blocks(page).expect("blocks").is_empty(),
+        "one undo removes the materialised block"
+    );
+}
+
+// Covers add-block-images: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
+#[test]
+fn a_search_match_in_an_alt_flush_against_another_reference_highlights_exactly() {
+    let mut store = Store::open_in_memory().expect("a store");
+    let (_page, block) = block_with(&mut store, "plain words ");
+    let content = format!(
+        "plain words ![first shot](asset:{})![quixotic-tall](asset:{})",
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    store.update_content(block, &content).expect("content");
+
+    let found = store.search("quixotic", 5, 20).expect("a search");
+    let hit = &found.blocks[0];
+    let matched = hit.matched.expect("a matched range");
+    assert_eq!(
+        &hit.snippet[matched.0..matched.1],
+        "quixotic",
+        "the separator between adjacent alts does not shift the match: {:?}",
+        hit.snippet
     );
 }

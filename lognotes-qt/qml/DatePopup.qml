@@ -99,6 +99,9 @@ Popup {
     function cancel() {
         const pending = host.slashPending
         host.slashPending = null
+        if (pending !== null) {
+            host.dismissSlash(pending.row, pending.start, pending.end)
+        }
         if (pending !== null && pending.text !== pending.saved) {
             host.rebuilding = true
             journal.edit(pending.row, pending.text)

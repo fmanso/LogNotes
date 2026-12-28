@@ -35,6 +35,12 @@ mod ffi {
         fn lognotes_click_block_at(index: i32, fraction: f64) -> bool;
         #[rust_name = "editor_text"]
         fn lognotes_editor_text(index: i32) -> QString;
+        #[rust_name = "editor_cursor"]
+        fn lognotes_editor_cursor(index: i32) -> i32;
+        #[rust_name = "rendered_text"]
+        fn lognotes_rendered_text(index: i32) -> QString;
+        #[rust_name = "click_rendered_position"]
+        fn lognotes_click_rendered_position(index: i32, position: i32) -> bool;
         #[rust_name = "click_named"]
         fn lognotes_click_named(name: &QString, index: i32) -> bool;
         #[rust_name = "click_named_at"]
@@ -127,6 +133,16 @@ mod ffi {
         fn lognotes_rendered_font_size(index: i32) -> i32;
         #[rust_name = "named_font_size"]
         fn lognotes_named_font_size(name: &QString, index: i32) -> i32;
+        #[rust_name = "set_clipboard_image"]
+        fn lognotes_set_clipboard_image(width: i32, height: i32) -> bool;
+        #[rust_name = "set_clipboard_text"]
+        fn lognotes_set_clipboard_text(text: &QString) -> bool;
+        #[rust_name = "set_clipboard_image_and_text"]
+        fn lognotes_set_clipboard_image_and_text(text: &QString) -> bool;
+        #[rust_name = "call_host"]
+        fn lognotes_call_host(method: &QString, args_json: &QString) -> bool;
+        #[rust_name = "write_jpeg"]
+        fn lognotes_write_jpeg(path: &QString, width: i32, height: i32) -> bool;
     }
 }
 
@@ -142,6 +158,7 @@ pub mod key {
     pub const LEFT: i32 = 0x0100_0012;
     pub const RIGHT: i32 = 0x0100_0014;
     pub const Z: i32 = 0x5A;
+    pub const V: i32 = 0x56;
     pub const A: i32 = 0x41;
     // Qt::Key_Home/Key_End sit at 0x01000010/0x01000011 — 0x01000007 is Delete.
     pub const END: i32 = 0x0100_0011;
