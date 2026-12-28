@@ -2606,7 +2606,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 ));
                             }
                             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-                            match crate::backup::daily(&opened, path, &today) {
+                            match crate::backup::daily_and_vacuum(&mut opened, path, &today) {
                                 Some(copy) => crate::diagnostics::info(&format!(
                                     "daily backup: {}",
                                     copy.display()

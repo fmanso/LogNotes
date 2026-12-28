@@ -130,25 +130,60 @@ pub fn check_file(path: &Path) -> Result<()> {
     Store::quick_check_file(path)
 }
 
+/// The day's copy and how it came to be trusted on this open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayBackup {
+    pub path: PathBuf,
+    /// True only when this call wrote the copy and `quick_check` passed on it.
+    pub written_and_verified: bool,
+}
+
 /// Write today's copy if it is not there yet, verify it with `quick_check`, then prune the older
 /// copies. A failed check keeps the copy listed, writes the persistent failure marker and leaves
 /// older copies alone; a passing check clears the marker so pruning resumes.
 ///
-/// Returns the copy for today, or `None` when the filesystem would not cooperate — a failed backup is not a
-/// reason to refuse to open the notes.
-pub fn daily(store: &Store, database: &Path, today: &str) -> Option<PathBuf> {
+/// Reports whether this call wrote a fresh copy that passed its check. An existing copy, a failed
+/// write, or a failed check is not freshly verified. Returns `None` when the filesystem would not
+/// cooperate — a failed backup is not a reason to refuse to open the notes.
+pub fn daily(store: &Store, database: &Path, today: &str) -> Option<DayBackup> {
     let dir = directory(database);
     fs::create_dir_all(&dir).ok()?;
 
     let path = dir.join(format!("lognotes-{today}.db"));
+    let mut written_and_verified = false;
     if !path.exists() {
         store.backup_into(&path).ok()?;
         if !verify_copy(&dir, &path) {
-            return Some(path);
+            return Some(DayBackup {
+                path,
+                written_and_verified: false,
+            });
         }
+        written_and_verified = true;
     }
     prune(&dir);
-    Some(path)
+    Some(DayBackup {
+        path,
+        written_and_verified,
+    })
+}
+
+/// Write the day's copy and, only when this open wrote a copy that passed `quick_check` and no
+/// failure freeze stands, vacuum the live database before the first snapshot. A failed or unverified
+/// backup leaves the file untouched; a vacuum failure is logged and does not stop the notes opening.
+pub fn daily_and_vacuum(store: &mut Store, database: &Path, today: &str) -> Option<PathBuf> {
+    let day = daily(store, database, today)?;
+    let dir = directory(database);
+    if day.written_and_verified && CheckFailure::read(&dir).is_none() {
+        match store.vacuum_if_needed() {
+            Ok(true) => crate::diagnostics::info(&format!("vacuumed {}", database.display())),
+            Ok(false) => {}
+            Err(error) => {
+                crate::diagnostics::warn(&format!("could not vacuum the database: {error}"))
+            }
+        }
+    }
+    Some(day.path)
 }
 
 /// Check a freshly written copy, persisting the failure marker when it is damaged. Returns whether
@@ -597,10 +632,15 @@ mod tests {
         let first = daily(&store, &database, "2026-11-02").expect("a copy");
         let second = daily(&store, &database, "2026-11-02").expect("the same copy");
 
-        assert_eq!(first, second);
+        assert_eq!(first.path, second.path);
+        assert!(first.written_and_verified, "the first write was verified");
+        assert!(
+            !second.written_and_verified,
+            "an existing copy is not freshly verified"
+        );
         assert_eq!(copies(&dir.join("backups")).len(), 1);
         // The copy is a database in its own right.
-        assert!(Store::open(&first).is_ok());
+        assert!(Store::open(&first.path).is_ok());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -612,7 +652,7 @@ mod tests {
         let mut store = Store::open(&database).expect("a store");
         store.ensure_page("Something").expect("a page");
 
-        daily(&store, &database, "2026-11-02").expect("a daily copy");
+        let _ = daily(&store, &database, "2026-11-02").expect("a daily copy");
         let manual = now(&store, &database).expect("a copy now");
 
         let names: Vec<String> = copies(&dir.join("backups"))
@@ -1072,7 +1112,8 @@ mod tests {
         CheckFailure::write(&backups, "lognotes-2026-11-01.db").expect("a marker");
 
         let copy = daily(&store, &database, "2026-11-02").expect("a daily copy");
-        assert!(check_file(&copy).is_ok(), "the new copy is healthy");
+        assert!(copy.written_and_verified, "the fresh copy was verified");
+        assert!(check_file(&copy.path).is_ok(), "the new copy is healthy");
         assert_eq!(CheckFailure::read(&backups), None, "the marker went");
         assert_eq!(copies(&backups).len(), 1);
 
@@ -1175,7 +1216,8 @@ mod tests {
         let mut store = Store::open(&database).expect("a store");
         store.ensure_page("Something").expect("a page");
         let good = daily(&store, &database, "2026-11-06").expect("a passing daily copy");
-        assert!(check_file(&good).is_ok());
+        assert!(good.written_and_verified, "the fresh copy passed its check");
+        assert!(check_file(&good.path).is_ok());
         assert_eq!(CheckFailure::read(&backups), None, "the freeze lifted");
         assert!(failed.exists(), "the failed copy was not deleted");
         let kept = copies(&backups);
@@ -1198,12 +1240,13 @@ mod tests {
         let mut store = Store::open(&database).expect("a store");
         store.ensure_page("Something").expect("a page");
         let today = daily(&store, &database, "2026-11-02").expect("today's copy");
-        assert!(check_file(&today).is_ok());
+        assert!(check_file(&today.path).is_ok());
         CheckFailure::write(&backups, "lognotes-2026-11-01.db").expect("a marker");
         write_copy(&backups, "lognotes-2026-11-01.db", 10);
 
         let same = daily(&store, &database, "2026-11-02").expect("the same copy");
-        assert_eq!(same, today);
+        assert_eq!(same.path, today.path);
+        assert!(!same.written_and_verified);
         assert!(
             CheckFailure::read(&backups).is_some(),
             "an existing, unchecked copy cannot clear the marker"
@@ -1322,6 +1365,127 @@ mod tests {
             "a refused restore changes nothing, not even the backups folder"
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A PNG header padded so one stored asset spans many pages.
+    fn padded_png(tag: u8, padding: usize) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&10u32.to_be_bytes());
+        bytes.extend_from_slice(&10u32.to_be_bytes());
+        bytes.extend_from_slice(&[8, 2, 0, 0, 0, tag]);
+        bytes.resize(bytes.len() + padding, tag);
+        bytes
+    }
+
+    /// A database whose bulk assets were deleted and swept, leaving the freelist above one fifth.
+    fn bloated_store(name: &str) -> (PathBuf, PathBuf, Store) {
+        let dir = temp_dir(name);
+        let database = dir.join("lognotes.db");
+        {
+            let mut store = Store::open(&database).expect("a store");
+            store.ensure_page("Kept").expect("a kept page");
+            let bulk = store.ensure_page("Bulk").expect("a bulk page");
+            for index in 0..24u8 {
+                let block = store.insert_block(bulk, None, "").expect("a block");
+                store
+                    .attach_image(block, 0, &padded_png(index, 250_000), "bulk")
+                    .expect("an asset");
+                store.delete_block(block).expect("delete");
+            }
+        }
+        let store = Store::open(&database).expect("reopen");
+        let freelist = store.freelist_count().expect("freelist");
+        let pages = store.page_count().expect("pages");
+        assert!(
+            Store::should_vacuum(freelist, pages),
+            "the fixture has a large freelist: {freelist}/{pages}"
+        );
+        (dir, database, store)
+    }
+
+    // Covers delta: note-storage / The database file shrinks after deletions / Deleting many assets shrinks the file after restart
+    #[test]
+    fn a_verified_daily_backup_vacuums_the_live_file() {
+        let (dir, database, mut store) = bloated_store("lognotes-vacuum-verified");
+        let before = fs::metadata(&database).expect("metadata").len();
+
+        let copy = daily_and_vacuum(&mut store, &database, "2026-12-28").expect("a daily copy");
+        assert!(check_file(&copy).is_ok(), "the backup passed its check");
+        let after = fs::metadata(&database).expect("metadata").len();
+        assert!(after < before, "the live file shrank: {after} < {before}");
+        let freelist = store.freelist_count().expect("freelist");
+        let pages = store.page_count().expect("pages");
+        assert!(
+            !Store::should_vacuum(freelist, pages),
+            "the freelist was reclaimed: {freelist}/{pages}"
+        );
+
+        drop(store);
+        let reopened = Store::open(&database).expect("reopen");
+        assert!(reopened.page_by_name("Kept").expect("lookup").is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Covers delta: note-storage / The database file shrinks after deletions / No vacuum after a failed backup
+    #[test]
+    fn no_vacuum_when_the_backup_was_not_written() {
+        let (dir, database, mut store) = bloated_store("lognotes-vacuum-no-backup");
+        let before = fs::metadata(&database).expect("metadata").len();
+        // A file where the backups folder should be makes the daily copy fail to write.
+        fs::write(directory(&database), b"not a folder").expect("the blocker");
+
+        assert!(
+            daily_and_vacuum(&mut store, &database, "2026-12-28").is_none(),
+            "the backup could not be written"
+        );
+        let after = fs::metadata(&database).expect("metadata").len();
+        assert_eq!(after, before, "the live file was not rewritten");
+        let freelist = store.freelist_count().expect("freelist");
+        let pages = store.page_count().expect("pages");
+        assert!(
+            Store::should_vacuum(freelist, pages),
+            "the freelist was left alone"
+        );
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Covers delta: note-storage / The database file shrinks after deletions / No vacuum after a failed backup
+    #[test]
+    fn no_vacuum_when_the_backup_is_unverified_or_frozen() {
+        let (dir, database, mut store) = bloated_store("lognotes-vacuum-unverified");
+        let backups = directory(&database);
+        fs::create_dir_all(&backups).expect("the backups folder");
+        let existing = backups.join("lognotes-2026-12-28.db");
+        fs::write(&existing, b"not a database").expect("a damaged existing copy");
+        CheckFailure::write(&backups, "lognotes-2026-12-28.db").expect("a failure marker");
+        let before = fs::metadata(&database).expect("metadata").len();
+
+        let copy =
+            daily_and_vacuum(&mut store, &database, "2026-12-28").expect("the existing copy");
+        assert_eq!(copy, existing);
+        assert_eq!(
+            CheckFailure::read(&backups),
+            Some(CheckFailure {
+                copy: "lognotes-2026-12-28.db".to_string(),
+            }),
+            "the freeze still stands"
+        );
+        let after = fs::metadata(&database).expect("metadata").len();
+        assert_eq!(
+            after, before,
+            "an unverified backup leaves the file untouched"
+        );
+        let freelist = store.freelist_count().expect("freelist");
+        let pages = store.page_count().expect("pages");
+        assert!(
+            Store::should_vacuum(freelist, pages),
+            "the freelist was not reclaimed"
+        );
+        drop(store);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -411,6 +411,16 @@ only then drops the previous target. A failure leaves the previous copy untouche
 names, how many of each kind — lives in `lognotes-qt`'s `backup` module; core only guarantees that a copy
 is consistent and that writing one cannot destroy the one it replaces.
 
+`Store::should_vacuum(freelist_count, page_count)` is the pure freelist threshold: a vacuum is due only
+when `freelist_count` is strictly more than one fifth of `page_count`; at or below that threshold the file
+is left alone. `Store::freelist_count` and `Store::page_count` expose SQLite's `PRAGMA freelist_count` and
+`PRAGMA page_count`. `Store::vacuum` runs a plain `VACUUM` and truncates the WAL checkpoint so the file
+shrinks on disk while the connection stays open, keeping the graph, layout, and WAL journal mode and making
+no schema or `auto_vacuum` change. `Store::vacuum_if_needed` checks the threshold and runs it only when
+due. `lognotes-qt` calls the check only at open, after a freshly written daily backup has passed
+`quick_check` and before the first snapshot; it is skipped after a failed, unverified, or unwritten backup,
+never runs mid-session, and a vacuum failure is logged without stopping the notes from opening.
+
 ## Export and import
 
 `export_markdown(store, directory)` and `import_markdown(store, directory, mode)` move a whole graph through
