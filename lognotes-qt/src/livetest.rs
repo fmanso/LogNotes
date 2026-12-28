@@ -3435,6 +3435,52 @@ fn run_settings_and_themes(
         backup_path.ends_with("backups"),
         backup_path.clone(),
     );
+
+    wait_until(|| {
+        driver::journal_property(&QString::from("storage_loading")).to_string() == "false"
+    });
+    let image_count = driver::journal_property(&QString::from("image_count")).to_string();
+    let image_bytes = driver::journal_property(&QString::from("image_bytes")).to_string();
+    let cache_bytes = driver::journal_property(&QString::from("cache_bytes")).to_string();
+    let backup_count = driver::journal_property(&QString::from("backup_count")).to_string();
+    let backup_bytes = driver::journal_property(&QString::from("backup_bytes")).to_string();
+    let images_text = driver::named_text(&QString::from("imagesUsage"), 0).to_string();
+    let cache_text = driver::named_text(&QString::from("cacheUsage"), 0).to_string();
+    let backup_text = driver::named_text(&QString::from("backupUsage"), 0).to_string();
+    let retention_hint = driver::named_text(&QString::from("backupRetentionHint"), 0).to_string();
+    check(
+        "Settings shows stored image and cache use with the regenerable hint",
+        image_count != "0"
+            && image_count != "-1"
+            && image_bytes != "0"
+            && cache_bytes != "0"
+            && images_text.starts_with(&format!("{image_count} \u{00b7} "))
+            && cache_text.ends_with("B")
+            && driver::named_text(&QString::from("cacheHint"), 0)
+                .to_string()
+                .contains("rebuilt when needed"),
+        format!(
+            "images={image_count}/{image_bytes} cache={cache_bytes} text={images_text:?}/{cache_text:?}"
+        ),
+    );
+    let expected_copies = if backup_count == "1" {
+        "1 copy".to_string()
+    } else {
+        format!("{backup_count} copies")
+    };
+    check(
+        "Settings shows the backup total and what retention keeps",
+        backup_count != "0"
+            && backup_count != "-1"
+            && backup_bytes != "0"
+            && backup_text.starts_with(&expected_copies)
+            && backup_text.contains(" \u{00b7} ")
+            && retention_hint.contains("daily and weekly copies")
+            && retention_hint.contains("manual and safety copies are kept"),
+        format!(
+            "backups={backup_count}/{backup_bytes} text={backup_text:?} hint={retention_hint:?}"
+        ),
+    );
     // Scenario: app-identity / Settings shows the build that is running / Settings identifies the build
     // Scenario: app-identity / Settings shows the build that is running / The version follows the build
     // Scenario: app-identity / Settings shows the build that is running / Offline

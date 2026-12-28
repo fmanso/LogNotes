@@ -1138,6 +1138,17 @@ impl Store {
         Ok(hashes)
     }
 
+    /// How many image assets are stored and the total bytes of their BLOBs — what Settings shows
+    /// beside the stored image count. `length()` reads the BLOB header without loading the bytes.
+    pub fn asset_usage(&self) -> Result<(u64, u64)> {
+        let (count, bytes): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(length(bytes)), 0) FROM asset",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((count.max(0) as u64, bytes.max(0) as u64))
+    }
+
     /// The images a block carries, in the order its text names them. A reference whose bytes are
     /// not stored comes back with `stored: false`; the caller shows its alt text and a
     /// missing-image note.

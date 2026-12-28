@@ -327,6 +327,17 @@ pub fn folder_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
+/// How many backup copies Settings lists and the bytes all regular files in the folder occupy,
+/// using the same `folder_bytes` measure as the retention ceiling. `None` when the folder exists
+/// but cannot be read, so Settings can say unavailable instead of showing zero.
+pub fn usage(dir: &Path) -> Option<(u64, u64)> {
+    match fs::read_dir(dir) {
+        Ok(_) => Some((copies(dir).len() as u64, folder_bytes(dir))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some((0, 0)),
+        Err(_) => None,
+    }
+}
+
 /// Apply the age tiers and then the folder byte ceiling. Returns the copies that could not be removed,
 /// which have already been reported to the diagnostics log; best effort so one stuck file cannot interrupt
 /// a launch or freeze the other removals.
@@ -823,6 +834,38 @@ mod tests {
         assert!(third.exists(), "the newest daily stays");
         assert_eq!(folder_bytes(&backups), 25);
         assert_eq!(copies(&backups).len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_usage_counts_copies_and_matches_the_ceiling_measure() {
+        let dir = temp_dir("lognotes-backup-usage");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("a directory");
+        write_copy(&backups, "lognotes-2026-11-01.db", 10);
+        write_copy(&backups, "lognotes-2026-11-02.db", 12);
+        write_copy(&backups, "lognotes-2026-11-02T120000.db", 8);
+        write_copy(&backups, "lognotes-2026-11-03.db.tmp", 7);
+        write_copy(&backups, "lognotes-2026-11-02.db.old", 3);
+        let (count, bytes) = usage(&backups).expect("the folder is readable");
+        assert_eq!(count, copies(&backups).len() as u64);
+        assert_eq!(count, 3, "copies only, not the leftovers");
+        assert_eq!(
+            bytes,
+            folder_bytes(&backups),
+            "Settings uses the same byte total the ceiling evaluates"
+        );
+        assert_eq!(bytes, 40);
+        // A ceiling one byte below the shown total prunes a daily copy; the shown total is what fits.
+        assert!(prune_with(&backups, bytes - 1, &remove_file).is_empty());
+        assert!(folder_bytes(&backups) < bytes);
+
+        // A folder path that is not a directory cannot be read.
+        let blocker = dir.join("not-a-folder");
+        fs::write(&blocker, b"x").expect("a blocking file");
+        assert_eq!(usage(&blocker), None);
+        assert_eq!(usage(&dir.join("missing")), Some((0, 0)));
 
         let _ = fs::remove_dir_all(&dir);
     }
