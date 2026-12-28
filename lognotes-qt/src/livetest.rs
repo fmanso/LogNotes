@@ -3436,6 +3436,8 @@ fn run_settings_and_themes(
         backup_path.clone(),
     );
 
+    // Scenario: note-storage / Settings shows storage use / Settings shows disk use
+    // Scenario: note-storage / Settings shows storage use / Refreshes do not block the window
     wait_until(|| {
         driver::journal_property(&QString::from("storage_loading")).to_string() == "false"
     });
@@ -4816,6 +4818,8 @@ fn run_backup_export_import_and_restore(
             .contains(&failed_name)
     });
     driver::settle();
+    // Scenario: note-storage / A failed backup check is shown in Settings and at startup / Daily backup fails its check
+    // Scenario: note-storage / Backup rows show their kind and state / A copy that failed its check is marked
     check(
         "Settings shows the persistent backup check warning",
         driver::visible(&QString::from("backupWarning"))
@@ -4850,6 +4854,8 @@ fn run_backup_export_import_and_restore(
     );
     shot("34-check-warning");
 
+    // Scenario: note-storage / Backups are verified before they are trusted / Restore checks before touching live files
+    // Scenario: note-storage / Backups are verified before they are trusted / Restore of a corrupt backup
     driver::call_journal(
         &QString::from("check_backup"),
         &QString::from(failed_copy.to_string_lossy().as_ref()),
@@ -7986,6 +7992,7 @@ pub fn run_backup_warning() -> ! {
 
     wait_until(driver::journal_ready);
     driver::settle();
+    // Scenario: note-storage / A failed backup check is shown in Settings and at startup / The warning leaves Settings
     check(
         "a startup note names Settings without a modal dialog",
         note() == "A backup copy failed its check — Settings › Backups.",
@@ -8003,6 +8010,8 @@ pub fn run_backup_warning() -> ! {
     driver::click_named(&QString::from("settingsButton"), 0);
     wait_until(|| driver::visible(&QString::from("backupWarning")));
     driver::settle();
+    // Scenario: note-storage / A failed backup check is shown in Settings and at startup / Daily backup fails its check
+    // Scenario: note-storage / Backup rows show their kind and state / A copy that failed its check is marked
     check(
         "Settings shows the persistent warning naming the failed copy",
         driver::named_text(&QString::from("backupWarningTitle"), 0).to_string()
@@ -8030,6 +8039,8 @@ pub fn run_backup_warning() -> ! {
     );
     shot("warning-01-settings");
 
+    // Scenario: note-storage / Backups are verified before they are trusted / Restore checks before touching live files
+    // Scenario: note-storage / Backups are verified before they are trusted / Restore of a corrupt backup
     driver::call_journal(
         &QString::from("check_backup"),
         &QString::from(failed.to_string_lossy().as_ref()),
@@ -8059,6 +8070,7 @@ pub fn run_backup_warning() -> ! {
     let _ = std::fs::remove_file(backups.join(crate::backup::FAILED_COPIES_FILE));
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 400.0);
     driver::settle();
+    // Scenario: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
     driver::click_named(&QString::from("backupWarningBackUp"), 0);
     wait_until(|| {
         driver::journal_property(&QString::from("backup_warning"))

@@ -379,6 +379,7 @@ mod tests {
     }
 
     // Covers add-block-images: block-images / Orphaned images are swept on startup / The next launch sweeps
+    // Scenario: note-storage / The materialisation cache is bounded / A file whose asset is gone is swept
     #[test]
     fn the_prune_removes_cache_files_whose_asset_is_gone_and_keeps_the_rest() {
         let dir = temp("prune");
@@ -442,6 +443,7 @@ mod tests {
         (store, cache, files)
     }
 
+    // Scenario: note-storage / The materialisation cache is bounded / Cache above the cap is pruned oldest first
     #[test]
     fn the_size_prune_removes_oldest_cache_files_until_under_the_cap() {
         let dir = temp("cap-oldest");
@@ -465,6 +467,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / The materialisation cache is bounded / Cache under the cap is left alone
     #[test]
     fn the_size_prune_leaves_a_cache_at_or_under_the_cap_alone() {
         let dir = temp("cap-under");
@@ -478,6 +481,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / The materialisation cache is bounded / A file in use is never pruned
     #[test]
     fn an_in_use_cache_file_is_never_pruned_by_the_cap() {
         let dir = temp("cap-in-use");
@@ -503,6 +507,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Scenario: note-storage / The materialisation cache is bounded / Cache above the cap is pruned oldest first
     #[test]
     fn the_cap_is_reapplied_after_materialising_a_new_file() {
         let dir = temp("cap-materialise");

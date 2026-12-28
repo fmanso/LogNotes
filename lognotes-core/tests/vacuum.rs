@@ -34,7 +34,7 @@ fn attach_bulk(store: &mut Store, page: i64, count: u8, padding: usize) {
     }
 }
 
-// Covers delta: note-storage / The database file shrinks after deletions / A small freelist is left alone
+// Scenario: note-storage / The database file shrinks after deletions / A small freelist is left alone
 #[test]
 fn the_vacuum_threshold_is_strictly_more_than_one_fifth() {
     assert!(!Store::should_vacuum(0, 0));
@@ -47,7 +47,7 @@ fn the_vacuum_threshold_is_strictly_more_than_one_fifth() {
     assert!(Store::should_vacuum(21, 100));
 }
 
-// Covers delta: note-storage / The database file shrinks after deletions / A small freelist is left alone
+// Scenario: note-storage / The database file shrinks after deletions / A small freelist is left alone
 #[test]
 fn a_freelist_at_or_below_one_fifth_is_left_alone() {
     let dir = temp("small-freelist");
@@ -84,7 +84,7 @@ fn a_freelist_at_or_below_one_fifth_is_left_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers delta: note-storage / The database file shrinks after deletions / Deleting many assets shrinks the file after restart
+// Scenario: note-storage / The database file shrinks after deletions / Deleting many assets shrinks the file after restart
 #[test]
 fn deleting_many_assets_shrinks_the_file_after_reopen_and_keeps_the_graph() {
     let dir = temp("shrink");
