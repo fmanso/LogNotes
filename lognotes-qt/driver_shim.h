@@ -52,6 +52,18 @@ bool lognotes_click_block_at(int index, double fraction);
 // Text currently shown in the index-th visible block editor, or empty if there is none.
 QString lognotes_editor_text(int index);
 
+// Caret position in the index-th visible block editor, or -1 if there is none.
+int lognotes_editor_cursor(int index);
+
+// Plain text of the index-th block row at rest — what RichText made of the HTML, whitespace
+// collapsing included — or empty while it is being edited.
+QString lognotes_rendered_text(int index);
+
+// Clicks the index-th resting block at a shown-text position, using the view's own
+// position-to-rectangle mapping — how a click after an omitted image reference is aimed at
+// the word it should land on.
+bool lognotes_click_rendered_position(int index, int position);
+
 
 // Clicks the centre of the index-th visible item with this objectName.
 bool lognotes_click_named(const QString& name, int index);
@@ -183,3 +195,19 @@ bool lognotes_named_bool(const QString& name, const QString& property);
 // press-and-release at one point never shows.
 bool lognotes_click_named_at_drag(const QString& name, int index, double fx, double fy, double dx,
                                   double dy, int holdMs);
+
+// Puts an image-only clipboard in place, as a screenshot tool leaves one.
+bool lognotes_set_clipboard_image(int width, int height);
+
+// A plain-text clipboard.
+bool lognotes_set_clipboard_text(const QString& text);
+
+// An image with plain text beside it, as copying from a browser leaves.
+bool lognotes_set_clipboard_image_and_text(const QString& text);
+
+// Calls a window function with JSON-array arguments — how a step drives the pick/drop halves
+// that follow a native dialog or a drag no harness can perform.
+bool lognotes_call_host(const QString& method, const QString& argsJson);
+
+// Writes a solid JPEG of the given size — a real file for the /Image pick to attach.
+bool lognotes_write_jpeg(const QString& path, int width, int height);

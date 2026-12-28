@@ -72,7 +72,8 @@ ThemedDialogBase {
                     ["#", qsTr("Tag completion — Up/Down move, Enter inserts, Esc dismisses")],
                     ["/fold", qsTr("Fold or unfold this block")],
                     ["/delete", qsTr("Delete this block and its children")],
-                    ["/indent /outdent", qsTr("Indent or outdent this block")]
+                    ["/indent /outdent", qsTr("Indent or outdent this block")],
+                    ["/image", qsTr("Insert an image from a file (paste and drop work too)")]
                 ] }
             ]
 

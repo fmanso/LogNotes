@@ -41,7 +41,8 @@ fn main() {
     .qt_module("WebChannelQuick")
     .cpp_file("webengine_shim.cpp")
     .cpp_file("window_shim.cpp")
-    .files(["src/journal.rs", "src/window.rs"]);
+    .cpp_file("clipboard_shim.cpp")
+    .files(["src/journal.rs", "src/window.rs", "src/clipboard.rs"]);
 
     // The live-test driver is development-only: without this feature the app links no QtTest and
     // carries no test hooks.

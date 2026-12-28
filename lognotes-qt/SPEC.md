@@ -18,7 +18,8 @@ One QObject, `Journal`, plus one QML window. It translates: rows for the view, c
 holds no note data of its own beyond the rows currently on screen, and it never constructs SQL.
 
 It also draws what the text means, without ever rewriting it: a block at rest and a read-only row are
-rendered from escaped HTML, a ```mermaid fence is drawn to an SVG the view loads, and the editor itself is
+rendered from escaped HTML, a ```mermaid fence is drawn to an SVG the view loads, a block's images draw
+under its line from cache files the worker materialises, and the editor itself is
 plain text — styling is for reading, never for editing.
 
 ## Boundary
@@ -27,12 +28,13 @@ plain text — styling is for reading, never for editing.
   `mermaid-rs-renderer` (default features off — the SVG path only) for fences, and Qt's SVG image plugin
   to draw them.
 - **Forbidden:** `rusqlite` (the bridge must not own or reach a `Connection`), file-system writes of its
-  own beyond the diagram cache, and any second writer thread.
+  own beyond the diagram and image caches, and any second writer thread.
 - **Depended on by:** nothing. The crate's one binary is the application.
 
-The C++ in this crate is one hand-written shim beside the generated glue: `driver_shim.cpp` drives the
-window under the `driver` feature. The markdown shim went with the old syntax highlighter; everything else is
-cxx-qt's.
+The C++ in this crate is hand-written shims beside the generated glue: `driver_shim.cpp` drives the
+window under the `driver` feature, `window_shim.cpp` is the Windows frame, `webengine_shim.cpp` the board's
+web view, and `clipboard_shim.cpp` reads the clipboard QML cannot reach — an image-only clipboard as PNG
+bytes, empty for any other, which is what keeps a text paste exactly as it was. Everything else is cxx-qt's.
 
 ## QML file map
 
@@ -62,7 +64,7 @@ entry point do not change, so the driver still grabs the one root window.
 | `RemoteStatsPage.qml` | the Remote work statistics page: fact hero, forecast, the quarter calendar, quarters table and cumulative total |
 | `RemoteCalendar.qml` | the clickable quarter calendar: the echoed quarter's three months, its counts summary and legend, day toggles by click and keys, and one Tab station with date-held focus |
 | `BoardView.qml` | the `WebEngineView`, its `WebChannel` bridge, the document/block/theme pushes and card opens |
-| `BlockRow.qml` | one column row: heading, indentation and guides, fold, task box or bullet, scheduled chip, editor, rendered text, agenda/reference/result rows, and the diagram |
+| `BlockRow.qml` | one column row: heading, indentation and guides, fold, task box or bullet, scheduled chip, editor, rendered text, agenda/reference/result rows, the diagram, the image column, and the drop target |
 
 The root owns the state that must survive a delegate rebuild or that several surfaces share: the theme
 choice, note font and font families, `focusRow`/`focusCursor`/`wantsFocus`/`rebuilding`/`focusRetries`,
@@ -104,7 +106,10 @@ carried in the `kind` role:
 | `unlinked-header` / `unlinked-row` | The collapsed `Unlinked mentions (N)` group and its rows. |
 
 Roles are `kind`, `text`, `depth`, `date`, `blockId`, `placeholder`, `marker`, `scheduled`, `source`,
-`overdue`, `html`, `diagram`, `diagramError`, `foldable`, `children`, `dayMode`, `written`. `date` is a journal date, or
+`overdue`, `html`, `diagram`, `diagramError`, `images`, `foldable`, `children`, `dayMode`, `written`.
+`images` is a block's pictures as a JSON array — `alt`, `file://` `source`, pixel `width`/`height`, and
+`stored` — empty on every other kind; agenda, reference, and search rows and board cards show the alt in
+brackets in their HTML instead, and draw no picture. `date` is a journal date, or
 the day a linked date named when the row is a `page-header`; either way it stays ISO `YYYY-MM-DD` in the model
 and is formatted in QML — the core never learns a locale, and the view never parses a date. `overdue` is the
 one shared rule — an open task whose scheduled date is before today — on both a block row and an agenda
@@ -143,10 +148,11 @@ canvas needs to draw its cards, keyed by block id: each entry has `blockId`, `ht
 `source`, `date`, `missing`, `diagram`, and `diagramError`. `board_pick` is a pending block-picker request
 as `{"mode":"add"|"relink","elementId":"…"}`, else empty.
 
-Two of those roles carry rendering rather than data: `html` is a read-only row's text already rendered
-from the same scan the editor styles with (marks dropped, links carrying `page:` or a URL), and `diagram`
+Three of those roles carry rendering rather than data: `html` is a read-only row's text already rendered
+from the same scan the editor styles with (marks dropped, links carrying `page:` or a URL, an image
+reference omitted from a block's own line and bracketed as `[alt]` on a summary row), `diagram`
 is the `file://` URL of the SVG drawn for that block's fence, with `diagramError` holding one line when
-the fence did not parse.
+the fence did not parse, and `images` is the column of pictures under the block.
 
 Placeholder rows are why scrolling a year into the past cannot bloat the database: only a keystroke
 materialises a day (`ensure_journal_page` + insert). This is a view-layer rule, not a schema one.
@@ -236,14 +242,32 @@ navigation — every surface that opens the statistics page is itself shown only
 An empty `Run` (no command) is how `loadMore` asks for the next chunk: the bridge extends its own date
 list by `CHUNK_DAYS` (14) and asks for a snapshot of the larger window.
 
-Building a snapshot is also where diagrams are drawn. The worker keeps a cache keyed by the hash of each
-fence's code, renders what it has not seen to `temp_dir()/lognotes-diagrams/<hash>.svg`, and puts the URL
-in the row — so a snapshot never redraws an unchanged diagram, and the GUI thread never rasterises
-anything. The cache lives in the OS temp directory because it is derived data: losing it costs a redraw,
-and it keeps the database path the only OS-specific location in the codebase.
+Building a snapshot is also where diagrams are drawn and images materialised. The worker keeps a cache
+keyed by the hash of each fence's code, renders what it has not seen to
+`temp_dir()/lognotes-diagrams/<hash>.svg`, and puts the URL in the row — so a snapshot never redraws an
+unchanged diagram, and the GUI thread never rasterises anything. That cache lives in the OS temp
+directory because it is derived data: losing it costs a redraw. A block's images are materialised the
+same way from their BLOBs, with one deliberate difference: the cache is `cache/assets/` under the app
+data directory, beside the database, because work screenshots are not derived data to scatter in temp.
+It is still derived — deleting it costs a re-materialisation — and on startup, after the store sweeps
+orphaned assets, the worker prunes cache files whose asset is gone, before the first snapshot.
 
 ## View behaviour worth knowing
 
+- **An image arrives three ways, one command.** `Ctrl+V` with an image-only clipboard (the delegate
+  claims the press only when the bridge answers the clipboard held one; a text or image-plus-text
+  clipboard pastes the text as always), a drop of files on a block (appended in drop order; a heading or
+  empty space has no drop target, so nothing is invented), and `/Image` with a file picker (the token
+  waits like the date dialog's, and cancelling or a refusal writes it back as ordinary text). Each
+  carries the editor's live text, so unsaved typing and the token's removal land in the same undo step
+  as the image; a placeholder materialises carrying it. Files are asked about before dispatch
+  (`image_file_refusal`) so a refusal never costs the typing, and validated again by the core when the
+  worker reads them; every refusal is one quiet line on the note surface naming its file. Alt text
+  defaults to the file name, or a dated "Pasted image" for paste. The pictures draw in a column under
+  the row, sibling to the diagram area: column-width and 420-DIP caps, the aspect box reserved from the
+  stored pixel size, visible while editing, a missing image as one quiet note in the diagram-error
+  shape, and each picture one accessible element named by its alt, outside the Tab chain. `/image` is in
+  the shortcuts help.
 - **Ctrl+Z has to be handled in the delegate.** `TextEdit` swallows it for its own per-widget undo, which
   knows nothing about block creation, indentation, or other days, so the delegate's `Keys` handler claims
   it first, flushes any unsaved text, then calls the model's undo/redo. The window-level `Shortcut`s only
@@ -831,7 +855,8 @@ dependency; it is shipped beside the app because the MCP configuration points at
 - Markdown styling cannot invent glyphs: while a block is being edited, a list's `-` and a quote's `>` stay
   visible, dimmed, instead of becoming a drawn bullet or a bar — they do disappear in the rendered form.
   A diagram cannot be enlarged, and it is drawn in blocks only — a summary row shows the fence as code, not
-  as a picture. The slash menu lists the commands the app has; markdown marks are typed, and a code block
+  as a picture. An image cannot be enlarged or resized either, an animated GIF draws its first frame, and
+  a remote `http(s)` image is never fetched: it renders as its alt text. The slash menu lists the commands the app has; markdown marks are typed, and a code block
   can be started either by typing ``` or from the menu.
 - Backspace at the start of a non-empty block does not merge it into the previous one: only an empty block
   is deleted. The composite merge is a recorded omission, not an oversight.
@@ -909,6 +934,13 @@ a tag), `[[` ranking where the more recently opened prefix wins, and a `+N more`
 the eight-row limit, and closes with a pending debounce. Each step is checked against the
 stored rows and depths, and every step saves a PNG so a human (or a reviewing agent) can see the rendered
 window rather than trust a passing assertion.
+
+The image steps run on a page of their own: a synthetic image-only clipboard pastes and draws, one undo
+removes the reference, text and image-plus-text clipboards paste the text, dropped files append in order
+with the non-image refused by name, a drop on the heading does nothing, `/Image` replaces its token with
+a picked JPEG and refuses a renamed file by name, and an image-only block keeps its reference editable.
+The native picker and the drag itself are the halves no harness can perform — a modal dialog would block
+the run — so those steps drive the host functions the picker and the drop target call.
 
 The slash-command steps assume no row on purpose: a synthetic click lands unreliably under this compositor
 (a dozen earlier steps already fail that way on the base commit), so each one reads the store once and finds

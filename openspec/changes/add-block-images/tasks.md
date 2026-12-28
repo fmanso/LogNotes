@@ -29,19 +29,19 @@
 
 ## 2. UI (frontend: true)
 
-- [ ] 2.1 Bridge: snapshot rows carry each block's images (alt, pixel size, `file://` URL materialised
+- [x] 2.1 Bridge: snapshot rows carry each block's images (alt, pixel size, `file://` URL materialised
       into `cache/assets/` under the app data directory, content-hashed like `diagram.rs`); cache files
       for swept assets are pruned on startup.
-- [ ] 2.2 `BlockRow.qml`: image column under the row, sibling to `diagramArea` — `Repeater` of `Image`,
+- [x] 2.2 `BlockRow.qml`: image column under the row, sibling to `diagramArea` — `Repeater` of `Image`,
       `PreserveAspectFit`, column-width cap, 420 DIP height cap, aspect box reserved from the stored
       pixel size, asynchronous load, visible while editing; missing-image note in the diagram-error
       shape; each image one accessible element, role Image, named by its alt text, outside the Tab chain.
-- [ ] 2.3 Ingestion routes: `Ctrl+V` with an image-only clipboard encodes to PNG in the shell and calls
+- [x] 2.3 Ingestion routes: `Ctrl+V` with an image-only clipboard encodes to PNG in the shell and calls
       `attach_image` at the caret (a clipboard with plain text pastes the text, unchanged); drop of image
       files onto a block appends to its text in drop order as one undo step, non-images refused by name,
       drop on a heading or empty space a no-op; `/Image` slash command with a file picker replacing the
       token in the same undo step, and its entry in the shortcuts help. Refusals show one quiet line.
-- [ ] 2.4 Agenda, reference, and search rows render the alt text in brackets; board cards keep showing
+- [x] 2.4 Agenda, reference, and search rows render the alt text in brackets; board cards keep showing
       the block text with the same placeholder.
 - [ ] 2.5 Live test: paste a screenshot and see it draw, undo removes the reference, text paste and
       image-plus-text paste unchanged, drop a PNG on a resting block, drop several files with a
@@ -55,7 +55,7 @@
 
 - [ ] 3.1 Land the change under `openspec/changes/add-block-images/`; apply the deltas to `block-images`
       (new), `note-storage`, and `markdown-portability` on archive.
-- [ ] 3.2 Update `lognotes-core/SPEC.md` (schema v9, `attach_image`, scanner rule, sweep),
+- [x] 3.2 Update `lognotes-core/SPEC.md` (schema v9, `attach_image`, scanner rule, sweep),
       `lognotes-qt/SPEC.md` (paste/drop/picker, `/Image` in the slash menu and help, image column,
       cache), `architecture.md` (assets in the
       database, one-file invariant kept), README (images in What it does; Status no longer implies none),

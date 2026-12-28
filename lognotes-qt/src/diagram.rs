@@ -88,7 +88,7 @@ fn cache_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("lognotes-diagrams")
 }
 
-fn file_url(path: &Path) -> String {
+pub(crate) fn file_url(path: &Path) -> String {
     let text = path
         .to_string_lossy()
         .replace('\\', "/")

@@ -5,7 +5,7 @@
 //! rows back onto the GUI thread before touching the model. Nothing here holds a `Connection`, so the
 //! view cannot reach the database even by accident.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -27,6 +27,7 @@ use serde_json::json;
 
 use crate::ai;
 use crate::diagram::{Diagrams, Drawn};
+use crate::images::{ImageCache, Picture, pictures_json};
 use crate::theme::{self, ResolvedTheme};
 use qobject::{Journal, QHash_i32_QByteArray, Role};
 
@@ -122,6 +123,8 @@ pub mod qobject {
         Diagram,
         /// One line explaining why a diagram could not be drawn.
         DiagramError,
+        /// A block's images as a JSON array: alt, `file://` source, pixel size, stored flag.
+        Images,
         /// Whether a block's children are folded away.
         Collapsed,
         /// Whether a block has any children.
@@ -289,6 +292,40 @@ pub mod qobject {
         #[qinvokable]
         fn remove(self: Pin<&mut Self>, row: i32);
 
+        /// Paste an image-only clipboard into the block at `row`, at the caret in its live text.
+        /// Answers whether the clipboard held such an image; false leaves the paste to the
+        /// editor, which is what a text (or image-plus-text) clipboard has always done.
+        #[qinvokable]
+        fn paste_image(self: Pin<&mut Self>, row: i32, text: &QString, caret: i32) -> bool;
+
+        /// Attach image files dropped on the block at `row`, appended to its live text in drop
+        /// order as one undo step. `paths` is a JSON array of local paths; a file that is not a
+        /// bounded raster image is refused by name on the note line, the rest still land.
+        #[qinvokable]
+        fn attach_image_files(
+            self: Pin<&mut Self>,
+            row: i32,
+            text: &QString,
+            caret: i32,
+            paths: &QString,
+        );
+
+        /// Why a file would be refused as an image, or empty when it would land. The shell asks
+        /// before dispatching, so a refusal never costs the typing the command was carrying;
+        /// the worker validates again when it reads the file.
+        #[qinvokable]
+        fn image_file_refusal(self: Pin<&mut Self>, path: &QString) -> QString;
+
+        /// Attach the one file `/Image` picked, at the caret in the text the command rewrote.
+        #[qinvokable]
+        fn attach_image_file(
+            self: Pin<&mut Self>,
+            row: i32,
+            text: &QString,
+            caret: i32,
+            path: &QString,
+        );
+
         /// Persist whether the block at `row` has its children folded.
         #[qinvokable]
         fn set_collapsed(self: Pin<&mut Self>, row: i32, collapsed: bool);
@@ -440,7 +477,7 @@ pub mod qobject {
         /// Where a caret in the *rendered* text of `text` belongs in the raw text: a block at rest shows
         /// the marks removed, so a click there has to be translated back before the editor takes it.
         #[qinvokable]
-        fn raw_position(self: Pin<&mut Self>, text: &QString, shown: i32) -> i32;
+        fn raw_position(self: Pin<&mut Self>, text: &QString, images: &QString, shown: i32) -> i32;
 
         /// Run the quick switcher's query: pages by name, then blocks by their text. The answer arrives
         /// in `search_results` with `search_revision` bumped, rather than as a return value, because the
@@ -582,6 +619,8 @@ struct Row {
     /// A block's drawn diagram, as a `file://` URL.
     diagram: String,
     diagram_error: String,
+    /// The block's images as JSON, for the column under the row. Empty on every other kind.
+    images: String,
     collapsed: bool,
     /// How many direct children the block has; zero for every non-block row.
     children: u32,
@@ -809,6 +848,25 @@ enum Command {
     BoardCreate {
         name: String,
     },
+    /// A pasted screenshot: PNG bytes from the clipboard, inserted at the caret in the editor's
+    /// live text. A placeholder row materialises carrying the image.
+    AttachImage {
+        destination: Destination,
+        block_id: i32,
+        content: String,
+        caret: usize,
+        bytes: Vec<u8>,
+        alt: String,
+    },
+    /// Dropped or picked files, read and validated on the worker: the images land in order as
+    /// one undo step, each refusal is named on the note line.
+    AttachImageFiles {
+        destination: Destination,
+        block_id: i32,
+        content: String,
+        caret: usize,
+        paths: Vec<String>,
+    },
     Undo,
     Redo,
 }
@@ -926,6 +984,14 @@ struct PageView {
     mode: Option<DayMode>,
 }
 
+/// What the worker draws and materialises for the view, remembered across snapshots: mermaid
+/// diagrams by content hash, and block images in the cache beside the database.
+#[derive(Default)]
+struct WorkerArt {
+    diagrams: Diagrams,
+    images: ImageCache,
+}
+
 /// What the worker sends back to the GUI thread.
 struct Outcome {
     error: Option<String>,
@@ -933,6 +999,8 @@ struct Outcome {
     agenda: Vec<AgendaRow>,
     /// Diagrams drawn for blocks on the worker thread, by block id.
     diagrams: HashMap<i64, Drawn>,
+    /// Each shown block's images as JSON, by block id, materialised on the worker.
+    images: HashMap<i64, Vec<Picture>>,
     /// Set when the column is showing a named page: what it is called, and what it holds.
     page: Option<PageView>,
     /// The sidebar as `{"favourites": […], "recent": […]}`.
@@ -1062,6 +1130,7 @@ impl qobject::Journal {
             Role::Html => QVariant::from(&QString::from(row.html.as_str())),
             Role::Diagram => QVariant::from(&QString::from(row.diagram.as_str())),
             Role::DiagramError => QVariant::from(&QString::from(row.diagram_error.as_str())),
+            Role::Images => QVariant::from(&QString::from(row.images.as_str())),
             Role::Collapsed => QVariant::from(&row.collapsed),
             Role::Foldable => QVariant::from(&(row.children > 0)),
             Role::Children => QVariant::from(&(row.children as i32)),
@@ -1088,6 +1157,7 @@ impl qobject::Journal {
         hash.insert(Role::Html.repr, QByteArray::from("html"));
         hash.insert(Role::Diagram.repr, QByteArray::from("diagram"));
         hash.insert(Role::DiagramError.repr, QByteArray::from("diagramError"));
+        hash.insert(Role::Images.repr, QByteArray::from("images"));
         hash.insert(Role::Collapsed.repr, QByteArray::from("collapsed"));
         hash.insert(Role::Foldable.repr, QByteArray::from("foldable"));
         hash.insert(Role::Children.repr, QByteArray::from("children"));
@@ -1366,6 +1436,106 @@ impl qobject::Journal {
         if let Some(block_id) = self.block_at(row) {
             self.as_mut().dispatch(Some(Command::Delete { block_id }));
         }
+    }
+
+    /// The block an image route lands in: an editable block or a placeholder, never a heading,
+    /// an agenda row, or empty space — a drop there is a no-op, and no block is invented.
+    fn image_target(&self, row: i32) -> Option<(Destination, i32)> {
+        let target = self.rows.get(row as usize)?;
+        if !target.is_editable_block() {
+            return None;
+        }
+        Some((destination(&self.mode, target), target.block_id))
+    }
+
+    fn paste_image(mut self: Pin<&mut Self>, row: i32, text: &QString, caret: i32) -> bool {
+        let bytes = crate::clipboard::image_png();
+        if bytes.is_empty() {
+            return false;
+        }
+        let Some((destination, block_id)) = self.image_target(row) else {
+            return false;
+        };
+        let content = text.to_string();
+        let caret = byte_offset(&content, caret.max(0) as u32);
+        let alt = format!("Pasted image {}", chrono::Local::now().format("%Y-%m-%d"));
+        self.as_mut().dispatch(Some(Command::AttachImage {
+            destination,
+            block_id,
+            content,
+            caret,
+            bytes,
+            alt,
+        }));
+        true
+    }
+
+    fn attach_image_files(
+        mut self: Pin<&mut Self>,
+        row: i32,
+        text: &QString,
+        caret: i32,
+        paths: &QString,
+    ) {
+        let Ok(paths) = serde_json::from_str::<Vec<String>>(&paths.to_string()) else {
+            return;
+        };
+        self.as_mut().attach_files(row, text, caret, paths);
+    }
+
+    fn image_file_refusal(self: Pin<&mut Self>, path: &QString) -> QString {
+        let path = path.to_string();
+        let refusal = match std::fs::metadata(&path) {
+            Ok(meta) if meta.len() > lognotes_core::MAX_IMAGE_BYTES as u64 => format!(
+                "the image is {} bytes; the limit is {}",
+                meta.len(),
+                lognotes_core::MAX_IMAGE_BYTES
+            ),
+            Ok(_) => match std::fs::read(&path) {
+                Ok(bytes) => lognotes_core::validate_image(&bytes)
+                    .err()
+                    .map(|error| error.to_string())
+                    .unwrap_or_default(),
+                Err(error) => error.to_string(),
+            },
+            Err(error) => error.to_string(),
+        };
+        QString::from(refusal.as_str())
+    }
+
+    fn attach_image_file(
+        mut self: Pin<&mut Self>,
+        row: i32,
+        text: &QString,
+        caret: i32,
+        path: &QString,
+    ) {
+        self.as_mut()
+            .attach_files(row, text, caret, vec![path.to_string()]);
+    }
+
+    fn attach_files(
+        mut self: Pin<&mut Self>,
+        row: i32,
+        text: &QString,
+        caret: i32,
+        paths: Vec<String>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let Some((destination, block_id)) = self.image_target(row) else {
+            return;
+        };
+        let content = text.to_string();
+        let caret = byte_offset(&content, caret.max(0) as u32);
+        self.as_mut().dispatch(Some(Command::AttachImageFiles {
+            destination,
+            block_id,
+            content,
+            caret,
+            paths,
+        }));
     }
 
     fn set_collapsed(mut self: Pin<&mut Self>, row: i32, collapsed: bool) {
@@ -1705,12 +1875,10 @@ impl qobject::Journal {
         markdown::in_fence(&text, byte_offset(&text, position.max(0) as u32))
     }
 
-    fn raw_position(self: Pin<&mut Self>, text: &QString, shown: i32) -> i32 {
+    fn raw_position(self: Pin<&mut Self>, text: &QString, images: &QString, shown: i32) -> i32 {
         let text = text.to_string();
-        // Ticket 2 wires the real stored predicate through the row; until
-        // then no image is omitted, so rendering and click mapping agree
-        // that every reference shows its alt.
-        markdown::raw_position(&text, shown.max(0) as usize, &|_| false) as i32
+        let stored = stored_hashes(&images.to_string());
+        markdown::raw_position(&text, shown.max(0) as usize, &|hash| stored.contains(hash)) as i32
     }
 
     fn link_at(self: Pin<&mut Self>, text: &QString, position: i32) -> QString {
@@ -1939,6 +2107,7 @@ impl qobject::Journal {
                 &day.journal_date,
                 &day.blocks,
                 &outcome.diagrams,
+                &outcome.images,
                 &active_theme,
                 day.mode,
             ));
@@ -2136,6 +2305,7 @@ impl qobject::Journal {
                         &page.name,
                         &page.blocks,
                         &outcome.diagrams,
+                        &outcome.images,
                         &active_theme,
                         page.mode,
                     )
@@ -2192,6 +2362,7 @@ impl qobject::Journal {
                     &day.journal_date,
                     &day.blocks,
                     &outcome.diagrams,
+                    &outcome.images,
                     &active_theme,
                     day.mode,
                 ));
@@ -2308,8 +2479,8 @@ fn remote_calendar_offset_after(current: i32, command: &Command) -> i32 {
 
 fn worker_loop(rx: mpsc::Receiver<Job>) {
     let mut store: Option<Store> = None;
-    // Diagrams are drawn here, off the GUI thread, and remembered by content hash.
-    let mut diagrams = Diagrams::default();
+    // Diagrams are drawn and images materialised here, off the GUI thread, remembered by hash.
+    let mut diagrams = WorkerArt::default();
     // The latest view the app asked for. An agent write refreshes that view after it lands.
     let mut current_dates: Vec<String> = Vec::new();
     let mut current_mode = Mode::Journal;
@@ -2355,6 +2526,12 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 }
                             }
                         }
+                        // The store swept orphaned assets as it opened; their cache files go
+                        // with them, before the first snapshot draws anything.
+                        if let Some(path) = DATABASE_PATH.get() {
+                            diagrams.images.beside_database(path);
+                            diagrams.images.prune(&opened);
+                        }
                         let outcome = snapshot(
                             &mut opened,
                             &dates,
@@ -2374,6 +2551,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 days: Vec::new(),
                                 agenda: Vec::new(),
                                 diagrams: HashMap::new(),
+                                images: HashMap::new(),
                                 page: None,
                                 sidebar: "{\"favourites\":[],\"recent\":[]}".to_string(),
                                 theme: "light".to_string(),
@@ -2550,6 +2728,12 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                         queue.clone().queue(move |journal: Pin<&mut Journal>| {
                                             journal.apply_settings(note, backups)
                                         });
+                                    if let Some(path) = DATABASE_PATH.get() {
+                                        diagrams.images.beside_database(path);
+                                        if let Some(opened) = store.as_ref() {
+                                            diagrams.images.prune(opened);
+                                        }
+                                    }
                                     let outcome = snapshot(
                                         store.as_mut().expect("just opened"),
                                         &dates,
@@ -2608,9 +2792,12 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     SettingsAction::Export(directory) => {
                         let note =
                             match lognotes_core::export_markdown(store, Path::new(&directory)) {
-                                Ok(moved) => format!(
-                                    "Exported {} pages and {} days to {directory}",
-                                    moved.pages, moved.days
+                                Ok(moved) => moved_note(
+                                    &format!(
+                                        "Exported {} pages and {} days to {directory}",
+                                        moved.pages, moved.days
+                                    ),
+                                    &moved,
                                 ),
                                 Err(error) => format!("could not export: {error}"),
                             };
@@ -2627,9 +2814,12 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                             Path::new(&directory),
                             mode,
                         ) {
-                            Ok(moved) => format!(
-                                "Imported {} pages and {} days from {directory}",
-                                moved.pages, moved.days
+                            Ok(moved) => moved_note(
+                                &format!(
+                                    "Imported {} pages and {} days from {directory}",
+                                    moved.pages, moved.days
+                                ),
+                                &moved,
                             ),
                             Err(error) => format!("could not import: {error}"),
                         };
@@ -2797,7 +2987,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 }
                 let run = match command {
                     Some(command) => run_command(store, command),
-                    None => Ok(()),
+                    None => Ok(None),
                 };
                 // A named page can disappear under the view (undoing its rename). Fall back to the
                 // journal rather than leaving an empty page you could type into and recreate.
@@ -2810,13 +3000,19 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     }
                 }
                 let outcome = match run {
-                    Ok(()) => snapshot(
-                        store,
-                        &dates,
-                        &mode,
-                        &mut diagrams,
-                        current_remote_calendar_offset,
-                    ),
+                    Ok(note) => {
+                        let mut outcome = snapshot(
+                            store,
+                            &dates,
+                            &mode,
+                            &mut diagrams,
+                            current_remote_calendar_offset,
+                        );
+                        if note.is_some() {
+                            outcome.note = note;
+                        }
+                        outcome
+                    }
                     Err(error) if soft_command => {
                         // A refused gesture must not replace the canvas with the fatal error pane.
                         let mut outcome = snapshot(
@@ -2834,6 +3030,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                         days: Vec::new(),
                         agenda: Vec::new(),
                         diagrams: HashMap::new(),
+                        images: HashMap::new(),
                         page: None,
                         sidebar: sidebar_json(store),
                         theme: theme::resolve_bundle(store).active.id,
@@ -2940,6 +3137,7 @@ fn failed_outcome(error: String) -> Outcome {
         days: Vec::new(),
         agenda: Vec::new(),
         diagrams: HashMap::new(),
+        images: HashMap::new(),
         page: None,
         sidebar: "{\"favourites\":[],\"recent\":[]}".to_string(),
         theme: "light".to_string(),
@@ -2967,7 +3165,148 @@ fn deliver(queue: CxxQtThread<Journal>, outcome: Outcome) {
     let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply(outcome));
 }
 
-fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
+/// The export/import report line, with the images it moved and the ones it could not.
+fn moved_note(base: &str, moved: &lognotes_core::Moved) -> String {
+    let mut note = base.to_string();
+    if moved.images > 0 {
+        note.push_str(&format!(
+            ", {} image{}",
+            moved.images,
+            if moved.images == 1 { "" } else { "s" }
+        ));
+    }
+    if moved.images_missing > 0 {
+        note.push_str(&format!(
+            " ({} image{} missing)",
+            moved.images_missing,
+            if moved.images_missing == 1 { "" } else { "s" }
+        ));
+    }
+    note
+}
+
+/// Run one command. The answer is a note for the quiet line — an image refusal names its file
+/// there — or an error, which the caller shows instead of the column unless the command is soft.
+fn run_command(store: &mut Store, command: Command) -> Result<Option<String>, String> {
+    // The image routes answer with a note rather than an error: a refusal is one quiet line,
+    // and the column — token, typing and all — stays exactly as it was.
+    match command {
+        Command::AttachImage {
+            destination,
+            block_id,
+            content,
+            caret,
+            bytes,
+            alt,
+        } => {
+            return Ok(attach_images(
+                store,
+                &destination,
+                block_id,
+                &content,
+                caret,
+                &[(bytes, alt)],
+            ));
+        }
+        Command::AttachImageFiles {
+            destination,
+            block_id,
+            content,
+            caret,
+            paths,
+        } => {
+            return Ok(attach_image_files(
+                store,
+                &destination,
+                block_id,
+                &content,
+                caret,
+                &paths,
+            ));
+        }
+        command => run_plain_command(store, command).map(|()| None),
+    }
+}
+
+/// Attach validated-or-not image bytes to a block (or materialise its placeholder), answering
+/// with the refusal line when the core says no. Nothing changes on a refusal.
+fn attach_images(
+    store: &mut Store,
+    destination: &Destination,
+    block_id: i32,
+    content: &str,
+    caret: usize,
+    images: &[(Vec<u8>, String)],
+) -> Option<String> {
+    let borrowed: Vec<(&[u8], &str)> = images
+        .iter()
+        .map(|(bytes, alt)| (bytes.as_slice(), alt.as_str()))
+        .collect();
+    let done = if block_id < 0 {
+        page_for(store, destination).and_then(|page| {
+            store
+                .insert_block_with_images(page, content, caret, &borrowed)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+    } else {
+        store
+            .attach_images_with_content(block_id as i64, content, caret, &borrowed)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    done.err()
+        .map(|error| format!("could not attach image: {error}"))
+}
+
+/// Read dropped or picked files on the worker, refuse each non-image by name, and land the
+/// images in drop order as one undo step. The note names every refusal, and only refusals.
+fn attach_image_files(
+    store: &mut Store,
+    destination: &Destination,
+    block_id: i32,
+    content: &str,
+    caret: usize,
+    paths: &[String],
+) -> Option<String> {
+    let mut images: Vec<(Vec<u8>, String)> = Vec::new();
+    let mut refusals: Vec<String> = Vec::new();
+    for path in paths {
+        let name = Path::new(path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        match std::fs::read(path) {
+            Ok(bytes) => match lognotes_core::validate_image(&bytes) {
+                Ok(_) => {
+                    let alt = Path::new(path)
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .filter(|stem| !stem.trim().is_empty())
+                        .unwrap_or_else(|| "Image".to_string());
+                    images.push((bytes, alt));
+                }
+                Err(error) => refusals.push(format!("{name}: {error}")),
+            },
+            Err(error) => refusals.push(format!("{name}: {error}")),
+        }
+    }
+    let mut note = if images.is_empty() {
+        None
+    } else {
+        attach_images(store, destination, block_id, content, caret, &images)
+    };
+    if !refusals.is_empty() {
+        let refused = format!("could not attach {}", refusals.join("; "));
+        note = Some(match note {
+            Some(note) => format!("{note}; {refused}"),
+            None => refused,
+        });
+    }
+    note
+}
+
+fn run_plain_command(store: &mut Store, command: Command) -> Result<(), String> {
     let fail = |error: lognotes_core::Error| error.to_string();
 
     match command {
@@ -3064,6 +3403,8 @@ fn run_command(store: &mut Store, command: Command) -> Result<(), String> {
         // The calendar offset is the worker loop's view state, applied there before this runs;
         // the store has nothing to write for it.
         Command::ShiftRemoteCalendar { .. } | Command::ResetRemoteCalendar => Ok(()),
+        // The image routes are answered in `run_command`, which owns the note line.
+        Command::AttachImage { .. } | Command::AttachImageFiles { .. } => Ok(()),
         Command::Undo => store.undo().map(|_| ()).map_err(fail),
         Command::Redo => store.redo().map(|_| ()).map_err(fail),
     }
@@ -3098,6 +3439,7 @@ fn search_outcome(store: &Store, query: &str, calendar_offset: i32) -> Outcome {
                 overdue: false,
                 diagram: String::new(),
                 diagram_error: String::new(),
+                images: String::new(),
                 collapsed: false,
                 children: 0,
                 day_mode: None,
@@ -3127,6 +3469,7 @@ fn search_outcome(store: &Store, query: &str, calendar_offset: i32) -> Outcome {
         days: Vec::new(),
         agenda: Vec::new(),
         diagrams: HashMap::new(),
+        images: HashMap::new(),
         page: None,
         sidebar: sidebar_json(store),
         theme: bundle.active.id.clone(),
@@ -3150,7 +3493,9 @@ fn search_outcome(store: &Store, query: &str, calendar_offset: i32) -> Outcome {
     }
 }
 
-/// A block snippet rendered like any other row, with the words that matched picked out behind them.
+/// A block snippet rendered like any other row, with the words that matched picked out.
+/// The core's marked rendering brackets an image reference to its alt and highlights a
+/// match inside that alt, so the bridge only forwards the matched range.
 fn highlighted(snippet: &str, matched: Option<(usize, usize)>, colours: &markdown::Ink) -> String {
     match matched {
         Some(range) => markdown::to_html_marked(snippet, range, colours),
@@ -3171,7 +3516,7 @@ fn snapshot(
     store: &mut Store,
     dates: &[String],
     mode: &Mode,
-    diagrams: &mut Diagrams,
+    diagrams: &mut WorkerArt,
     calendar_offset: i32,
 ) -> Outcome {
     let bundle = theme::resolve_bundle(store);
@@ -3214,7 +3559,8 @@ fn snapshot(
             .as_deref()
             .and_then(|date| store.day_mode(date).ok())
             .flatten();
-        let drawn = drawn_for(&blocks, diagrams, theme);
+        let drawn = drawn_for(&blocks, &mut diagrams.diagrams, theme);
+        let pictures = pictures_for(store, &blocks, &mut diagrams.images);
         let view = PageView {
             name: name.clone(),
             journal_date,
@@ -3229,6 +3575,7 @@ fn snapshot(
             days: Vec::new(),
             agenda: Vec::new(),
             diagrams: drawn,
+            images: pictures,
             view: "page",
             board: None,
             search_rows: Vec::new(),
@@ -3278,8 +3625,12 @@ fn snapshot(
 
     let drawn = days
         .iter()
-        .flat_map(|day| drawn_for(&day.blocks, diagrams, theme))
+        .flat_map(|day| drawn_for(&day.blocks, &mut diagrams.diagrams, theme))
         .collect();
+    let mut pictures = HashMap::new();
+    for day in &days {
+        pictures.extend(pictures_for(store, &day.blocks, &mut diagrams.images));
+    }
     let remote = remote_summary(store, calendar_offset);
 
     Outcome {
@@ -3287,6 +3638,7 @@ fn snapshot(
         days,
         agenda,
         diagrams: drawn,
+        images: pictures,
         page: None,
         sidebar: sidebar_json(store),
         theme: bundle.active.id.clone(),
@@ -3310,7 +3662,7 @@ fn snapshot(
     }
 }
 
-fn block_map_json(store: &Store, ids: &[i64], diagrams: &mut Diagrams) -> String {
+fn block_map_json(store: &Store, ids: &[i64], diagrams: &mut WorkerArt) -> String {
     let bundle = theme::resolve_bundle(store);
     let theme = &bundle.active;
     let mut map = serde_json::Map::new();
@@ -3323,7 +3675,7 @@ fn block_map_json(store: &Store, ids: &[i64], diagrams: &mut Diagrams) -> String
         entry.insert("blockId".to_string(), json!(id));
         match card {
             Some(card) => {
-                let drawn = diagrams.for_text(&card.content, theme);
+                let drawn = diagrams.diagrams.for_text(&card.content, theme);
                 entry.insert("html".to_string(), json!(card.html));
                 entry.insert(
                     "marker".to_string(),
@@ -3411,6 +3763,7 @@ fn board_outcome(store: &mut Store, name: &str, calendar_offset: i32) -> Outcome
         days: Vec::new(),
         agenda: Vec::new(),
         diagrams: HashMap::new(),
+        images: HashMap::new(),
         page: None,
         sidebar: sidebar_json(store),
         theme: bundle.active.id.clone(),
@@ -3432,6 +3785,38 @@ fn board_outcome(store: &mut Store, name: &str, calendar_offset: i32) -> Outcome
         can_redo: store.can_redo(),
         remote,
     }
+}
+
+/// The images of every block that carries one, as JSON by block id. Materialising is
+/// content-hashed, so a snapshot that changes one block elsewhere rewrites nothing.
+fn pictures_for(
+    store: &Store,
+    blocks: &[BlockRow],
+    cache: &mut ImageCache,
+) -> HashMap<i64, Vec<Picture>> {
+    let mut pictures = HashMap::new();
+    for block in blocks {
+        if block.content.contains("](asset:") {
+            let found = cache.for_block(store, block.id);
+            if !found.is_empty() {
+                pictures.insert(block.id, found);
+            }
+        }
+    }
+    pictures
+}
+
+/// The stored hashes in a row's images JSON: the same set `day_rows` rendered with, so a
+/// click maps through exactly the references the line omitted.
+fn stored_hashes(images_json: &str) -> HashSet<String> {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(images_json) else {
+        return HashSet::new();
+    };
+    items
+        .iter()
+        .filter(|item| item["stored"].as_bool() == Some(true))
+        .filter_map(|item| item["hash"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// Draw the diagrams of every block that has a mermaid fence. Content-hashed, so a snapshot that changes
@@ -3464,6 +3849,7 @@ fn heading(date: &str, mode: Option<DayMode>, written: bool) -> Row {
         html: String::new(),
         diagram: String::new(),
         diagram_error: String::new(),
+        images: String::new(),
         collapsed: false,
         children: 0,
         day_mode: mode,
@@ -3484,10 +3870,18 @@ fn shows_day(index: usize, blocks: &[BlockRow]) -> bool {
     index == 0 || !blocks.is_empty()
 }
 
+/// A block at rest as HTML: a stored reference is omitted and the drawn image below the
+/// line represents it; a remote, file, or dangling one shows its alt in brackets. The one
+/// call site for block HTML, sharing its stored predicate with the click mapping.
+fn block_html(content: &str, colours: &markdown::Ink, stored: &HashSet<String>) -> String {
+    markdown::to_html_block(content, colours, &|hash| stored.contains(hash))
+}
+
 fn day_rows(
     date: &str,
     blocks: &[BlockRow],
     drawn: &HashMap<i64, Drawn>,
+    images: &HashMap<i64, Vec<Picture>>,
     theme: &ResolvedTheme,
     mode: Option<DayMode>,
 ) -> Vec<Row> {
@@ -3512,6 +3906,12 @@ fn day_rows(
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     rows.extend(blocks.iter().map(|block| {
         let diagram = drawn.get(&block.id).cloned().unwrap_or_default();
+        let pictures = images.get(&block.id).map(Vec::as_slice).unwrap_or(&[]);
+        let stored: HashSet<String> = pictures
+            .iter()
+            .filter(|picture| picture.stored)
+            .map(|picture| picture.hash.clone())
+            .collect();
         Row {
             kind: Kind::Block,
             date: date.to_string(),
@@ -3519,7 +3919,7 @@ fn day_rows(
             depth: block.depth,
             // A block is shown as this until it is clicked, so it keeps its line breaks — a fence has to
             // still read as a block of code.
-            html: markdown::to_html_block(&block.content, &colours, &|_| false),
+            html: block_html(&block.content, &colours, &stored),
             text: block.content.clone(),
             marker: block.marker,
             scheduled: block.scheduled_date.clone(),
@@ -3527,6 +3927,7 @@ fn day_rows(
             overdue: is_overdue(block.marker, block.scheduled_date.as_deref(), &today),
             diagram: diagram.source,
             diagram_error: diagram.error,
+            images: pictures_json(pictures),
             collapsed: block.collapsed,
             children: block.child_count as u32,
             day_mode: mode,
@@ -3556,6 +3957,7 @@ fn page_header(
         html: String::new(),
         diagram: String::new(),
         diagram_error: String::new(),
+        images: String::new(),
         collapsed: false,
         children: 0,
         day_mode: mode,
@@ -3613,6 +4015,7 @@ fn section_row(kind: Kind, text: &str) -> Row {
         html: String::new(),
         diagram: String::new(),
         diagram_error: String::new(),
+        images: String::new(),
         collapsed: false,
         children: 0,
         day_mode: None,
@@ -3638,6 +4041,7 @@ fn reference_row(entry: &ReferenceRow, kind: Kind, theme: &ResolvedTheme) -> Row
         overdue: false,
         diagram: String::new(),
         diagram_error: String::new(),
+        images: String::new(),
         collapsed: false,
         children: 0,
         day_mode: None,
@@ -3973,6 +4377,7 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &ResolvedTheme) -> Vec<Row> {
         html: String::new(),
         diagram: String::new(),
         diagram_error: String::new(),
+        images: String::new(),
         collapsed: false,
         children: 0,
         day_mode: None,
@@ -3996,6 +4401,7 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &ResolvedTheme) -> Vec<Row> {
             overdue: entry.overdue,
             diagram: String::new(),
             diagram_error: String::new(),
+            images: String::new(),
             collapsed: false,
             children: 0,
             day_mode: None,
@@ -4062,7 +4468,7 @@ mod tests {
     use lognotes_core::{RemoteCalendarCounts, RemoteCalendarDay, Store};
 
     fn run_test(store: &mut Store, command: Command) -> Result<(), String> {
-        run_command(store, command)
+        run_command(store, command).map(|_| ())
     }
 
     fn block(id: i64, depth: u32, content: &str) -> BlockRow {
@@ -4104,6 +4510,7 @@ mod tests {
             "2026-04-13",
             &[],
             &HashMap::new(),
+            &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
             None,
         );
@@ -4121,6 +4528,7 @@ mod tests {
         let rows = day_rows(
             "2026-04-13",
             &[block(7, 0, "one"), block(8, 1, "two")],
+            &HashMap::new(),
             &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
             None,
@@ -4219,7 +4627,7 @@ mod tests {
     fn a_snapshot_reads_the_stored_note_size() {
         // Scenario: accessibility / Note text scales / The size is remembered
         let mut store = session();
-        let mut diagrams = Diagrams::default();
+        let mut diagrams = WorkerArt::default();
         let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, 0);
         assert_eq!(outcome.note_size, lognotes_core::NOTE_SIZE_DEFAULT);
 
@@ -4264,7 +4672,7 @@ mod tests {
     #[test]
     fn an_unwritten_date_is_a_page_without_a_row() {
         let mut store = session();
-        let mut diagrams = Diagrams::default();
+        let mut diagrams = WorkerArt::default();
         let outcome = snapshot(
             &mut store,
             &[],
@@ -4464,7 +4872,7 @@ mod tests {
             .expect("store.insert_block");
         store.set_favourite(day, true).expect("store.set_favourite");
 
-        let mut diagrams = Diagrams::default();
+        let mut diagrams = WorkerArt::default();
         let outcome = snapshot(
             &mut store,
             &[],
@@ -4494,7 +4902,7 @@ mod tests {
         let mut store = session();
         store.ensure_page("My Project").expect("store.ensure_page");
 
-        let mut diagrams = Diagrams::default();
+        let mut diagrams = WorkerArt::default();
         let outcome = snapshot(
             &mut store,
             &[],
@@ -4534,7 +4942,7 @@ mod tests {
             store.board_of_page(plain).expect("a lookup").is_none(),
             "opening a page created no board row"
         );
-        let mut diagrams = Diagrams::default();
+        let mut diagrams = WorkerArt::default();
         let outcome = snapshot(
             &mut store,
             &[],
@@ -4852,6 +5260,7 @@ mod tests {
             "2026-04-13",
             &day.blocks,
             &HashMap::new(),
+            &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
             day.mode,
         );
@@ -4870,7 +5279,7 @@ mod tests {
             "a day with text is written"
         );
 
-        let mut diagrams = Diagrams::default();
+        let mut diagrams = WorkerArt::default();
         let outcome = snapshot(
             &mut store,
             &[],
@@ -5073,7 +5482,7 @@ mod tests {
             "regression B1: a day-mode change leaves the shifted offset at 1, never back at 0"
         );
 
-        let mut diagrams = Diagrams::default();
+        let mut diagrams = WorkerArt::default();
         let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, offset);
         assert_eq!(
             outcome.remote.calendar.offset, 1,
@@ -5147,5 +5556,201 @@ mod tests {
             (2076, 4, 200),
             "past the bound the fallback clamps first, then names that quarter"
         );
+    }
+
+    fn png_bytes(tail: u8) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&64u32.to_be_bytes());
+        bytes.extend_from_slice(&48u32.to_be_bytes());
+        bytes.extend_from_slice(&[8, 2, 0, 0, 0, tail]);
+        bytes
+    }
+
+    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
+    #[test]
+    fn dropped_files_land_in_order_and_the_non_image_is_refused_by_name() {
+        let dir = std::env::temp_dir().join(format!("lognotes-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let first = dir.join("first shot.png");
+        let second = dir.join("second.png");
+        let notes = dir.join("notes.txt");
+        std::fs::write(&first, png_bytes(1)).expect("first");
+        std::fs::write(&second, png_bytes(2)).expect("second");
+        std::fs::write(&notes, b"not an image").expect("notes");
+
+        let mut store = session();
+        let page = store.ensure_page("Notes").expect("a page");
+        let block = store.insert_block(page, None, "resting").expect("a block");
+
+        let note = run_command(
+            &mut store,
+            Command::AttachImageFiles {
+                destination: Destination::Page("Notes".to_string()),
+                block_id: block as i32,
+                content: "resting ".to_string(),
+                caret: 8,
+                paths: vec![
+                    first.to_string_lossy().into_owned(),
+                    notes.to_string_lossy().into_owned(),
+                    second.to_string_lossy().into_owned(),
+                ],
+            },
+        )
+        .expect("the drop runs");
+        let note = note.expect("a refusal line");
+        assert!(note.contains("notes.txt"), "refused by name: {note}");
+
+        let images = store.block_images(block).expect("images");
+        assert_eq!(images.len(), 2, "both images landed");
+        assert_eq!(images[0].alt, "first shot", "drop order, file name as alt");
+        assert_eq!(images[1].alt, "second");
+
+        assert!(store.undo().expect("undo"));
+        assert!(
+            store.block_images(block).expect("images").is_empty(),
+            "one undo removes both references"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Covers add-block-images: block-images / Only bounded raster images are stored / A renamed file is refused
+    #[test]
+    fn a_refused_paste_is_a_note_and_changes_nothing() {
+        let mut store = session();
+        let page = store.ensure_page("Notes").expect("a page");
+        let block = store.insert_block(page, None, "keep me").expect("a block");
+
+        let note = run_command(
+            &mut store,
+            Command::AttachImage {
+                destination: Destination::Page("Notes".to_string()),
+                block_id: block as i32,
+                content: "keep me".to_string(),
+                caret: 7,
+                bytes: b"plain text renamed .png".to_vec(),
+                alt: "shot".to_string(),
+            },
+        )
+        .expect("the paste runs");
+        assert!(
+            note.expect("a refusal line").contains("could not attach"),
+            "one quiet line"
+        );
+        let blocks = store.page_blocks(page).expect("blocks");
+        assert_eq!(blocks[0].content, "keep me", "the block is unchanged");
+    }
+
+    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A scheduled task with a screenshot
+    #[test]
+    fn agenda_and_reference_rows_show_the_alt_in_brackets() {
+        let mut store = session();
+        let page = store.ensure_page("Notes").expect("a page");
+        let block = store
+            .insert_block(page, None, "call them ")
+            .expect("a block");
+        store
+            .attach_image(block, 10, &png_bytes(3), "error dialog")
+            .expect("attach");
+        let theme = theme::active_from_json(&theme::builtins_json(), "light");
+        let row = store.page_blocks(page).expect("blocks").remove(0);
+
+        let agenda = agenda_rows(
+            &[AgendaRow {
+                block: row.clone(),
+                page_name: "Notes".to_string(),
+                journal_date: None,
+                overdue: false,
+            }],
+            &theme,
+        );
+        assert!(
+            agenda[1].html.contains("[error dialog]"),
+            "the agenda reads words, not a picture: {}",
+            agenda[1].html
+        );
+        assert!(agenda[1].images.is_empty(), "no picture on an agenda row");
+
+        let references = reference_rows(
+            &[ReferenceRow {
+                block: row,
+                page_name: "Notes".to_string(),
+                journal_date: None,
+                kind: ReferenceKind::Linked,
+            }],
+            &theme,
+        );
+        assert!(
+            references[1].html.contains("[error dialog]"),
+            "a reference row reads the same: {}",
+            references[1].html
+        );
+    }
+
+    #[test]
+    fn the_moved_note_counts_images_and_missing_ones() {
+        let moved = lognotes_core::Moved {
+            pages: 2,
+            days: 3,
+            blocks: 4,
+            images: 1,
+            images_missing: 2,
+        };
+        assert_eq!(
+            moved_note("Exported 2 pages and 3 days to /tmp/x", &moved),
+            "Exported 2 pages and 3 days to /tmp/x, 1 image (2 images missing)"
+        );
+        let plain = lognotes_core::Moved {
+            pages: 1,
+            days: 0,
+            blocks: 0,
+            images: 0,
+            images_missing: 0,
+        };
+        assert_eq!(moved_note("Exported", &plain), "Exported");
+    }
+
+    #[test]
+    fn a_click_past_an_omitted_image_lands_on_the_word_clicked() {
+        // Qt RichText shows "the error dialog from Tuesday": the two spaces around the
+        // omitted reference collapse to one, so Tuesday starts one shown position earlier
+        // than the HTML spelling suggests.
+        let hash = "a".repeat(64);
+        let text = format!("the error dialog ![dialog](asset:{hash}) from Tuesday");
+        let shown_tuesday = "the error dialog from ".len();
+        let stored = stored_hashes(&format!(
+            r#"[{{"hash":"{hash}","stored":true}},{{"hash":"{}","stored":false}}]"#,
+            "0".repeat(64)
+        ));
+        assert_eq!(stored, HashSet::from([hash.clone()]));
+        assert_eq!(
+            markdown::raw_position(&text, shown_tuesday, &|h| stored.contains(h)),
+            text.find("Tuesday").expect("Tuesday")
+        );
+        // Before the reference nothing shifts.
+        assert_eq!(markdown::raw_position(&text, 4, &|h| stored.contains(h)), 4);
+    }
+
+    #[test]
+    fn a_search_match_inside_alt_text_is_highlighted_in_the_snippet() {
+        let hash = "b".repeat(64);
+        let snippet = format!("the ![error dialog](asset:{hash}) from Tuesday");
+        let start = snippet.find("dialog").expect("alt word");
+        let ink = markdown::Ink {
+            link: "#00f",
+            keyword: "#000",
+            string: "#000",
+            comment: "#000",
+            number: "#000",
+            highlight: "#ff0",
+        };
+        let html = highlighted(&snippet, Some((start, start + "dialog".len())), &ink);
+        assert!(
+            html.contains("[error <span style=\"background-color:#ff0\">dialog</span>]"),
+            "the alt match is picked out inside the bracket: {html}"
+        );
+        assert!(!html.contains("asset:"), "no hash in the snippet: {html}");
     }
 }

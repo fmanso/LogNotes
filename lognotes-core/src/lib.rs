@@ -24,7 +24,10 @@ pub use ai::{
     ChatRequest, Config, ConfigError, DumpProposal, FetchError, JsonMode, Line, Message,
     ParseError, ParsedDump, Role, Session, SourceError,
 };
-pub use asset::{Asset, BlockImage, ImageInfo, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, validate_image};
+pub use asset::{
+    Asset, BlockImage, ImageInfo, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS,
+    extension_of as asset_extension, validate_image,
+};
 pub use board::{Board, CardBlock, EMPTY_DOCUMENT};
 pub use error::{Error, Result};
 pub use export::{ImportMode, Moved, export_markdown, import_markdown};

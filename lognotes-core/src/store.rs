@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Days, Local, NaiveDate, Utc};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::ai::{MAX_DEPTH, MAX_NODES};
 use crate::asset::{self, Asset, BlockImage};
@@ -435,6 +435,20 @@ impl Store {
         backup_dir: impl AsRef<Path>,
     ) -> Result<Store> {
         Store::from_connection(Connection::open(path)?, Some(backup_dir.as_ref()))
+    }
+
+    /// Open an existing database without touching it: no migration, and no orphan
+    /// sweep — a reader beside the running app must not delete an image the app's
+    /// undo history can still reach.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Store> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        Ok(Store {
+            conn,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            migration_copy: None,
+        })
     }
 
     /// An ephemeral store, used by tests.
@@ -1031,24 +1045,24 @@ impl Store {
             return Ok(Vec::new());
         }
         let record = block_record(&self.conn, block_id)?;
-        if caret > record.content.len() || !record.content.is_char_boundary(caret) {
-            return Err(Error::BadOffset(caret));
-        }
-        let mut validated = Vec::with_capacity(images.len());
-        for (bytes, alt) in images {
-            validated.push((asset::validate_image(bytes)?, *bytes, *alt));
-        }
+        self.attach_images_with_content(block_id, &record.content, caret, images)
+    }
 
-        let mut content = record.content.clone();
-        let mut references = String::new();
-        for (info, _, alt) in &validated {
-            references.push_str(&format!(
-                "![{}](asset:{})",
-                markdown::sanitise_alt(alt),
-                info.hash
-            ));
-        }
-        content.insert_str(caret, &references);
+    /// Attach several images into `content` — the editor's live text, which may hold typing the
+    /// debounce has not written yet, or the text a slash command rewrote — and store that text
+    /// with the references inserted at `caret`, as one undo step. This is the shell's route:
+    /// paste, drop, and `/Image` all carry the text they saw, so unsaved words and the token's
+    /// removal land in the same step as the image. A refusal changes nothing, `content` included.
+    pub fn attach_images_with_content(
+        &mut self,
+        block_id: i64,
+        content: &str,
+        caret: usize,
+        images: &[(&[u8], &str)],
+    ) -> Result<Vec<String>> {
+        block_record(&self.conn, block_id)?;
+        let validated = validate_images(images)?;
+        let content = insert_references(content, caret, &validated)?;
 
         let tx = self.conn.transaction()?;
         for (info, bytes, _) in &validated {
@@ -1062,6 +1076,66 @@ impl Store {
             .into_iter()
             .map(|(info, _, _)| info.hash)
             .collect())
+    }
+
+    /// Materialise a block carrying images: insert a block holding `content` with the references
+    /// inserted at `caret`, storing the bytes in the same transaction and undo step. What pasting
+    /// a screenshot into an untouched day's placeholder does — the placeholder is not a block yet,
+    /// and one undo takes the whole thing back.
+    pub fn insert_block_with_images(
+        &mut self,
+        page_id: i64,
+        content: &str,
+        caret: usize,
+        images: &[(&[u8], &str)],
+    ) -> Result<i64> {
+        self.page(page_id)?;
+        let validated = validate_images(images)?;
+        let content = insert_references(content, caret, &validated)?;
+
+        let last: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT order_key FROM block
+                 WHERE page_id = ?1 AND parent_id IS NULL
+                 ORDER BY order_key DESC LIMIT 1",
+                [page_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = self.next_block_id()?;
+        let now = now();
+        let record = BlockRecord {
+            id,
+            page_id,
+            parent_id: None,
+            order_key: key_between(last.as_deref(), None)?,
+            content,
+            marker: None,
+            scheduled_date: None,
+            collapsed: false,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+
+        let tx = self.conn.transaction()?;
+        for (info, bytes, _) in &validated {
+            insert_asset_on(&tx, info, bytes)?;
+        }
+        let inverse = apply_action(&tx, &Action::Insert { record })?;
+        tx.commit()?;
+        self.undo.push(inverse);
+        self.redo.clear();
+        Ok(id)
+    }
+
+    /// Every stored asset's hash — what the shell's cache prune keeps, and nothing else.
+    pub fn stored_asset_hashes(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT hash FROM asset")?;
+        let hashes = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(hashes)
     }
 
     /// The images a block carries, in the order its text names them. A reference whose bytes are
@@ -2946,6 +3020,39 @@ fn reindex(conn: &Connection, block_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Validate every image before anything is written, so a refusal among them changes nothing.
+fn validate_images<'a>(
+    images: &[(&'a [u8], &'a str)],
+) -> Result<Vec<(asset::ImageInfo, &'a [u8], &'a str)>> {
+    let mut validated = Vec::with_capacity(images.len());
+    for (bytes, alt) in images {
+        validated.push((asset::validate_image(bytes)?, *bytes, *alt));
+    }
+    Ok(validated)
+}
+
+/// `content` with one reference per validated image inserted at `caret`, in order.
+fn insert_references(
+    content: &str,
+    caret: usize,
+    validated: &[(asset::ImageInfo, &[u8], &str)],
+) -> Result<String> {
+    if caret > content.len() || !content.is_char_boundary(caret) {
+        return Err(Error::BadOffset(caret));
+    }
+    let mut references = String::new();
+    for (info, _, alt) in validated {
+        references.push_str(&format!(
+            "![{}](asset:{})",
+            markdown::sanitise_alt(alt),
+            info.hash
+        ));
+    }
+    let mut content = content.to_string();
+    content.insert_str(caret, &references);
+    Ok(content)
+}
+
 /// Store validated image bytes under their hash, reusing the row when the same bytes are already
 /// there. The caller owns the transaction.
 pub(crate) fn insert_asset_on(
@@ -4040,14 +4147,31 @@ fn projection_to_raw(text: &str, scan: &markdown::Scan, offset: usize, is_end: b
     let mut segments: Vec<(usize, usize, usize)> = Vec::new();
     let mut projected = 0;
     let mut cursor = 0;
+    // The projection separates an alt flush against a word or another reference with a
+    // space (see `searchable_text`); those separators occupy projection offsets too.
+    let mut last_projected: Option<char> = None;
     for image in &scan.images {
         if image.start > cursor {
             segments.push((projected, projected + image.start - cursor, cursor));
             projected += image.start - cursor;
+            last_projected = text[cursor..image.start].chars().last();
+        }
+        if last_projected.is_some_and(|c| !c.is_whitespace()) {
+            projected += 1;
+            last_projected = Some(' ');
         }
         if !image.alt.is_empty() {
             segments.push((projected, projected + image.alt.len(), image.start + 2));
             projected += image.alt.len();
+            last_projected = image.alt.chars().last();
+        }
+        if text[image.end..]
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace())
+        {
+            projected += 1;
+            last_projected = Some(' ');
         }
         cursor = image.end;
     }

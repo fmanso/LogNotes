@@ -103,6 +103,14 @@ so search added a query rather than a second way to look at the graph.
 cached in the OS temp directory under a hash of its own content, so a snapshot — which happens after every
 edit anywhere — redraws nothing that has not changed, and a wiped cache costs one redraw.
 
+**An image's bytes live in the database, addressed by content.** A block carries `![alt](asset:<sha256>)`
+in its text; the bytes are a BLOB row under that hash, so the same screenshot pasted twice is one row and
+the one-local-file invariant — backup, restore, migration copy — holds unchanged. The folder shape exists
+only at the export boundary (`assets/<hash>.<ext>`, the Logseq form). For the view, the worker materialises
+a cache file under the app data directory (`cache/assets/`, not the OS temp dir: work screenshots are not
+derived data to scatter) and hands over a `file://` URL, the diagram pattern with a deliberate address.
+Orphaned assets are swept on startup, never mid-session, so undoing a delete restores its images.
+
 **One background worker thread owns the connection.** The bridge marshals every command to it and hands
 the UI an immutable snapshot of rows. This keeps the GUI thread off the disk, and gives a single writer,
 which removes the multi-writer contention that a UI thread plus background jobs would otherwise create.
@@ -241,7 +249,7 @@ silently renders as nothing.
 
 The following are absent by decision, not yet to be built: sync between devices, plugin hosting, and the
 2.x features the maker does not use (queries, properties, graph view, flashcards). Boards are a named-page
-canvas with cards, shapes, and edges; freehand ink and images are phase 2. The
+canvas with cards, shapes, and edges; freehand ink is phase 2. The
 Markdown bridge (`export_markdown` / `import_markdown`) exists so the canonical database is not a trap:
 the graph can leave as Logseq 0.x folders and come back. The local MCP adapter is not a plugin host either:
 it is a separate local client, it exists only while the app runs, and it writes through the app.

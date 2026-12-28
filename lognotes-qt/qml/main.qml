@@ -1417,6 +1417,21 @@ ApplicationWindow {
     // A command whose dialog is open — what the token was, so accepting rewrites the block in the same
     // step the date lands in, and cancelling leaves the token as typed.
     property var slashPending: null
+    // A token the user backed out of — Esc, a cancelled dialog, a refused pick. It stays
+    // ordinary text: restoring the caret into it must not reopen the menu it just left,
+    // or the next Enter picks the command again instead of splitting the block. The
+    // dismissal holds only for that exact token; typing on changes it and reopens.
+    property var slashDismissed: null
+
+    function dismissSlash(row, start, end) {
+        root.slashDismissed = { row: row, start: start, end: end }
+    }
+
+    function slashDismissedMatches(row, token) {
+        const dismissed = root.slashDismissed
+        return dismissed !== null && dismissed.row === row
+                && dismissed.start === token.start && dismissed.end === token.end
+    }
 
     property bool dumpReady: false
     property string dumpHint: ""
@@ -1457,6 +1472,7 @@ ApplicationWindow {
         { name: "Tomorrow", description: qsTr("Link to tomorrow's day"), match: "tomorrow", action: "tomorrow" },
         { name: "Pick a date", description: qsTr("Link to a day you choose"), match: "date pick calendar", action: "pick-date" },
         { name: "Code block", description: qsTr("Start a fenced code block"), match: "code fence snippet", action: "code" },
+        { name: "Image", description: qsTr("Insert an image from a file"), match: "image picture photo screenshot", action: "image" },
         { name: "Time", description: qsTr("Insert the current time"), match: "time now clock", action: "time" },
         { name: "Dump and sort", description: qsTr("Turn this block into a tree"), match: "dump sort tidy ai", action: "dump" },
         { name: "Fold/Unfold block", description: qsTr("Fold or unfold this block"), match: "fold unfold collapse expand", action: "fold" },
@@ -1669,6 +1685,138 @@ ApplicationWindow {
         root.closeLinkMenu()
     }
 
+    // Ctrl+V in a block editor. The bridge answers whether the clipboard held an image and no
+    // plain text; only then is the press claimed, and the reference lands at the caret as one
+    // undo step. A selection is replaced, as a text paste would replace it.
+    function pasteImage(row, editor) {
+        let text = editor.text
+        let caret = editor.cursorPosition
+        if (editor.selectedText.length > 0) {
+            caret = editor.selectionStart
+            text = text.substring(0, editor.selectionStart)
+                    + text.substring(editor.selectionEnd)
+        }
+        if (!journal.paste_image(row, text, caret)) {
+            return false
+        }
+        root.dropUnsavedRow(row)
+        root.editingRow = row
+        root.focusRow = row
+        // Past the reference: "![Pasted image YYYY-MM-DD](asset:" plus the 64-character hash
+        // and the closing paren.
+        root.focusCursor = caret + 98
+        root.wantsFocus = true
+        root.rebuilding = true
+        return true
+    }
+
+    // Files dropped on a block: the images append to its text in drop order as one undo step,
+    // each non-image refused by name on the note line while the rest still land. Refusals are
+    // asked about first, so a drop of nothing but refusals writes nothing at all.
+    function dropImages(row, text, paths) {
+        const item = list.itemAtIndex(row)
+        if (!item || !item.isBlock) {
+            return
+        }
+        const accepted = []
+        const refusals = []
+        for (const path of paths) {
+            const refusal = journal.image_file_refusal(path)
+            if (refusal === "") {
+                accepted.push(path)
+            } else {
+                const parts = path.split("/")
+                refusals.push(parts[parts.length - 1] + ": " + refusal)
+            }
+        }
+        if (refusals.length > 0) {
+            journal.show_note(qsTr("could not attach %1").arg(refusals.join("; ")))
+        }
+        if (accepted.length === 0) {
+            return
+        }
+        let content = text
+        if (content !== "" && !content.endsWith(" ") && !content.endsWith("\n")) {
+            content += " "
+        }
+        root.dropUnsavedRow(row)
+        root.rebuilding = true
+        journal.attach_image_files(row, content, content.length, JSON.stringify(accepted))
+    }
+
+    // /Image: the token waits while the picker is open, like the date dialog's. The picker is
+    // a native modal, so opening it is its own step: the live test drives the pick directly
+    // rather than blocking on a dialog no harness can answer.
+    function beginImagePick(openPicker) {
+        root.slashPending = {
+            row: root.slashRow,
+            start: root.slashStart,
+            end: root.slashEnd,
+            text: root.slashText,
+            saved: root.slashSaved,
+            purpose: "image"
+        }
+        root.dropSlash()
+        if (openPicker) {
+            // Next turn, like the date dialog: the menu is closing under this key press.
+            Qt.callLater(imageFile.open)
+        }
+    }
+
+    function pickImageFile(path) {
+        const pending = root.slashPending
+        root.slashPending = null
+        if (pending === null) {
+            return
+        }
+        const refusal = journal.image_file_refusal(path)
+        if (refusal !== "") {
+            // The token stays as ordinary text and is written, like cancelling the date
+            // dialog; the refusal is one quiet line naming the file.
+            const parts = path.split("/")
+            journal.show_note(qsTr("could not attach %1: %2")
+                              .arg(parts[parts.length - 1]).arg(refusal))
+            root.dismissSlash(pending.row, pending.start, pending.end)
+            root.editingRow = pending.row
+            root.focusRow = pending.row
+            root.focusCursor = pending.end
+            root.wantsFocus = true
+            if (pending.text !== pending.saved) {
+                root.rebuilding = true
+                journal.edit(pending.row, pending.text)
+            }
+            return
+        }
+        const rewritten = pending.text.substring(0, pending.start)
+                + pending.text.substring(pending.end)
+        const parts = path.split("/")
+        const stem = parts[parts.length - 1].replace(/\.[^.]*$/, "")
+        root.dropUnsavedRow(pending.row)
+        root.editingRow = pending.row
+        root.focusRow = pending.row
+        // Past the reference: "![" + alt + "](asset:" plus the hash and the closing paren.
+        root.focusCursor = pending.start + stem.trim().length + 75
+        root.wantsFocus = true
+        root.rebuilding = true
+        journal.attach_image_file(pending.row, rewritten, pending.start, path)
+    }
+
+    function cancelImagePick() {
+        const pending = root.slashPending
+        root.slashPending = null
+        if (pending !== null) {
+            root.dismissSlash(pending.row, pending.start, pending.end)
+            root.editingRow = pending.row
+            root.focusRow = pending.row
+            root.focusCursor = pending.end
+            root.wantsFocus = true
+            if (pending.text !== pending.saved) {
+                root.rebuilding = true
+                journal.edit(pending.row, pending.text)
+            }
+        }
+    }
+
     // The block's text with the token swapped for `replacement`; the whole point of the menu is that the
     // token does not survive the command.
     function slashRewrite(replacement) {
@@ -1722,6 +1870,7 @@ ApplicationWindow {
         const text = root.slashText
         const saved = root.slashSaved
         const caret = root.slashEnd
+        root.dismissSlash(row, root.slashStart, root.slashEnd)
         root.dropSlash()
         root.editingRow = row
         root.focusRow = row
@@ -1837,6 +1986,11 @@ ApplicationWindow {
 
         if (action === "scheduled" || action === "pick-date") {
             root.slashDialog(action === "scheduled" ? "schedule" : "insert")
+            return
+        }
+
+        if (action === "image") {
+            root.beginImagePick(true)
             return
         }
 
@@ -2329,6 +2483,15 @@ ApplicationWindow {
             root.pendingRestoreName = parts[parts.length - 1]
             confirmRestore.open()
         }
+    }
+
+    FileDialog {
+        id: imageFile
+        objectName: "imageFileDialog"
+        title: qsTr("Insert an image…")
+        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif)"), qsTr("All files (*)")]
+        onAccepted: root.pickImageFile(root.localPath(selectedFile))
+        onRejected: root.cancelImagePick()
     }
 
     FontDialog {

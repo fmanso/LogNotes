@@ -38,7 +38,9 @@ application small enough to fully own and trim.
   its linked references at the bottom, both explicit links and plain mentions, as 0.x does. *(Plain-mention
   references inferred from 0.x behavior — unconfirmed.)*
 - **Markdown, rendered.** A block shows its text finished: bold, italic, code, headings and quotes are
-  styled, `[[links]]`, `#tags` and external links are followable, a ```mermaid fence draws its diagram
+  styled, `[[links]]`, `#tags` and external links are followable, a ```mermaid fence draws its diagram,
+  and an image reference draws its picture under the block (paste, drop, or `/Image` puts one there;
+  the bytes live in the database)
   beneath itself, and a code fence is coloured by its language. Clicking a block swaps in its plain text — every character alike, marks and all, nothing
   styled — to edit it, and leaving it renders again. What is stored is always the markdown. The agenda and
   the reference panels show the same finished rendering.
@@ -98,7 +100,7 @@ application small enough to fully own and trim.
 ## Out of scope (by decision)
 
 Not built: queries and block properties, graph view, flashcards, plugins, theme files, syncing between
-devices, and publishing. Boards use Excalidraw for the canvas; images and a native fallback canvas are out
+devices, and publishing. Boards use Excalidraw for the canvas; a native fallback canvas is out
 of scope. *(Read as the maker's non-selection of these features — inferred, unconfirmed as hard
 exclusions.)*
 
