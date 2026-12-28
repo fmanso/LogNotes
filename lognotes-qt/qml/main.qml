@@ -287,6 +287,7 @@ ApplicationWindow {
 
     function backupKindLabel(kind) {
         if (kind === "daily") return qsTr("daily")
+        if (kind === "weekly") return qsTr("weekly")
         if (kind === "manual") return qsTr("manual")
         if (kind === "pre-migration") return qsTr("before upgrade")
         if (kind === "pre-restore") return qsTr("before restore")

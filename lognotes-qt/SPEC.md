@@ -536,10 +536,17 @@ the caret on the empty body line, because a fence is the only way the block can 
   as plain code.
 - **A backup is written as the store opens.** The worker copies the database with SQLite's own `VACUUM
   INTO` (a consistent copy of a live file, not a read of its pages) into `backups/` beside it, at most once a
-  day, keeping the newest seven. Manual copies keep their own seven, and pre-migration and pre-restore
-  safety copies keep three each, so one kind cannot evict another. The copy is written under a temporary
-  name and swapped in only when complete; a failed copy leaves the previous file in place. It happens
-  before any typing, and a failed backup is not a reason to refuse to open the notes.
+  day. Daily copies cover thirty days: the seven newest are kept individually as `daily`, and of the older
+  ones the newest copy of each of the preceding three ISO weeks is kept as that week's `weekly`
+  representative (ISO week buckets, so a missed day never leaves a hole). Then a folder ceiling of about
+  4 GB removes the oldest daily and weekly copies one at a time until the folder fits, never the newest
+  daily copy; the total counts every regular file in the folder, including leftover temporary files.
+  Manual, pre-migration and pre-restore copies are protected from the ceiling and keep only their own
+  count limits (seven manual, three of each safety kind), so one kind cannot evict another. A removal
+  that fails is reported in the diagnostics log and pruning continues with the other candidates. The copy
+  is written under a temporary name and swapped in only when complete; a failed copy leaves the previous
+  file in place. It happens before any typing, and a failed backup is not a reason to refuse to open the
+  notes.
 - **A past day nobody wrote in leaves no trace.** `shows_day` keeps the newest day — that is where the
   cursor goes — and every day before it only when it has blocks. The column is a record of what was
   written, not of the calendar, and it fills itself: while it is shorter than the window it pulls older

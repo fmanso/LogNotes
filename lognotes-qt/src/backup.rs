@@ -1,26 +1,33 @@
-//! Keeping a copy of the database, and keeping a week of them.
+//! Keeping a copy of the database, and keeping thirty days of them.
 //!
 //! A backup that has to be remembered is one that does not exist, so the worker writes one as the store
-//! opens — at most once a day, before any typing — and drops the oldest beyond a week. The copy itself is
+//! opens — at most once a day, before any typing — and prunes by kind and by age. The copy itself is
 //! `Store::backup_into`, which uses SQLite's own consistent copy rather than reading the file underneath a
 //! live connection.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use chrono::{Datelike, Duration, NaiveDate};
 use lognotes_core::{Error, Result, Store};
 
-/// How many daily and manual copies to keep.
+/// How many daily copies to keep individually, and how many manual copies to keep.
 pub const DAILY_KEEP: usize = 7;
 pub const MANUAL_KEEP: usize = 7;
+/// How many preceding ISO weeks keep a weekly representative among older daily copies.
+pub const WEEKLY_KEEP: usize = 3;
 /// How many safety copies of each kind to keep.
 pub const SAFETY_KEEP: usize = 3;
+/// Ceiling on the total bytes of every regular file in the backups folder (~4 GB).
+pub const BACKUP_CEILING_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// What a file in the backups folder is for. Retention is per kind so a burst of manual copies cannot
 /// evict the daily history or the pre-migration safety net.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyKind {
     Daily,
+    Weekly,
     Manual,
     PreMigration,
     PreRestore,
@@ -30,6 +37,7 @@ impl CopyKind {
     pub fn label(self) -> &'static str {
         match self {
             CopyKind::Daily => "daily",
+            CopyKind::Weekly => "weekly",
             CopyKind::Manual => "manual",
             CopyKind::PreMigration => "pre-migration",
             CopyKind::PreRestore => "pre-restore",
@@ -49,7 +57,7 @@ pub fn directory(database: &Path) -> PathBuf {
     database.parent().unwrap_or(Path::new(".")).join("backups")
 }
 
-/// Write today's copy if it is not there yet, then drop everything beyond the newest [`KEEP`].
+/// Write today's copy if it is not there yet, then prune the older copies.
 ///
 /// Returns the copy for today, or `None` when the filesystem would not cooperate — a failed backup is not a
 /// reason to refuse to open the notes.
@@ -92,8 +100,7 @@ pub fn copies(dir: &Path) -> Vec<Copy> {
             Some(Copy { path, kind })
         })
         .collect();
-    // The names are ISO dates and times, so sorting by name is sorting by age.
-    found.sort_by(|left, right| left.path.cmp(&right.path));
+    classify(&mut found);
     found
 }
 
@@ -118,25 +125,131 @@ fn kind_of(name: &str) -> Option<CopyKind> {
     None
 }
 
-/// Drop the oldest copies beyond each kind's limit. Best effort: a file that will not go is not an
-/// error worth interrupting a launch for.
-pub fn prune(dir: &Path) {
+fn date_of(path: &Path) -> Option<NaiveDate> {
+    let name = path.file_name()?.to_str()?;
+    let date = name.strip_prefix("lognotes-")?.strip_suffix(".db")?;
+    NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
+}
+
+/// The one classification used by the backup list and by pruning: the newest [`DAILY_KEEP`] daily
+/// copies stay `Daily`, and of the older ones the newest copy of each of the preceding [`WEEKLY_KEEP`]
+/// ISO weeks becomes `Weekly`. Manual and safety kinds come from their names alone.
+fn classify(found: &mut [Copy]) {
+    // The names are ISO dates and times, so sorting by name is sorting by age.
+    found.sort_by(|left, right| left.path.cmp(&right.path));
+    let dailies: Vec<usize> = found
+        .iter()
+        .enumerate()
+        .filter(|(_, copy)| copy.kind == CopyKind::Daily)
+        .map(|(index, _)| index)
+        .collect();
+    let Some(&newest) = dailies.last() else {
+        return;
+    };
+    let Some(newest_date) = date_of(&found[newest].path) else {
+        return;
+    };
+    let weeks: Vec<_> = (1..=(WEEKLY_KEEP as i64))
+        .map(|back| (newest_date - Duration::weeks(back)).iso_week())
+        .collect();
+    let older = &dailies[..dailies.len().saturating_sub(DAILY_KEEP)];
+    // ISO week buckets, not every seventh file: a missed day never leaves a hole.
+    for week in weeks {
+        if let Some(&index) = older
+            .iter()
+            .rev()
+            .find(|&&index| date_of(&found[index].path).is_some_and(|date| date.iso_week() == week))
+        {
+            found[index].kind = CopyKind::Weekly;
+        }
+    }
+}
+
+/// Total bytes of every regular file in the backups folder, leftover temporary files included.
+fn folder_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|meta| meta.len())
+        .sum()
+}
+
+/// Apply the age tiers and then the folder byte ceiling. Returns the copies that could not be removed,
+/// which have already been reported to the diagnostics log; best effort so one stuck file cannot interrupt
+/// a launch or freeze the other removals.
+pub fn prune(dir: &Path) -> Vec<PathBuf> {
+    prune_with(dir, BACKUP_CEILING_BYTES, &remove_file)
+}
+
+fn remove_file(path: &Path) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
+fn prune_with(dir: &Path, ceiling: u64, remove: &dyn Fn(&Path) -> io::Result<()>) -> Vec<PathBuf> {
+    let mut failed = Vec::new();
     let found = copies(dir);
-    for kind in [
-        CopyKind::Daily,
-        CopyKind::Manual,
-        CopyKind::PreMigration,
-        CopyKind::PreRestore,
+
+    let mut doomed: Vec<&Copy> = Vec::new();
+    let dailies: Vec<&Copy> = found
+        .iter()
+        .filter(|copy| copy.kind == CopyKind::Daily)
+        .collect();
+    let excess = dailies.len().saturating_sub(DAILY_KEEP);
+    doomed.extend(dailies[..excess].iter().copied());
+
+    for (kind, limit) in [
+        (CopyKind::Weekly, WEEKLY_KEEP),
+        (CopyKind::Manual, MANUAL_KEEP),
+        (CopyKind::PreMigration, SAFETY_KEEP),
+        (CopyKind::PreRestore, SAFETY_KEEP),
     ] {
-        let limit = match kind {
-            CopyKind::Daily => DAILY_KEEP,
-            CopyKind::Manual => MANUAL_KEEP,
-            CopyKind::PreMigration | CopyKind::PreRestore => SAFETY_KEEP,
-        };
-        let mut of_kind: Vec<&Copy> = found.iter().filter(|copy| copy.kind == kind).collect();
+        let of_kind: Vec<&Copy> = found.iter().filter(|copy| copy.kind == kind).collect();
         let excess = of_kind.len().saturating_sub(limit);
-        for old in of_kind.drain(..excess) {
-            let _ = fs::remove_file(&old.path);
+        doomed.extend(of_kind[..excess].iter().copied());
+    }
+
+    let attempted: Vec<&Path> = doomed.iter().map(|copy| copy.path.as_path()).collect();
+    for copy in doomed {
+        remove_copy(&copy.path, remove, &mut failed);
+    }
+
+    let mut total = folder_bytes(dir);
+    let newest_daily = found.iter().rposition(|copy| copy.kind == CopyKind::Daily);
+    for (index, copy) in found.iter().enumerate() {
+        if total <= ceiling {
+            break;
+        }
+        if !matches!(copy.kind, CopyKind::Daily | CopyKind::Weekly)
+            || Some(index) == newest_daily
+            || attempted.contains(&copy.path.as_path())
+        {
+            continue;
+        }
+        if remove_copy(&copy.path, remove, &mut failed) {
+            total = folder_bytes(dir);
+        }
+    }
+    failed
+}
+
+fn remove_copy(
+    path: &Path,
+    remove: &dyn Fn(&Path) -> io::Result<()>,
+    failed: &mut Vec<PathBuf>,
+) -> bool {
+    match remove(path) {
+        Ok(()) => true,
+        Err(error) => {
+            crate::diagnostics::warn(&format!(
+                "could not remove backup {}: {error}",
+                path.display()
+            ));
+            failed.push(path.to_path_buf());
+            false
         }
     }
 }
@@ -295,6 +408,33 @@ mod tests {
         dir
     }
 
+    fn write_copy(dir: &Path, name: &str, bytes: usize) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, vec![b'x'; bytes]).expect("a copy");
+        path
+    }
+
+    fn daily_name(date: NaiveDate) -> String {
+        format!("lognotes-{date}.db")
+    }
+
+    fn name_of(copy: &Copy) -> String {
+        copy.path
+            .file_name()
+            .expect("copy.path.file_name")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn failing_remover(locked: PathBuf) -> impl Fn(&Path) -> io::Result<()> {
+        move |path| {
+            if path == locked {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"));
+            }
+            fs::remove_file(path)
+        }
+    }
+
     #[test]
     fn a_day_is_backed_up_once() {
         let dir = temp_dir("lognotes-backup-daily");
@@ -343,23 +483,205 @@ mod tests {
 
     // Scenario: note-storage / Backup retention is per kind / Daily retention
     #[test]
-    fn only_the_newest_week_is_kept() {
+    fn thirty_days_of_dailies_keep_seven_daily_and_three_weekly() {
         let dir = temp_dir("lognotes-backup-prune");
         let backups = dir.join("backups");
         fs::create_dir_all(&backups).expect("a directory");
-        for day in 1..=10 {
-            fs::write(backups.join(format!("lognotes-2026-11-{day:02}.db")), b"x").expect("a file");
+        let start = NaiveDate::from_ymd_opt(2026, 10, 1).expect("a date");
+        let dates: Vec<NaiveDate> = (0..35).map(|day| start + Duration::days(day)).collect();
+        for date in &dates {
+            write_copy(&backups, &daily_name(*date), 1);
         }
 
-        prune(&backups);
-
+        assert!(prune(&backups).is_empty());
         let kept = copies(&backups);
-        assert_eq!(kept.len(), DAILY_KEEP);
+        let count = |kind: CopyKind| kept.iter().filter(|copy| copy.kind == kind).count();
+        assert_eq!(count(CopyKind::Daily), DAILY_KEEP);
+        assert_eq!(count(CopyKind::Weekly), WEEKLY_KEEP);
+        assert_eq!(kept.len(), DAILY_KEEP + WEEKLY_KEEP);
+
+        let names: Vec<String> = kept.iter().map(name_of).collect();
+        for date in &dates[dates.len() - DAILY_KEEP..] {
+            assert!(names.contains(&daily_name(*date)), "{date} stays daily");
+        }
+        let newest = dates.last().expect("a date");
+        let older = &dates[..dates.len() - DAILY_KEEP];
+        for back in 1..=(WEEKLY_KEEP as i64) {
+            let week = (*newest - Duration::weeks(back)).iso_week();
+            let representative = older
+                .iter()
+                .rfind(|date| date.iso_week() == week)
+                .expect("a day in the preceding week");
+            assert!(
+                names.contains(&daily_name(*representative)),
+                "week {week:?} keeps its newest day {representative}"
+            );
+        }
         assert!(
-            kept.iter()
-                .all(|copy| !copy.path.ends_with("lognotes-2026-11-01.db")),
-            "the oldest went first: {kept:?}"
+            !backups.join(daily_name(dates[0])).exists(),
+            "the oldest went"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    #[test]
+    fn a_weekly_representative_survives_missed_days() {
+        let dir = temp_dir("lognotes-backup-sparse-weeks");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("a directory");
+        let dates = [
+            "2026-10-27",
+            "2026-10-30", // week 44
+            "2026-11-03",
+            "2026-11-06", // week 45
+            "2026-11-10",
+            "2026-11-13", // week 46
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19",
+            "2026-11-20",
+            "2026-11-21",
+            "2026-11-22", // week 47
+        ];
+        for date in dates {
+            write_copy(&backups, &format!("lognotes-{date}.db"), 1);
+        }
+
+        assert!(prune(&backups).is_empty());
+        let names: Vec<String> = copies(&backups).iter().map(name_of).collect();
+        assert_eq!(names.len(), DAILY_KEEP + WEEKLY_KEEP, "{names:?}");
+        for date in &dates[6..] {
+            assert!(
+                names.contains(&format!("lognotes-{date}.db")),
+                "{date} stays daily"
+            );
+        }
+        for date in ["2026-10-30", "2026-11-06", "2026-11-13"] {
+            assert!(
+                names.contains(&format!("lognotes-{date}.db")),
+                "{date} is its week's representative"
+            );
+        }
+        for date in ["2026-10-27", "2026-11-03", "2026-11-10"] {
+            assert!(
+                !names.contains(&format!("lognotes-{date}.db")),
+                "{date} went"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    #[test]
+    fn the_byte_ceiling_removes_oldest_daily_first_and_keeps_the_newest() {
+        let dir = temp_dir("lognotes-backup-ceiling");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("a directory");
+        let paths: Vec<PathBuf> = [
+            "2026-11-01",
+            "2026-11-02",
+            "2026-11-03",
+            "2026-11-04",
+            "2026-11-05",
+        ]
+        .iter()
+        .map(|date| write_copy(&backups, &format!("lognotes-{date}.db"), 10))
+        .collect();
+
+        assert!(prune_with(&backups, 25, &remove_file).is_empty());
+        assert!(folder_bytes(&backups) <= 25);
+        assert!(!paths[0].exists(), "oldest daily went first");
+        assert!(!paths[1].exists());
+        assert!(!paths[2].exists());
+        assert!(paths[3].exists());
+        assert!(paths[4].exists(), "the newest daily stays");
+
+        // Even when the newest daily copy alone exceeds the ceiling, it is never removed.
+        fs::write(&paths[4], vec![b'x'; 40]).expect("a large newest copy");
+        assert!(prune_with(&backups, 25, &remove_file).is_empty());
+        assert!(!paths[3].exists());
+        assert!(paths[4].exists(), "the newest daily is never evicted");
+        assert_eq!(folder_bytes(&backups), 40);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    #[test]
+    fn leftover_temporary_files_count_toward_the_ceiling() {
+        let dir = temp_dir("lognotes-backup-leftovers");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("a directory");
+        let first = write_copy(&backups, "lognotes-2026-11-01.db", 10);
+        let second = write_copy(&backups, "lognotes-2026-11-02.db", 10);
+        let third = write_copy(&backups, "lognotes-2026-11-03.db", 10);
+        let leftover = write_copy(&backups, "lognotes-2026-11-04.db.tmp", 15);
+
+        assert!(prune_with(&backups, 30, &remove_file).is_empty());
+        assert!(
+            leftover.exists(),
+            "leftovers are counted, not classified as copies"
+        );
+        assert!(!first.exists());
+        assert!(!second.exists());
+        assert!(third.exists(), "the newest daily stays");
+        assert_eq!(folder_bytes(&backups), 25);
+        assert_eq!(copies(&backups).len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    #[test]
+    fn a_failed_removal_is_reported_and_pruning_continues() {
+        let dir = temp_dir("lognotes-backup-failed-removal");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("a directory");
+        let locked = write_copy(&backups, "lognotes-2026-11-01.db", 10);
+        let second = write_copy(&backups, "lognotes-2026-11-02.db", 10);
+        let third = write_copy(&backups, "lognotes-2026-11-03.db", 10);
+        let fourth = write_copy(&backups, "lognotes-2026-11-04.db", 10);
+        let fifth = write_copy(&backups, "lognotes-2026-11-05.db", 10);
+
+        let failed = prune_with(&backups, 25, &failing_remover(locked.clone()));
+        assert_eq!(failed, vec![locked.clone()]);
+        assert!(locked.exists(), "the stuck copy remains");
+        assert!(
+            !second.exists(),
+            "pruning continued with other ceiling candidates"
+        );
+        assert!(!third.exists());
+        assert!(!fourth.exists());
+        assert!(fifth.exists());
+        assert_eq!(folder_bytes(&backups), 20);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / Backup retention is per kind / Daily retention
+    #[test]
+    fn a_failed_age_tier_removal_is_reported_and_others_are_removed() {
+        let dir = temp_dir("lognotes-backup-failed-age-tier");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("a directory");
+        let start = NaiveDate::from_ymd_opt(2026, 10, 1).expect("a date");
+        for day in 0..35 {
+            write_copy(&backups, &daily_name(start + Duration::days(day)), 1);
+        }
+        let locked = backups.join(daily_name(start + Duration::days(4)));
+
+        let failed = prune_with(
+            &backups,
+            BACKUP_CEILING_BYTES,
+            &failing_remover(locked.clone()),
+        );
+        assert_eq!(failed, vec![locked.clone()]);
+        assert!(locked.exists());
+        assert_eq!(fs::read_dir(&backups).expect("the folder").count(), 11);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -397,6 +719,11 @@ mod tests {
         let kept = copies(&backups);
         let count = |kind: CopyKind| kept.iter().filter(|copy| copy.kind == kind).count();
         assert_eq!(count(CopyKind::Daily), DAILY_KEEP);
+        assert_eq!(
+            count(CopyKind::Weekly),
+            2,
+            "two preceding ISO weeks had copies"
+        );
         assert_eq!(count(CopyKind::Manual), MANUAL_KEEP);
         assert_eq!(count(CopyKind::PreMigration), SAFETY_KEEP);
         assert_eq!(count(CopyKind::PreRestore), SAFETY_KEEP);
@@ -404,6 +731,55 @@ mod tests {
         assert!(
             kept.iter().any(|copy| copy.kind == CopyKind::Daily
                 && copy.path.ends_with("lognotes-2026-11-09.db"))
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: note-storage / Backup retention is per kind / Manual retention is independent
+    // Scenario: note-storage / Backup retention is per kind / Safety retention
+    #[test]
+    fn manual_and_safety_copies_are_protected_from_the_ceiling() {
+        let dir = temp_dir("lognotes-backup-protected");
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("a directory");
+        for day in 1..=9 {
+            write_copy(&backups, &format!("lognotes-2026-11-{day:02}.db"), 10);
+            write_copy(
+                &backups,
+                &format!("lognotes-2026-11-{day:02}T120000.db"),
+                10,
+            );
+        }
+        for step in 1..=5 {
+            write_copy(
+                &backups,
+                &format!("pre-migration-v{step}-to-v3-2026-11-02T120000.db"),
+                10,
+            );
+            write_copy(
+                &backups,
+                &format!("pre-restore-2026-11-0{step}T120000.db"),
+                10,
+            );
+        }
+
+        assert!(prune_with(&backups, 100, &remove_file).is_empty());
+        let kept = copies(&backups);
+        let count = |kind: CopyKind| kept.iter().filter(|copy| copy.kind == kind).count();
+        assert_eq!(count(CopyKind::Daily), 1, "only the newest daily survived");
+        assert_eq!(count(CopyKind::Weekly), 0);
+        assert_eq!(count(CopyKind::Manual), MANUAL_KEEP);
+        assert_eq!(count(CopyKind::PreMigration), SAFETY_KEEP);
+        assert_eq!(count(CopyKind::PreRestore), SAFETY_KEEP);
+        assert!(
+            folder_bytes(&backups) > 100,
+            "protected kinds stay even when they exceed the ceiling"
+        );
+        assert!(backups.join("lognotes-2026-11-09.db").exists());
+        assert!(
+            !backups.join("lognotes-2026-11-01T120000.db").exists(),
+            "manual copies still follow their count limit"
         );
 
         let _ = fs::remove_dir_all(&dir);
@@ -426,6 +802,15 @@ mod tests {
         );
         assert_eq!(kind_of("something-else.db"), None);
         assert_eq!(kind_of("lognotes-2026-11-02.txt"), None);
+    }
+
+    #[test]
+    fn copy_labels_come_from_the_kind() {
+        assert_eq!(CopyKind::Daily.label(), "daily");
+        assert_eq!(CopyKind::Weekly.label(), "weekly");
+        assert_eq!(CopyKind::Manual.label(), "manual");
+        assert_eq!(CopyKind::PreMigration.label(), "pre-migration");
+        assert_eq!(CopyKind::PreRestore.label(), "pre-restore");
     }
 
     #[test]
