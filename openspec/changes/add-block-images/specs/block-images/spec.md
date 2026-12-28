@@ -5,10 +5,10 @@
 ### Requirement: An image is Markdown in the block text
 
 A block SHALL carry an image as `![alt text](asset:<sha256>)` in its text, recognised outside code
-in order. The reference SHALL NOT create a page link. The alt text SHALL be searchable;
-the hash SHALL NOT. A reference naming no stored image SHALL render as its alt text with a quiet
+fences and inline code, in order. It SHALL NOT create a page link. The alt text SHALL be searchable;
+the hash SHALL NOT. A reference to no stored image SHALL render as its alt text with a quiet
 missing-image note and stay editable. An `http(s)` image SHALL render as its alt text, never fetched.
-Inserted alt text SHALL have `[`, `]`, and newlines replaced with spaces; empty alt SHALL read "Image".
+Inserted alt text SHALL replace `[`, `]`, and newlines with spaces; empty alt SHALL read "Image".
 
 #### Scenario: Two images in one block
 
@@ -32,7 +32,7 @@ Inserted alt text SHALL have `[`, `]`, and newlines replaced with spaces; empty 
 
 #### Scenario: The hash is not searchable, the alt text is
 
-- **WHEN** the user searches for a word from an image's alt text, and then for part of its hash
+- **WHEN** the user searches for a word from an image's alt text, and then for the image's hash
 - **THEN** the block is found by the alt word and not by the hash
 
 #### Scenario: Empty alt text
