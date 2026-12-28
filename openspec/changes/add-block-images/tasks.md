@@ -2,24 +2,30 @@
 
 ## 1. Contract (core)
 
-- [ ] 1.1 Schema v9: `asset` (hash PK, mime, width, height, bytes, created_at) and derived `block_asset`;
-      migration from v8 in one transaction; upgrade test from a v8 fixture with boards and settings.
+- [ ] 1.1 Schema v9: `asset` (hash PK, mime, width, height, bytes, created_at), derived `block_asset`, and
+      derived `block.search_text` (the scanner's searchable projection, image references replaced by alt
+      text) with `block_fts` and its triggers repointed at it, backfilled through the scanner and the
+      index rebuilt; migration from v8 in one transaction; upgrade test from a v8 fixture with boards
+      and settings; search test: alt word found, hash not found.
 - [ ] 1.2 Scanner: recognise `![alt](asset:<hash>)` outside fences and inline code, in order, with alt
-      text; never a page link; alt text searchable, hash not; `http(s)` image references render as alt
-      text and are never fetched. Unit tests beside the existing scanner tests.
+      text; never a page link; searchable projection replaces the reference with the alt text; block HTML
+      omits the reference and `raw_position` maps across the hidden span; summary HTML renders `[alt]`;
+      `http(s)` image references render as alt text and are never fetched; inserted alt text sanitised,
+      empty alt reads "Image". Unit tests beside the existing scanner tests.
 - [ ] 1.3 `attach_image(block, caret, bytes, alt)`: validate magic bytes (PNG/JPEG/WebP/GIF), 20 MiB and
       50 megapixel caps, dimensions from the header, SHA-256 identity, deduplication, insert the reference
       and refresh `block_asset` as one undo step. Named errors for refused type and size. Tests: each
       format accepted, renamed text file and SVG refused, oversized refused, same bytes twice stored
       once, undo restores the previous text.
-- [ ] 1.4 `block_asset` refresh on every content write (update, split, rename-page rewrite, import,
-      consolidation), mirroring `block_link`; startup sweep deletes unreferenced assets before the first
-      snapshot and never mid-session. Tests: edit moves the reference, delete-plus-undo keeps the image,
-      reopen sweeps the orphan.
+- [ ] 1.4 `block_asset` and `block.search_text` refresh on every content write (update, split,
+      rename-page rewrite, import, consolidation), mirroring `block_link`; startup sweep deletes
+      unreferenced assets before the first snapshot and never mid-session. Tests: edit moves the
+      reference, delete-plus-undo keeps the image, reopen sweeps the orphan.
 - [ ] 1.5 Export writes referenced assets to `assets/<hash>.<ext>` and rewrites references to
-      `../assets/<hash>.<ext>`; import reads `../assets/…` (and `./assets/`, `assets/`) through the same
-      validation, rewrites to `asset:<hash>`, keeps and counts missing or refused files in the report.
-      Round-trip test; Logseq-shaped fixture test.
+      `../assets/<hash>.<ext>`, dangling references written unchanged and counted; import reads
+      `../assets/…` (and `./assets/`, `assets/`) through the same validation, rewrites to
+      `asset:<hash>`, keeps and counts missing or refused files; the import/export report counts images
+      moved and missing. Round-trip test; Logseq-shaped fixture test.
 
 ## 2. UI (frontend: true)
 
@@ -31,22 +37,27 @@
       pixel size, asynchronous load, visible while editing; missing-image note in the diagram-error
       shape; each image one accessible element, role Image, named by its alt text, outside the Tab chain.
 - [ ] 2.3 Ingestion routes: `Ctrl+V` with an image-only clipboard encodes to PNG in the shell and calls
-      `attach_image` at the caret (text paste unchanged); drop of an image file onto a block; `/Image`
-      slash command with a file picker replacing the token in the same undo step. Refusals show one quiet
-      line and change nothing.
+      `attach_image` at the caret (a clipboard with plain text pastes the text, unchanged); drop of image
+      files onto a block appends to its text in drop order as one undo step, non-images refused by name,
+      drop on a heading or empty space a no-op; `/Image` slash command with a file picker replacing the
+      token in the same undo step, and its entry in the shortcuts help. Refusals show one quiet line.
 - [ ] 2.4 Agenda, reference, and search rows render the alt text in brackets; board cards keep showing
       the block text with the same placeholder.
-- [ ] 2.5 Live test: paste a screenshot and see it draw, undo removes the reference, text paste
-      unchanged, drop a PNG, `/Image` picks a JPEG, renamed file refused, wide image capped, editing
-      beside the image, agenda placeholder, export/import round trip with the assets folder. Update
-      screenshots. Windows paste verified by hand before release.
+- [ ] 2.5 Live test: paste a screenshot and see it draw, undo removes the reference, text paste and
+      image-plus-text paste unchanged, drop a PNG on a resting block, drop several files with a
+      non-image among them, drop on a heading does nothing, `/Image` picks a JPEG, renamed file refused,
+      wide image capped, text line hides the reference and click lands the caret, image-only block,
+      editing beside the image, agenda and board-card placeholders, export/import round trip with the
+      assets folder and a dangling reference counted. Update screenshots. Windows paste verified by
+      hand before release.
 
 ## 3. Specs and docs
 
 - [ ] 3.1 Land the change under `openspec/changes/add-block-images/`; apply the deltas to `block-images`
       (new), `note-storage`, and `markdown-portability` on archive.
 - [ ] 3.2 Update `lognotes-core/SPEC.md` (schema v9, `attach_image`, scanner rule, sweep),
-      `lognotes-qt/SPEC.md` (paste/drop/picker, image column, cache), `architecture.md` (assets in the
+      `lognotes-qt/SPEC.md` (paste/drop/picker, `/Image` in the slash menu and help, image column,
+      cache), `architecture.md` (assets in the
       database, one-file invariant kept), README (images in What it does; Status no longer implies none),
       and `goal-and-requirements.md` (capability added; images leave the out-of-scope line).
 - [ ] 3.3 Gates: `make lint`, `make test`, `make qml-diagnostics`, `make livetest` (Wayland xcb path),

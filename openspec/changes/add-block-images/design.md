@@ -55,7 +55,15 @@ CREATE INDEX block_asset_hash ON block_asset(hash);
 
 - The scanner recognises the form outside code fences and inline code, in order, with the alt text. It is
   not a page link and never reaches `block_link`; the alt text joins the searchable text, the hash does
-  not.
+  not. That last clause costs a schema change, because today `block_fts` is an external-content FTS5 over
+  raw `block.content` kept current by triggers, and the hash lives inside `content`. Schema v9 therefore
+  adds a derived `block.search_text` column — the scanner's searchable projection of the text, image
+  references replaced by their alt text — written by the store in the same transaction as every content
+  write, and repoints `block_fts` and its triggers at that column. The migration backfills `search_text`
+  through the scanner and rebuilds the index. Triggers alone cannot compute the projection, which is why
+  the store, the sole writer, maintains it beside `block_link` and `block_asset`; the search queries
+  themselves do not change. Inserted alt text has `[`, `]`, and newlines replaced with spaces so a file
+  name cannot break the reference, and an empty alt reads "Image" wherever a name is needed.
 - Because the reference is ordinary text, everything that already works on text keeps working: undo,
   split, indent, search-and-replace by hand, the agent bridge reading the page. Deleting the reference
   deletes the image from the block; the bytes are swept later.
@@ -78,11 +86,16 @@ marker with a text rewrite.
   rule — its magic bytes are XML.
 - Clipboard images arrive as pixels, not a file: the shell encodes them to PNG before calling the core, so
   a pasted screenshot is stored losslessly and the core still validates what it is given. A dropped or
-  picked file keeps its original bytes and format.
+  picked file keeps its original bytes and format. A drop has no caret, so its references append to the
+  end of the target block's text; several files append in drop order as one undo step, a non-image among
+  them is refused by name while the images still land, and a drop on a heading or empty space does
+  nothing — no block is invented for it.
 - Alt text defaults from the route: the file name without extension for drop/picker, `Pasted image` plus
   the date for paste. The user edits it afterwards like any text; there is no alt-text dialog in the way.
-- Paste keeps its current meaning when the clipboard holds text: only an image-only clipboard (or an image
-  with no plain-text flavour) takes the image route, so pasting formatted text into a block is unchanged.
+- Paste keeps its current meaning whenever the clipboard holds plain text: an image-only clipboard, as a
+  screenshot tool leaves, takes the image route; an image copied from a browser, which carries plain text
+  beside the pixels, pastes the text exactly as today. Predictable beats clever here — the drop route is
+  how a browser image gets in.
 
 ### Rendering mirrors the mermaid diagram, not the RichText
 
@@ -98,9 +111,13 @@ the click-to-caret mapping between rendered and raw positions. Instead:
   elements, `PreserveAspectFit`, width capped at the column, height capped at 420 DIP, asynchronous
   loading. The stored pixel size reserves the aspect box before the file loads, so scrolling does not
   jump. Images stay visible while the block is edited, as the diagram does.
-- Agenda, reference, and search rows are one line tall by design; there the scanner's HTML renders the
-  reference as its alt text in brackets, so a scheduled task that carries a screenshot still reads as
-  words.
+- In the block's own text line at rest the reference does not appear at all: the drawn image below is its
+  representation, the remaining words render around where it sits, and a block that is only an image has
+  an empty line with the picture under it. The scanner's HTML therefore omits the reference, and the
+  rendered-to-raw position mapping (`raw_position`) must account for the hidden span so a click still
+  lands the caret on the word clicked. Agenda, reference, and search rows and board cards are one line
+  tall by design; there the HTML renders the reference as its alt text in brackets, so a scheduled task
+  that carries a screenshot still reads as words.
 - Each drawn image is one accessible element: role Image, name from the alt text. It is not in the Tab
   chain and takes no keyboard focus in this change; the block text remains the editable, reachable form.
 
@@ -108,7 +125,9 @@ the click-to-caret mapping between rendered and raw positions. Instead:
 
 - Export writes every referenced asset to `assets/<hash>.<ext>` (extension from the stored MIME type) and
   rewrites `asset:<hash>` to `../assets/<hash>.<ext>` in pages and journals — Logseq 0.x resolves that
-  relative to the note file. Unreferenced assets are not exported.
+  relative to the note file. Unreferenced assets are not exported. A dangling reference, whose hash names
+  no stored bytes, is written unchanged — no file is invented for it — and counted in the export report,
+  which the `markdown-portability` delta extends to images moved and missing on both routes.
 - Import recognises `![alt](../assets/<file>)` (and `./assets/…` / `assets/…` spellings), reads the file,
   validates and stores it through the same core path, and rewrites the reference to `asset:<hash>`. A
   referenced file that is missing or refused keeps its original text and is counted in the import report;

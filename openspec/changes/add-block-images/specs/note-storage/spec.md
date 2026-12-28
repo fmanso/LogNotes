@@ -1,13 +1,14 @@
-# Spec Delta
+# note-storage Specification — Delta
 
 ## ADDED Requirements
 
 ### Requirement: Schema v9 stores image assets in the database
 
 Schema v9 SHALL add an `asset` table keyed by the SHA-256 of the image bytes, holding the MIME type,
-pixel width and height, and the bytes, plus a derived `block_asset` table refreshed from the block text
-on every content write, as `block_link` is. Image bytes SHALL live only in the database: a backup copy
-SHALL carry the images, and restoring it SHALL bring them back with no other file involved.
+pixel width and height, and the bytes, plus a derived `block_asset` table refreshed
+on every content write. It SHALL also add a derived `block.search_text` projection —
+image references replaced by their alt text — and point the full-text index at it, so a hash is never
+searchable. Image bytes SHALL live only in the database: a backup copy SHALL carry them.
 
 #### Scenario: A version 8 database upgrades
 

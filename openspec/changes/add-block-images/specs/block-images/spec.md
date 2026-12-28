@@ -1,14 +1,14 @@
-# Spec Delta
+# block-images Specification — Delta
 
 ## ADDED Requirements
 
 ### Requirement: An image is Markdown in the block text
 
-A block SHALL carry an image as `![alt text](asset:<sha256>)` in its text, recognised by the scanner
-outside code fences and inline code, in order of appearance. The reference SHALL NOT create a page link.
-The alt text SHALL be searchable; the hash SHALL NOT. A reference whose hash names no stored image SHALL
-render as its alt text with a quiet missing-image note, and SHALL remain editable text. An `http(s)`
-image reference SHALL render as its alt text and SHALL NOT be fetched.
+A block SHALL carry an image as `![alt text](asset:<sha256>)` in its text, recognised outside code
+in order. The reference SHALL NOT create a page link. The alt text SHALL be searchable;
+the hash SHALL NOT. A reference naming no stored image SHALL render as its alt text with a quiet
+missing-image note and stay editable. An `http(s)` image SHALL render as its alt text, never fetched.
+Inserted alt text SHALL have `[`, `]`, and newlines replaced with spaces; empty alt SHALL read "Image".
 
 #### Scenario: Two images in one block
 
@@ -30,13 +30,22 @@ image reference SHALL render as its alt text and SHALL NOT be fetched.
 - **WHEN** a block carries `![diagram](https://example.com/x.png)`
 - **THEN** the alt text shows, nothing is fetched, and the text is unchanged
 
+#### Scenario: The hash is not searchable, the alt text is
+
+- **WHEN** the user searches for a word from an image's alt text, and then for part of its hash
+- **THEN** the block is found by the alt word and not by the hash
+
+#### Scenario: Empty alt text
+
+- **WHEN** a block carries `![](asset:<hash>)` typed by hand
+- **THEN** the image draws and its accessible name is "Image"
+
 ### Requirement: Paste, drop, and the slash command insert an image
 
-Pasting with an image on the clipboard and no plain-text flavour, dropping an image file on a block, and
-the `/Image` slash command with a file picker SHALL each insert the image reference at the caret as one
-undo step. Pasting text SHALL behave exactly as before. The alt text SHALL default to the file name
-without extension for drop and picker, and to a dated "Pasted image" for paste. One undo SHALL remove the
-inserted reference and restore the previous text.
+Pasting an image-only clipboard, dropping image files on a block, and the `/Image` slash command with
+a file picker SHALL each insert the reference as one undo step: paste and slash at the caret, a drop
+appended to the target block's text. A clipboard with image and plain text SHALL paste the text, as
+before. Alt text SHALL default to the file name for drop and picker, a dated "Pasted image" for paste.
 
 #### Scenario: Paste a screenshot
 
@@ -49,11 +58,29 @@ inserted reference and restore the previous text.
 - **WHEN** the clipboard holds plain text and the user presses `Ctrl+V`
 - **THEN** the text pastes as before and no image is stored
 
-#### Scenario: Drop a file
+#### Scenario: Image and text on the clipboard paste the text
 
-- **WHEN** the user drops a PNG file onto a block
-- **THEN** the image is stored, its reference is inserted with the file name as alt text, and the image
-  draws under the block
+- **WHEN** the user copies an image from a browser, so the clipboard carries an image and plain text,
+  and presses `Ctrl+V` in a block editor
+- **THEN** the text pastes as before and no image is stored; the image route is for an image-only
+  clipboard, as a screenshot tool leaves
+
+#### Scenario: Drop a file on a block at rest
+
+- **WHEN** the user drops a PNG file onto a block that is not being edited
+- **THEN** the image is stored, its reference is appended to the end of that block's text with the file
+  name as alt text, the image draws under the block, and one undo removes the reference
+
+#### Scenario: Drop several files, one of them not an image
+
+- **WHEN** the user drops two PNG files and a text file onto a block
+- **THEN** both images are appended in drop order as one undo step, the text file is refused with a
+  quiet message naming it, and nothing else changes
+
+#### Scenario: Drop where no block is
+
+- **WHEN** the user drops an image file on a day heading or on empty space in the column
+- **THEN** nothing is stored, no block is created, and the notes are unchanged
 
 #### Scenario: Slash command
 
@@ -84,11 +111,11 @@ asset.
 
 ### Requirement: Images draw under the block, words elsewhere
 
-A block row SHALL draw its images under its text, in order, scaled to the column width and capped at
-420 DIP tall, reserving each image's aspect box before it loads. Images SHALL stay visible while the
-block is edited. Agenda, reference, and search rows SHALL show the alt text in brackets instead of the
-picture. Each drawn image SHALL be one accessible element with role Image named by its alt text, outside
-the Tab chain.
+A block row SHALL draw its images under its text, in order, capped at column width and 420 DIP
+tall, reserving its aspect box. The reference SHALL NOT appear in the text line at
+rest — the drawn image represents it — and click-to-caret SHALL account for the hidden reference.
+Images SHALL stay visible while editing. Agenda, reference, and search rows and board cards SHALL show
+the alt text in brackets. Each image SHALL be one accessible element, role Image, named by its alt.
 
 #### Scenario: A wide screenshot
 
@@ -105,6 +132,23 @@ the Tab chain.
 
 - **WHEN** an open scheduled task carries an image and appears in today's agenda
 - **THEN** the agenda row shows the alt text in brackets and no picture
+
+#### Scenario: The text line hides the reference
+
+- **WHEN** a block at rest reads `the error dialog ![dialog](asset:<hash>) from Tuesday`
+- **THEN** its text line reads "the error dialog from Tuesday" with the image drawn below, and clicking
+  "Tuesday" puts the caret on that word in the raw text
+
+#### Scenario: A block that is only an image
+
+- **WHEN** a block's text is a single image reference
+- **THEN** its text line is empty, the image draws below, and clicking the row still opens the editor on
+  the reference
+
+#### Scenario: A board card carrying an image
+
+- **WHEN** a block with an image is placed as a card on a board
+- **THEN** the card shows the alt text in brackets where the reference sits and no picture
 
 ### Requirement: Orphaned images are swept on startup
 
