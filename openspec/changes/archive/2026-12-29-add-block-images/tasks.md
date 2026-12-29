@@ -51,7 +51,7 @@
       wide image capped, text line hides the reference and click lands the caret, image-only block,
       editing beside the image, agenda and board-card placeholders, export/import round trip with the
       assets folder and a dangling reference counted. Update screenshots. Windows paste verified by
-      hand before release.
+      hand before release. Tracked in #100.
 
 ## 3. Specs and docs
 
@@ -63,7 +63,7 @@
       database, one-file invariant kept), README (images in What it does; Status no longer implies none),
       and `goal-and-requirements.md` (capability added; images leave the out-of-scope line).
 - [ ] 3.3 Gates: `make lint`, `make test`, `make qml-diagnostics`, `make livetest` (Wayland xcb path),
-      `make spec-coverage`, `openspec validate --all`.
+      `make spec-coverage`, `openspec validate --all`. Remaining checks tracked in #100.
 
 ## Size and labels
 
