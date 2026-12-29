@@ -51,11 +51,11 @@
       wide image capped, text line hides the reference and click lands the caret, image-only block,
       editing beside the image, agenda and board-card placeholders, export/import round trip with the
       assets folder and a dangling reference counted. Update screenshots. Windows paste verified by
-      hand before release.
+      hand before release. Tracked in #100.
 
 ## 3. Specs and docs
 
-- [ ] 3.1 Land the change under `openspec/changes/add-block-images/`; apply the deltas to `block-images`
+- [x] 3.1 Land the change under `openspec/changes/add-block-images/`; apply the deltas to `block-images`
       (new), `note-storage`, and `markdown-portability` on archive.
 - [x] 3.2 Update `lognotes-core/SPEC.md` (schema v9, `attach_image`, scanner rule, sweep),
       `lognotes-qt/SPEC.md` (paste/drop/picker, `/Image` in the slash menu and help, image column,
@@ -63,7 +63,7 @@
       database, one-file invariant kept), README (images in What it does; Status no longer implies none),
       and `goal-and-requirements.md` (capability added; images leave the out-of-scope line).
 - [ ] 3.3 Gates: `make lint`, `make test`, `make qml-diagnostics`, `make livetest` (Wayland xcb path),
-      `make spec-coverage`, `openspec validate --all`.
+      `make spec-coverage`, `openspec validate --all`. Remaining checks tracked in #100.
 
 ## Size and labels
 

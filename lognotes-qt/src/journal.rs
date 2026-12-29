@@ -5968,7 +5968,7 @@ mod tests {
         bytes
     }
 
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
     #[test]
     fn dropped_files_land_in_order_and_the_non_image_is_refused_by_name() {
         let dir = std::env::temp_dir().join(format!("lognotes-drop-{}", std::process::id()));
@@ -6016,7 +6016,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Covers add-block-images: block-images / Only bounded raster images are stored / A renamed file is refused
+    // Scenario: block-images / Only bounded raster images are stored / A renamed file is refused
     #[test]
     fn a_refused_paste_is_a_note_and_changes_nothing() {
         let mut store = session();
@@ -6043,7 +6043,7 @@ mod tests {
         assert_eq!(blocks[0].content, "keep me", "the block is unchanged");
     }
 
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A scheduled task with a screenshot
+    // Scenario: block-images / Images draw under the block, words elsewhere / A scheduled task with a screenshot
     #[test]
     fn agenda_and_reference_rows_show_the_alt_in_brackets() {
         let mut store = session();

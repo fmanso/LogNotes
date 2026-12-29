@@ -39,7 +39,7 @@ fn content_of(store: &Store, page: i64, block: i64) -> String {
         .content
 }
 
-// Covers add-block-images: block-images / Only bounded raster images are stored / The same screenshot twice
+// Scenario: block-images / Only bounded raster images are stored / The same screenshot twice
 #[test]
 fn attaching_inserts_the_reference_and_stores_the_bytes_once() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -87,8 +87,8 @@ fn attaching_inserts_the_reference_and_stores_the_bytes_once() {
     );
 }
 
-// Covers add-block-images: block-images / Only bounded raster images are stored / A renamed file is refused
-// Covers add-block-images: block-images / Only bounded raster images are stored / An oversized image is refused
+// Scenario: block-images / Only bounded raster images are stored / A renamed file is refused
+// Scenario: block-images / Only bounded raster images are stored / An oversized image is refused
 #[test]
 fn a_refusal_changes_nothing() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -127,7 +127,7 @@ fn a_refusal_changes_nothing() {
     assert!(store.block_images(block).expect("images").is_empty());
 }
 
-// Covers add-block-images: block-images / Orphaned images are swept on startup / The next launch sweeps
+// Scenario: block-images / Orphaned images are swept on startup / The next launch sweeps
 #[test]
 fn undo_removes_the_reference_and_the_bytes_wait_for_the_sweep() {
     let dir = temp("undo");
@@ -157,7 +157,7 @@ fn undo_removes_the_reference_and_the_bytes_wait_for_the_sweep() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: block-images / Orphaned images are swept on startup / Delete and undo in one session
+// Scenario: block-images / Orphaned images are swept on startup / Delete and undo in one session
 #[test]
 fn delete_and_undo_keeps_the_image_and_reopening_keeps_referenced_bytes() {
     let dir = temp("delete-undo");
@@ -183,7 +183,7 @@ fn delete_and_undo_keeps_the_image_and_reopening_keeps_referenced_bytes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
+// Scenario: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
 #[test]
 fn the_alt_text_is_searchable_and_the_hash_is_not() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -200,7 +200,7 @@ fn the_alt_text_is_searchable_and_the_hash_is_not() {
     assert!(found.blocks.is_empty(), "the hash is an address, not words");
 }
 
-// Covers add-block-images: block-images / An image is Markdown in the block text / Missing image
+// Scenario: block-images / An image is Markdown in the block text / Missing image
 #[test]
 fn a_dangling_reference_is_editable_and_reported_missing() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -246,7 +246,7 @@ fn derived_rows_follow_every_write_path() {
     assert_eq!(store.block_images(second).expect("images")[0].hash, hash);
 }
 
-// Covers add-block-images: note-storage / Schema v9 stores image assets in the database / Backup carries the images
+// Scenario: note-storage / Schema v9 stores image assets in the database / Backup carries the images
 #[test]
 fn the_backup_carries_the_images() {
     let dir = temp("backup");
@@ -264,8 +264,8 @@ fn the_backup_carries_the_images() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: markdown-portability / Export writes images in an assets folder / Export writes the assets folder
-// Covers add-block-images: markdown-portability / Export writes images in an assets folder / Export with a dangling reference
+// Scenario: markdown-portability / Export writes images in an assets folder / Export writes the assets folder
+// Scenario: markdown-portability / Export writes images in an assets folder / Export with a dangling reference
 #[test]
 fn export_writes_assets_and_counts_the_dangling() {
     let dir = temp("export");
@@ -298,7 +298,7 @@ fn export_writes_assets_and_counts_the_dangling() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: markdown-portability / Import reads images from an assets folder / Round trip restores the same images
+// Scenario: markdown-portability / Import reads images from an assets folder / Round trip restores the same images
 #[test]
 fn images_survive_the_round_trip() {
     let dir = temp("round-trip");
@@ -332,9 +332,9 @@ fn images_survive_the_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: markdown-portability / Import reads images from an assets folder / A Logseq folder with assets imports
-// Covers add-block-images: markdown-portability / Import reads images from an assets folder / A missing asset file is reported, not fatal
-// Covers add-block-images: markdown-portability / Import and export report what moved / Missing images are in the counts
+// Scenario: markdown-portability / Import reads images from an assets folder / A Logseq folder with assets imports
+// Scenario: markdown-portability / Import reads images from an assets folder / A missing asset file is reported, not fatal
+// Scenario: markdown-portability / Import and export report what moved / Missing images are in the counts
 #[test]
 fn import_reads_a_logseq_folder_and_counts_what_is_missing() {
     let dir = temp("logseq");
@@ -380,7 +380,7 @@ fn import_reads_a_logseq_folder_and_counts_what_is_missing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: markdown-portability / Import reads images from an assets folder / A missing asset file is reported, not fatal
+// Scenario: markdown-portability / Import reads images from an assets folder / A missing asset file is reported, not fatal
 #[test]
 fn import_refuses_an_asset_name_that_walks_out_of_assets() {
     let dir = temp("traversal");
@@ -428,7 +428,7 @@ fn attaching_nothing_records_no_undo_step() {
     assert!(store.page_blocks(page).expect("blocks").is_empty());
 }
 
-// Covers add-block-images: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
+// Scenario: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
 #[test]
 fn a_search_snippet_highlights_the_alt_and_never_cuts_a_reference() {
     use lognotes_core::markdown::{self, Ink};
@@ -485,7 +485,7 @@ fn a_search_snippet_highlights_the_alt_and_never_cuts_a_reference() {
     assert_eq!(&hit.snippet[matched.0..matched.1], "needleword");
 }
 
-// Covers add-block-images: note-storage / Schema v9 stores image assets in the database / The derived table follows the text
+// Scenario: note-storage / Schema v9 stores image assets in the database / The derived table follows the text
 #[test]
 fn editing_a_reference_to_another_hash_moves_the_derived_row() {
     let dir = temp("edit-hash");
@@ -526,7 +526,7 @@ fn editing_a_reference_to_another_hash_moves_the_derived_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Covers add-block-images: block-images / Only bounded raster images are stored / The same screenshot twice
+// Scenario: block-images / Only bounded raster images are stored / The same screenshot twice
 #[test]
 fn block_images_keep_text_order_and_duplicates() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -567,7 +567,7 @@ fn block_images_keep_text_order_and_duplicates() {
     );
 }
 
-// Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
+// Scenario: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
 #[test]
 fn attaching_with_live_content_writes_the_typing_and_the_image_as_one_step() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -600,7 +600,7 @@ fn attaching_with_live_content_writes_the_typing_and_the_image_as_one_step() {
     assert_eq!(content_of(&store, page, block), "stored");
 }
 
-// Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
+// Scenario: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
 #[test]
 fn inserting_a_block_with_images_is_one_undo_step() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -619,7 +619,7 @@ fn inserting_a_block_with_images_is_one_undo_step() {
     );
 }
 
-// Covers add-block-images: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
+// Scenario: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
 #[test]
 fn a_search_match_in_an_alt_flush_against_another_reference_highlights_exactly() {
     let mut store = Store::open_in_memory().expect("a store");

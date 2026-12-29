@@ -378,7 +378,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // Covers add-block-images: block-images / Orphaned images are swept on startup / The next launch sweeps
+    // Scenario: block-images / Orphaned images are swept on startup / The next launch sweeps
     // Scenario: note-storage / The materialisation cache is bounded / A file whose asset is gone is swept
     #[test]
     fn the_prune_removes_cache_files_whose_asset_is_gone_and_keeps_the_rest() {
