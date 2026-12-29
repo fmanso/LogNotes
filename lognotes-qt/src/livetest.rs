@@ -3002,7 +3002,7 @@ fn run_images(
     driver::settle();
     shot("34i-image-paste");
     let pasted = page_contents(root);
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
     check(
         "pasting a screenshot inserts the reference and draws the image",
         pasted
@@ -3027,7 +3027,7 @@ fn run_images(
             driver::accessible(&QString::from("blockImage"), 0, &QString::from("role"))
         ),
     );
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / Editing beside the image
+    // Scenario: block-images / Images draw under the block, words elsewhere / Editing beside the image
     check(
         "the image stays drawn while its block is being edited",
         driver::visible(&QString::from("blockImage"))
@@ -3056,7 +3056,7 @@ fn run_images(
     driver::set_clipboard_text(&QString::from("plain words"));
     driver::press_key(key::V, modifier::CTRL);
     driver::settle();
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Paste text is unchanged
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Paste text is unchanged
     check(
         "a text clipboard pastes the text and stores no image",
         page_contents(root).iter().any(|text| text == "plain words"),
@@ -3067,7 +3067,7 @@ fn run_images(
     driver::set_clipboard_image_and_text(&QString::from("from the browser"));
     driver::press_key(key::V, modifier::CTRL);
     driver::settle();
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Image and text on the clipboard paste the text
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Image and text on the clipboard paste the text
     check(
         "an image-plus-text clipboard pastes the text",
         page_contents(root)
@@ -3100,8 +3100,8 @@ fn run_images(
     driver::settle();
     shot("34j-image-drop");
     let dropped = page_contents(root);
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop a file on a block at rest
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop a file on a block at rest
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
     check(
         "dropping files appends the images in order and refuses the text file by name",
         dropped.iter().any(|text| {
@@ -3147,7 +3147,7 @@ fn run_images(
             size.split_once('x')?.0.parse::<f64>().ok()
         })
         .fold(0.0f64, f64::max);
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A wide screenshot
+    // Scenario: block-images / Images draw under the block, words elsewhere / A wide screenshot
     check(
         "a wide screenshot draws at the column width with its aspect kept",
         wide_size.is_some_and(|(width, height)| {
@@ -3163,7 +3163,7 @@ fn run_images(
         &QString::from(json!([0, "", paths]).to_string().as_str()),
     );
     driver::settle();
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Drop where no block is
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop where no block is
     check(
         "dropping on the heading changes nothing",
         page_contents(root) == dropped,
@@ -3204,7 +3204,7 @@ fn run_images(
     driver::settle();
     shot("34k-image-slash");
     let picked = page_contents(root);
-    // Covers add-block-images: block-images / Paste, drop, and the slash command insert an image / Slash command
+    // Scenario: block-images / Paste, drop, and the slash command insert an image / Slash command
     check(
         "/Image replaces the token with the reference",
         picked
@@ -3228,7 +3228,7 @@ fn run_images(
         &QString::from(json!([renamed.to_string_lossy()]).to_string().as_str()),
     );
     driver::settle();
-    // Covers add-block-images: block-images / Only bounded raster images are stored / A renamed file is refused
+    // Scenario: block-images / Only bounded raster images are stored / A renamed file is refused
     check(
         "a renamed file is refused by name and the token stays",
         note().contains("renamed.png") && page_contents(root).iter().any(|text| text == "/image"),
@@ -3248,7 +3248,7 @@ fn run_images(
     driver::press_key(key::V, modifier::CTRL);
     driver::settle();
     shot("34l-image-only-block");
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / A block that is only an image
+    // Scenario: block-images / Images draw under the block, words elsewhere / A block that is only an image
     check(
         "an image-only block draws its picture and keeps its reference editable",
         page_contents(root)
@@ -3278,7 +3278,7 @@ fn run_images(
     wait_until(|| page_contents(root).iter().any(|text| text.contains("gone")));
     wait_until(|| driver::visible(&QString::from("missingImage")));
     shot("34n-image-missing");
-    // Covers add-block-images: block-images / An image is Markdown in the block text / Missing image
+    // Scenario: block-images / An image is Markdown in the block text / Missing image
     check(
         "a dangling reference shows the missing note naming its alt",
         driver::visible(&QString::from("missingImage"))
@@ -3317,7 +3317,7 @@ fn run_images(
     driver::click_rendered_position(dialog_row, shown_tuesday as i32);
     driver::settle();
     let raw = driver::editor_text(dialog_row).to_string();
-    // Covers add-block-images: block-images / Images draw under the block, words elsewhere / The text line hides the reference
+    // Scenario: block-images / Images draw under the block, words elsewhere / The text line hides the reference
     check(
         "clicking a word after an omitted image puts the caret on that word",
         shown == "the dialog from Tuesday"
@@ -3344,7 +3344,7 @@ fn run_images(
     driver::settle();
     shot("34m-image-search-alt");
     let snippet = driver::named_text(&QString::from("summaryRow"), 0).to_string();
-    // Covers add-block-images: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
+    // Scenario: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
     check(
         "a search match in alt text is highlighted in the snippet",
         snippet.contains("background-color") && snippet.contains(">quixotic</span>"),
@@ -4335,8 +4335,8 @@ fn run_backup_export_import_and_restore(
     let asset_files = std::fs::read_dir(export_dir.join("assets"))
         .map(|entries| entries.filter_map(|entry| entry.ok()).count())
         .unwrap_or(0);
-    // Covers add-block-images: markdown-portability / Export writes images in an assets folder / Export writes the assets folder
-    // Covers add-block-images: markdown-portability / Import and export report what moved / Missing images are in the counts
+    // Scenario: markdown-portability / Export writes images in an assets folder / Export writes the assets folder
+    // Scenario: markdown-portability / Import and export report what moved / Missing images are in the counts
     check(
         "export writes the assets folder and counts images and the missing one",
         asset_files > 0 && note().contains("image") && note().contains("1 image missing"),
