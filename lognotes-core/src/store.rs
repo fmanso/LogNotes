@@ -9,6 +9,12 @@ use std::path::{Path, PathBuf};
 use chrono::{Datelike, Days, Local, NaiveDate, Utc};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
+use crate::ai::composite::{CompositeOp, CompositeOutcome, PageRef};
+use crate::ai::persistence::{
+    DedupInput, DedupRecord, DedupState, NewPendingRun, NewProposal, NewRunLog, PendingRunRow,
+    ProposalRow, RunLogRow, RunOutcome,
+};
+use crate::ai::registry::BadgeSource;
 use crate::ai::{MAX_DEPTH, MAX_NODES};
 use crate::asset::{self, Asset, BlockImage};
 use crate::board::{self, Board, CardBlock};
@@ -29,7 +35,7 @@ use crate::project::{
 };
 use crate::text::{extract_links, mentions_whole_words};
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 const SCHEMA: &str = r#"
 CREATE TABLE page (
@@ -294,10 +300,75 @@ END;
 INSERT INTO block_fts (block_fts) VALUES ('rebuild');
 "#;
 
+/// Schema v10: the shared AI persistence layer — run log, pending runs, proposals and hash-only
+/// dedup records. Note content and every existing table are untouched.
+const SCHEMA_V10: &str = r#"
+CREATE TABLE ai_run_log (
+  id                      INTEGER PRIMARY KEY,
+  feature                 TEXT NOT NULL,
+  period                  TEXT NOT NULL,
+  schedule_period         TEXT,
+  subject_id              INTEGER,
+  started_at              TEXT NOT NULL,
+  outcome                 TEXT NOT NULL
+                            CHECK (outcome IN ('success','failure','empty','refused','expired','purged')),
+  billed                  INTEGER NOT NULL CHECK (billed IN (0,1)),
+  complete                INTEGER CHECK (complete IN (0,1)),
+  sentence                TEXT NOT NULL DEFAULT '',
+  dropped                 INTEGER NOT NULL DEFAULT 0,
+  capped_output           INTEGER NOT NULL DEFAULT 0,
+  truncated_input_blocks  INTEGER NOT NULL DEFAULT 0,
+  truncated_input_days    INTEGER NOT NULL DEFAULT 0,
+  source_hash             TEXT,
+  output_hash             TEXT,
+  accepted_at             TEXT
+);
+CREATE INDEX ai_run_log_feature ON ai_run_log (feature, subject_id, started_at);
+CREATE INDEX ai_run_log_slot ON ai_run_log (feature, schedule_period, subject_id);
+CREATE INDEX ai_run_log_period ON ai_run_log (feature, period, subject_id, accepted_at);
+
+CREATE TABLE ai_pending_run (
+  id          INTEGER PRIMARY KEY,
+  run_id      INTEGER NOT NULL REFERENCES ai_run_log (id) ON DELETE CASCADE,
+  feature     TEXT NOT NULL,
+  period      TEXT NOT NULL,
+  subject_id  INTEGER,
+  payload     TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT NOT NULL
+);
+CREATE INDEX ai_pending_run_feature ON ai_pending_run (feature, expires_at);
+CREATE INDEX ai_pending_run_run ON ai_pending_run (run_id);
+
+CREATE TABLE ai_proposal (
+  id           INTEGER PRIMARY KEY,
+  feature      TEXT NOT NULL,
+  payload      TEXT NOT NULL,
+  fingerprint  TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL
+);
+CREATE INDEX ai_proposal_feature ON ai_proposal (feature, expires_at);
+
+CREATE TABLE ai_dedup (
+  feature        TEXT NOT NULL,
+  fingerprint    TEXT NOT NULL,
+  state          TEXT NOT NULL CHECK (state IN ('accepted','rejected','judged_leave')),
+  source_hash    TEXT NOT NULL,
+  title_hash     TEXT NOT NULL,
+  target_page_id INTEGER,
+  created_at     TEXT NOT NULL,
+  PRIMARY KEY (feature, fingerprint)
+);
+"#;
+
 /// One reversible mutation. `apply` performs an action and returns the action that undoes it, which is
 /// how undo and redo stay symmetric without a second, hand-written undo path per command.
 #[derive(Debug, Clone)]
 enum Action {
+    CreatePage {
+        page: PageRecord,
+    },
     SetContent {
         block_id: i64,
         content: String,
@@ -1513,6 +1584,7 @@ impl Store {
 
         // Quoted, so the query is a phrase and its punctuation cannot become syntax.
         let fts_query = format!("\"{}\"*", trimmed.replace('"', ""));
+        let excluded = generated_block_ids_on(&self.conn)?;
         let mut stmt = self.conn.prepare(
             "SELECT b.id, b.parent_id, b.order_key, b.content, b.marker, b.scheduled_date, b.collapsed,
                     p.name, p.journal_date
@@ -1521,11 +1593,10 @@ impl Store {
              JOIN page p ON p.id = b.page_id
              WHERE block_fts MATCH ?1
                AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)
-             ORDER BY bm25(block_fts)
-             LIMIT ?2",
+             ORDER BY bm25(block_fts)",
         )?;
-        let blocks = stmt
-            .query_map(params![fts_query.clone(), block_limit as i64], |row| {
+        let all_blocks = stmt
+            .query_map(params![fts_query], |row| {
                 let block = read_block_row(row, 0)?;
                 let (snippet, matched) = snippet(&block.content, &needle);
                 Ok(BlockHit {
@@ -1537,6 +1608,10 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let visible: Vec<&BlockHit> = all_blocks
+            .iter()
+            .filter(|hit| !excluded.contains(&hit.block.id))
+            .collect();
 
         // The caps decide what is shown, not what exists: an "all results (N)" count needs the latter.
         let total = {
@@ -1545,17 +1620,9 @@ impl Store {
                 params![needle],
                 |row| row.get(0),
             )?;
-            let block_total: i64 = self.conn.query_row(
-                "SELECT COUNT(*) FROM block_fts
-                 JOIN block b ON b.id = block_fts.rowid
-                 JOIN page p ON p.id = b.page_id
-                 WHERE block_fts MATCH ?1
-                   AND NOT EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)",
-                params![fts_query],
-                |row| row.get(0),
-            )?;
-            (page_total + block_total) as usize
+            (page_total.max(0) as usize) + visible.len()
         };
+        let blocks = visible.into_iter().take(block_limit).cloned().collect();
 
         Ok(SearchResults {
             pages,
@@ -2066,6 +2133,7 @@ impl Store {
             ensure_date(since)?;
         }
 
+        self.check_generated_section_headings(page.id)?;
         let blocks = self.page_blocks_all(page.id)?;
         let digest_roots: Vec<&BlockRow> = blocks
             .iter()
@@ -2073,11 +2141,6 @@ impl Store {
                 block.parent_id.is_none() && block.content.trim() == project::DIGEST_HEADING
             })
             .collect();
-        if digest_roots.len() > 1 {
-            return Err(Error::InvalidConsolidation(
-                "the project page has more than one agent digest section".to_string(),
-            ));
-        }
         let digest_root = digest_roots.first().copied();
         let digest_blocks = digest_root
             .map(|root| descendants_of(&blocks, root.id))
@@ -2091,16 +2154,14 @@ impl Store {
                     .starts_with(project::LAST_CONSOLIDATED_PREFIX)
             })
             .and_then(|block| project::first_date_link(&block.content));
-        let digest_ids: HashSet<i64> = digest_root
-            .map(|root| {
-                std::iter::once(root.id)
-                    .chain(digest_blocks.iter().map(|block| block.id))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut generated_ids = generated_block_ids_on(&self.conn)?;
+        if let Some(root) = digest_root {
+            generated_ids.insert(root.id);
+            generated_ids.extend(digest_blocks.iter().map(|block| block.id));
+        }
         let human_notes = blocks
             .iter()
-            .filter(|block| !digest_ids.contains(&block.id))
+            .filter(|block| !generated_ids.contains(&block.id))
             .map(block_ref)
             .collect();
 
@@ -2167,6 +2228,7 @@ impl Store {
                 "a project cannot be a board".to_string(),
             ));
         }
+        self.check_generated_section_headings(page.id)?;
 
         let through_date = ensure_date(&request.through)?;
         let today = Local::now().date_naive();
@@ -2436,7 +2498,7 @@ impl Store {
                 let Some(root) = blocks.iter().find(|block| block.id == root_id) else {
                     continue;
                 };
-                if project::is_agent_root(&root.content) {
+                if project::is_generated_block_root(&root.content) {
                     continue;
                 }
                 // A descendant reference under a reference root is already in that root's subtree.
@@ -2538,7 +2600,7 @@ impl Store {
             let Some(root) = blocks.iter().find(|block| block.id == root_id) else {
                 continue;
             };
-            if project::is_agent_root(&root.content) {
+            if project::is_generated_block_root(&root.content) {
                 continue;
             }
             tasks.push(TaskRef {
@@ -2717,6 +2779,219 @@ impl Store {
         self.exec(Action::Delete { block_id })
     }
 
+    /// One transaction and one undo group: page creation, inserts, deletes, content updates and
+    /// marker/schedule changes. A failure anywhere rolls the whole transaction back. Undo restores
+    /// prior content byte-identical; redo reapplies the group. It covers note content only, not AI
+    /// inbox/dedup/run-log state.
+    pub fn apply_composite(&mut self, ops: &[CompositeOp]) -> Result<CompositeOutcome> {
+        let tx = self.conn.transaction()?;
+        let mut inverses: Vec<Action> = Vec::new();
+        let mut outcome = CompositeOutcome::default();
+
+        for op in ops {
+            match op {
+                CompositeOp::CreatePage { name } => {
+                    let id = create_named_page_on(&tx, name, &mut inverses)?;
+                    outcome.pages.push((name.clone(), id));
+                }
+                CompositeOp::EnsureJournalPage { date } => {
+                    let (id, _) = ensure_composite_journal_page(&tx, date, &mut inverses)?;
+                    outcome.pages.push((date.clone(), id));
+                }
+                CompositeOp::Insert {
+                    page,
+                    parent_id,
+                    after,
+                    content,
+                    marker,
+                    scheduled_date,
+                } => {
+                    let (page_id, label) = match page {
+                        PageRef::Existing(id) => {
+                            page_record(&tx, *id)?;
+                            (*id, id.to_string())
+                        }
+                        PageRef::Named(name) => {
+                            let (id, _) = ensure_composite_named_page(&tx, name, &mut inverses)?;
+                            (id, name.clone())
+                        }
+                        PageRef::Journal(date) => {
+                            let (id, _) = ensure_composite_journal_page(&tx, date, &mut inverses)?;
+                            (id, date.clone())
+                        }
+                    };
+                    outcome.pages.push((label, page_id));
+                    if content.trim().is_empty() {
+                        return Err(Error::BadTree("a block has no text".to_string()));
+                    }
+                    if let Some(date) = scheduled_date {
+                        ensure_date(date)?;
+                    }
+                    let (resolved_parent, order_key) = match after {
+                        Some(anchor_id) => {
+                            let anchor = block_record(&tx, *anchor_id)?;
+                            if anchor.page_id != page_id {
+                                return Err(Error::NotFound(*anchor_id));
+                            }
+                            if let Some(parent) = parent_id
+                                && Some(*parent) != anchor.parent_id
+                            {
+                                return Err(Error::InvalidPosition {
+                                    prev: None,
+                                    next: None,
+                                });
+                            }
+                            let next = next_sibling_key_on(
+                                &tx,
+                                page_id,
+                                anchor.parent_id,
+                                &anchor.order_key,
+                            )?;
+                            let key = key_between(Some(&anchor.order_key), next.as_deref())?;
+                            (anchor.parent_id, key)
+                        }
+                        None => {
+                            if let Some(parent) = parent_id {
+                                let parent_record = block_record(&tx, *parent)?;
+                                if parent_record.page_id != page_id {
+                                    return Err(Error::NotFound(*parent));
+                                }
+                            }
+                            let last = match parent_id {
+                                Some(parent) => last_child_key(&tx, *parent)?,
+                                None => last_top_key(&tx, page_id)?,
+                            };
+                            let key = key_between(last.as_deref(), None)?;
+                            (*parent_id, key)
+                        }
+                    };
+                    let id = next_block_id_on(&tx)?;
+                    let now = now();
+                    let record = BlockRecord {
+                        id,
+                        page_id,
+                        parent_id: resolved_parent,
+                        order_key,
+                        content: content.clone(),
+                        marker: *marker,
+                        scheduled_date: scheduled_date.clone(),
+                        collapsed: false,
+                        created_at: now.clone(),
+                        updated_at: now,
+                    };
+                    inverses.push(apply_action(&tx, &Action::Insert { record })?);
+                    outcome.inserted.push(id);
+                }
+                CompositeOp::DeleteBlock { block_id } => {
+                    inverses.push(apply_action(
+                        &tx,
+                        &Action::Delete {
+                            block_id: *block_id,
+                        },
+                    )?);
+                }
+                CompositeOp::SetContent { block_id, content } => {
+                    inverses.push(apply_action(
+                        &tx,
+                        &Action::SetContent {
+                            block_id: *block_id,
+                            content: content.clone(),
+                        },
+                    )?);
+                }
+                CompositeOp::SetMarker { block_id, marker } => {
+                    inverses.push(apply_action(
+                        &tx,
+                        &Action::SetMarker {
+                            block_id: *block_id,
+                            marker: *marker,
+                        },
+                    )?);
+                    if marker.is_none() {
+                        inverses.push(apply_action(
+                            &tx,
+                            &Action::SetScheduled {
+                                block_id: *block_id,
+                                date: None,
+                            },
+                        )?);
+                    }
+                }
+                CompositeOp::SetScheduled { block_id, date } => {
+                    if let Some(date) = date {
+                        ensure_date(date)?;
+                    }
+                    let record = block_record(&tx, *block_id)?;
+                    inverses.push(apply_action(
+                        &tx,
+                        &Action::SetScheduled {
+                            block_id: *block_id,
+                            date: date.clone(),
+                        },
+                    )?);
+                    if date.is_some() && record.marker.is_none() {
+                        inverses.push(apply_action(
+                            &tx,
+                            &Action::SetMarker {
+                                block_id: *block_id,
+                                marker: Some(Marker::first()),
+                            },
+                        )?);
+                    }
+                }
+            }
+        }
+
+        tx.commit()?;
+        inverses.reverse();
+        self.undo.push(Action::Composite(inverses));
+        self.redo.clear();
+        Ok(outcome)
+    }
+
+    /// Return the existing top-level block for `heading` on a page, or `None`, refusing with a
+    /// sentence naming the page and heading when the page carries two or more of them. Features call
+    /// this before reading or replacing their previous generated section.
+    pub fn unique_generated_section(&self, page_id: i64, heading: &str) -> Result<Option<i64>> {
+        let page = page_record(&self.conn, page_id)?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, content FROM block
+             WHERE page_id = ?1 AND parent_id IS NULL
+             ORDER BY order_key",
+        )?;
+        let rows = stmt
+            .query_map([page_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut ids = Vec::new();
+        for (id, content) in rows {
+            if project::is_generated_section(&content) && content.trim() == heading {
+                ids.push(id);
+            }
+        }
+        if ids.len() > 1 {
+            return Err(Error::InvalidConsolidation(format!(
+                "the page «{}» has more than one {} section",
+                page.name, heading
+            )));
+        }
+        Ok(ids.first().copied())
+    }
+
+    /// Run [`Store::unique_generated_section`] for every AI-owned heading on the page.
+    pub fn check_generated_section_headings(&self, page_id: i64) -> Result<()> {
+        for heading in project::GENERATED_SECTION_HEADINGS {
+            self.unique_generated_section(page_id, heading)?;
+        }
+        Ok(())
+    }
+
+    /// Every block inside a generated root or generated section subtree on any page.
+    pub fn generated_block_ids(&self) -> Result<HashSet<i64>> {
+        generated_block_ids_on(&self.conn)
+    }
+
     /// Persist whether a block's children are folded. This is view state, like a star or a visit: it
     /// stays outside the undo history, so undo never unfolds something the user folded.
     pub fn set_collapsed(&mut self, block_id: i64, collapsed: bool) -> Result<()> {
@@ -2728,6 +3003,430 @@ impl Store {
             return Err(Error::NotFound(block_id));
         }
         Ok(())
+    }
+
+    // ----- AI persistence ----------------------------------------------------------------------
+
+    pub fn record_ai_run(&mut self, input: &NewRunLog<'_>) -> Result<i64> {
+        let started_at = input.started_at.map(str::to_string).unwrap_or_else(now);
+        self.conn.execute(
+            "INSERT INTO ai_run_log
+               (feature, period, schedule_period, subject_id, started_at, outcome, billed, complete,
+                sentence, dropped, capped_output, truncated_input_blocks, truncated_input_days,
+                source_hash, output_hash, accepted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL)",
+            params![
+                input.feature,
+                input.period,
+                input.schedule_period,
+                input.subject_id,
+                started_at,
+                input.outcome.as_str(),
+                i64::from(input.billed),
+                input.sentence,
+                input.dropped as i64,
+                input.capped_output as i64,
+                input.truncated_input_blocks as i64,
+                input.truncated_input_days as i64,
+                input.source_hash,
+                input.output_hash,
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Record a pre-send refusal: zero provider calls, not billed, no output and no counters. Used
+    /// after the pre-provider checks (duplicate AI-owned heading, over-budget scope, invalid scope).
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_ai_refusal(
+        &mut self,
+        feature: &str,
+        period: &str,
+        schedule_period: Option<&str>,
+        subject_id: Option<i64>,
+        started_at: Option<&str>,
+        sentence: &str,
+        source_hash: Option<&str>,
+    ) -> Result<i64> {
+        self.record_ai_run(&NewRunLog {
+            feature,
+            period,
+            schedule_period,
+            subject_id,
+            started_at,
+            outcome: RunOutcome::Refused,
+            billed: false,
+            sentence,
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash,
+            output_hash: None,
+        })
+    }
+
+    pub fn ai_run_log(&self) -> Result<Vec<RunLogRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, feature, period, schedule_period, subject_id, started_at, outcome, billed,
+                    complete, sentence, dropped, capped_output, truncated_input_blocks,
+                    truncated_input_days, source_hash, output_hash, accepted_at
+             FROM ai_run_log
+             ORDER BY started_at, id",
+        )?;
+        let rows = stmt
+            .query_map([], read_ai_run_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn create_ai_pending_run(&mut self, input: &NewPendingRun<'_>) -> Result<i64> {
+        let created_at = input.created_at.map(str::to_string).unwrap_or_else(now);
+        let expires_at = match input.expires_at {
+            Some(value) => value.to_string(),
+            None => add_days_rfc3339(
+                &created_at,
+                crate::ai::persistence::PENDING_RUN_DEFAULT_DAYS,
+            ),
+        };
+        self.conn.execute(
+            "INSERT INTO ai_pending_run
+               (run_id, feature, period, subject_id, payload, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                input.run_id,
+                input.feature,
+                input.period,
+                input.subject_id,
+                input.payload,
+                created_at,
+                expires_at
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn ai_pending_runs(&self) -> Result<Vec<PendingRunRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, run_id, feature, period, subject_id, payload, created_at, expires_at
+             FROM ai_pending_run
+             ORDER BY created_at, id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(PendingRunRow {
+                    id: row.get(0)?,
+                    run_id: row.get(1)?,
+                    feature: row.get(2)?,
+                    period: row.get(3)?,
+                    subject_id: row.get(4)?,
+                    payload: row.get(5)?,
+                    created_at: row.get(6)?,
+                    expires_at: row.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn ai_pending_run(&self, id: i64) -> Result<Option<PendingRunRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, run_id, feature, period, subject_id, payload, created_at, expires_at
+                 FROM ai_pending_run WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(PendingRunRow {
+                        id: row.get(0)?,
+                        run_id: row.get(1)?,
+                        feature: row.get(2)?,
+                        period: row.get(3)?,
+                        subject_id: row.get(4)?,
+                        payload: row.get(5)?,
+                        created_at: row.get(6)?,
+                        expires_at: row.get(7)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn ai_pending_runs_unexpired(&self, at: &str) -> Result<Vec<PendingRunRow>> {
+        Ok(self
+            .ai_pending_runs()?
+            .into_iter()
+            .filter(|row| row.expires_at.as_str() > at)
+            .collect())
+    }
+
+    pub fn create_ai_proposal(&mut self, input: &NewProposal<'_>) -> Result<i64> {
+        let created_at = input.created_at.map(str::to_string).unwrap_or_else(now);
+        let expires_at = match input.expires_at {
+            Some(value) => value.to_string(),
+            None => add_days_rfc3339(&created_at, crate::ai::persistence::PROPOSAL_DEFAULT_DAYS),
+        };
+        self.conn.execute(
+            "INSERT INTO ai_proposal (feature, payload, fingerprint, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                input.feature,
+                input.payload,
+                input.fingerprint,
+                created_at,
+                expires_at
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn ai_proposals(&self) -> Result<Vec<ProposalRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, feature, payload, fingerprint, created_at, expires_at
+             FROM ai_proposal ORDER BY created_at, id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(ProposalRow {
+                    id: row.get(0)?,
+                    feature: row.get(1)?,
+                    payload: row.get(2)?,
+                    fingerprint: row.get(3)?,
+                    created_at: row.get(4)?,
+                    expires_at: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn ai_proposals_unexpired(&self, at: &str) -> Result<Vec<ProposalRow>> {
+        Ok(self
+            .ai_proposals()?
+            .into_iter()
+            .filter(|row| row.expires_at.as_str() > at)
+            .collect())
+    }
+
+    /// Decide a pending proposal: delete its payload row and write the hash-only dedup record in the
+    /// same transaction. The producing run-log row is not touched.
+    pub fn decide_ai_proposal(
+        &mut self,
+        id: i64,
+        state: DedupState,
+        source_hash: &str,
+        title_hash: &str,
+        target_page_id: Option<i64>,
+    ) -> Result<DedupRecord> {
+        let proposal = self
+            .ai_proposals()?
+            .into_iter()
+            .find(|proposal| proposal.id == id)
+            .ok_or(Error::NotFound(id))?;
+        let created_at = now();
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO ai_dedup
+               (feature, fingerprint, state, source_hash, title_hash, target_page_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (feature, fingerprint) DO UPDATE SET
+               state = excluded.state,
+               source_hash = excluded.source_hash,
+               title_hash = excluded.title_hash,
+               target_page_id = excluded.target_page_id,
+               created_at = excluded.created_at",
+            params![
+                proposal.feature,
+                proposal.fingerprint,
+                state.as_str(),
+                source_hash,
+                title_hash,
+                target_page_id,
+                created_at
+            ],
+        )?;
+        tx.execute("DELETE FROM ai_proposal WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(DedupRecord {
+            feature: proposal.feature,
+            state,
+            fingerprint: proposal.fingerprint,
+            source_hash: source_hash.to_string(),
+            title_hash: title_hash.to_string(),
+            target_page_id,
+            created_at,
+        })
+    }
+
+    pub fn write_ai_dedup(&mut self, input: &DedupInput<'_>) -> Result<()> {
+        let created_at = now();
+        self.conn.execute(
+            "INSERT INTO ai_dedup
+               (feature, fingerprint, state, source_hash, title_hash, target_page_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (feature, fingerprint) DO UPDATE SET
+               state = excluded.state,
+               source_hash = excluded.source_hash,
+               title_hash = excluded.title_hash,
+               target_page_id = excluded.target_page_id,
+               created_at = excluded.created_at",
+            params![
+                input.feature,
+                input.fingerprint,
+                input.state.as_str(),
+                input.source_hash,
+                input.title_hash,
+                input.target_page_id,
+                created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn ai_dedup_records(&self) -> Result<Vec<DedupRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT feature, state, fingerprint, source_hash, title_hash, target_page_id, created_at
+             FROM ai_dedup ORDER BY feature, fingerprint",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                let state: String = row.get(1)?;
+                Ok(DedupRecord {
+                    feature: row.get(0)?,
+                    state: DedupState::parse(&state).unwrap_or(DedupState::Rejected),
+                    fingerprint: row.get(2)?,
+                    source_hash: row.get(3)?,
+                    title_hash: row.get(4)?,
+                    target_page_id: row.get(5)?,
+                    created_at: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Accept a pending run: set `accepted_at`, the post-edit `output_hash` and `complete` on the
+    /// producing run's own row, then delete the payload. `source_hash` and `outcome` are unchanged.
+    pub fn accept_ai_pending_run(
+        &mut self,
+        id: i64,
+        accepted_at: &str,
+        output_hash: &str,
+        complete: bool,
+    ) -> Result<()> {
+        let pending = self.ai_pending_run(id)?.ok_or(Error::NotFound(id))?;
+        let tx = self.conn.transaction()?;
+        let (dropped, capped): (i64, i64) = tx
+            .query_row(
+                "SELECT dropped, capped_output FROM ai_run_log WHERE id = ?1",
+                [pending.run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound(pending.run_id))?;
+        let complete = complete && dropped == 0 && capped == 0;
+        tx.execute(
+            "UPDATE ai_run_log
+             SET accepted_at = ?2, output_hash = ?3, complete = ?4
+             WHERE id = ?1",
+            params![
+                pending.run_id,
+                accepted_at,
+                output_hash,
+                i64::from(complete)
+            ],
+        )?;
+        tx.execute("DELETE FROM ai_pending_run WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Reject/dismiss a pending run: delete the payload, leave the run row at `success` with
+    /// `accepted_at` and `complete` null. The period and slot stay satisfied.
+    pub fn discard_ai_pending_run(&mut self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM ai_pending_run WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Expire pending runs and proposals at `at`: pending runs transition their linked unaccepted
+    /// `success` row to `expired`; proposals are deleted and their producing outcomes stay `success`.
+    pub fn expire_ai_pending(&mut self, at: &str) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let expired_runs: Vec<(i64, i64)> = {
+            let mut stmt =
+                tx.prepare("SELECT id, run_id FROM ai_pending_run WHERE expires_at <= ?1")?;
+            let rows = stmt
+                .query_map([at], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for (pending_id, run_id) in &expired_runs {
+            tx.execute(
+                "UPDATE ai_run_log SET outcome = 'expired'
+                 WHERE id = ?1 AND outcome = 'success' AND accepted_at IS NULL",
+                [run_id],
+            )?;
+            tx.execute("DELETE FROM ai_pending_run WHERE id = ?1", [pending_id])?;
+        }
+        tx.execute("DELETE FROM ai_proposal WHERE expires_at <= ?1", [at])?;
+        tx.commit()?;
+        Ok(expired_runs.len())
+    }
+
+    /// Purge pending payloads for one feature or all features (master switch off). Linked
+    /// unaccepted `success` rows transition to `purged`; proposals are deleted; dedup and history
+    /// survive.
+    pub fn purge_ai_pending(&mut self, feature: Option<&str>) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let pending_runs: Vec<(i64, i64)> = match feature {
+            Some(feature) => {
+                let mut stmt =
+                    tx.prepare("SELECT id, run_id FROM ai_pending_run WHERE feature = ?1")?;
+                stmt.query_map([feature], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            }
+            None => {
+                let mut stmt = tx.prepare("SELECT id, run_id FROM ai_pending_run")?;
+                stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            }
+        };
+        for (pending_id, run_id) in &pending_runs {
+            tx.execute(
+                "UPDATE ai_run_log SET outcome = 'purged'
+                 WHERE id = ?1 AND outcome = 'success' AND accepted_at IS NULL",
+                [run_id],
+            )?;
+            tx.execute("DELETE FROM ai_pending_run WHERE id = ?1", [pending_id])?;
+        }
+        let removed_proposals = match feature {
+            Some(feature) => tx.execute("DELETE FROM ai_proposal WHERE feature = ?1", [feature])?,
+            None => tx.execute("DELETE FROM ai_proposal", [])?,
+        };
+        tx.commit()?;
+        Ok(pending_runs.len() + removed_proposals)
+    }
+
+    /// The derived badge count from the feature's single declared source, counting only unexpired
+    /// rows and never summing sources.
+    pub fn ai_badge_count(&self, feature: &str, at: &str) -> Result<usize> {
+        let Some(descriptor) = crate::ai::registry::feature_by_id(feature) else {
+            return Ok(0);
+        };
+        match descriptor.badge_source {
+            BadgeSource::PendingRun => Ok(self
+                .ai_pending_runs()?
+                .into_iter()
+                .filter(|row| row.feature == feature && row.expires_at.as_str() > at)
+                .count()),
+            BadgeSource::Proposals => Ok(self
+                .ai_proposals()?
+                .into_iter()
+                .filter(|row| row.feature == feature && row.expires_at.as_str() > at)
+                .count()),
+            BadgeSource::None => Ok(0),
+        }
     }
 
     // ----- history -----------------------------------------------------------------------------
@@ -2838,6 +3537,186 @@ impl Store {
             )
             .optional()?)
     }
+}
+
+fn read_ai_run_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunLogRow> {
+    let outcome: String = row.get(6)?;
+    let complete: Option<i64> = row.get(8)?;
+    Ok(RunLogRow {
+        id: row.get(0)?,
+        feature: row.get(1)?,
+        period: row.get(2)?,
+        schedule_period: row.get(3)?,
+        subject_id: row.get(4)?,
+        started_at: row.get(5)?,
+        outcome: RunOutcome::parse(&outcome).unwrap_or(RunOutcome::Failure),
+        billed: row.get::<_, i64>(7)? != 0,
+        complete: complete.map(|value| value != 0),
+        sentence: row.get(9)?,
+        dropped: row.get::<_, i64>(10)?.max(0) as usize,
+        capped_output: row.get::<_, i64>(11)?.max(0) as usize,
+        truncated_input_blocks: row.get::<_, i64>(12)?.max(0) as usize,
+        truncated_input_days: row.get::<_, i64>(13)?.max(0) as usize,
+        source_hash: row.get(14)?,
+        output_hash: row.get(15)?,
+        accepted_at: row.get(16)?,
+    })
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "fallback timestamp when a stored timestamp is malformed"
+)]
+fn add_days_rfc3339(base: &str, days: i64) -> String {
+    let parsed = chrono::DateTime::parse_from_rfc3339(base)
+        .map(|stamp| stamp.with_timezone(&Utc))
+        .unwrap_or_else(|_| Utc::now());
+    (parsed + chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn next_page_id_on(conn: &Connection) -> Result<i64> {
+    Ok(
+        conn.query_row("SELECT IFNULL(MAX(id), 0) + 1 FROM page", [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
+fn insert_created_page_on(
+    conn: &Connection,
+    record: &PageRecord,
+    inverses: &mut Vec<Action>,
+) -> Result<()> {
+    inverses.push(apply_action(
+        conn,
+        &Action::CreatePage {
+            page: record.clone(),
+        },
+    )?);
+    Ok(())
+}
+
+fn create_named_page_on(conn: &Connection, name: &str, inverses: &mut Vec<Action>) -> Result<i64> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(Error::BadPageName);
+    }
+    if is_date_name(trimmed) {
+        return Err(Error::BadPageName);
+    }
+    let key = page_key(trimmed);
+    if conn
+        .query_row("SELECT id FROM page WHERE name_key = ?1", [&key], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()?
+        .is_some()
+    {
+        return Err(Error::PageExists(trimmed.to_string()));
+    }
+    let id = next_page_id_on(conn)?;
+    let now = now();
+    let record = PageRecord {
+        id,
+        name: trimmed.to_string(),
+        name_key: key,
+        kind: PageKind::Page,
+        journal_date: None,
+        favourite: false,
+        visit_order: None,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    insert_created_page_on(conn, &record, inverses)?;
+    Ok(id)
+}
+
+fn ensure_composite_named_page(
+    conn: &Connection,
+    name: &str,
+    inverses: &mut Vec<Action>,
+) -> Result<(i64, bool)> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(Error::BadPageName);
+    }
+    if is_date_name(trimmed) {
+        return ensure_composite_journal_page(conn, trimmed, inverses);
+    }
+    let key = page_key(trimmed);
+    if let Some(id) = conn
+        .query_row("SELECT id FROM page WHERE name_key = ?1", [&key], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()?
+    {
+        return Ok((id, false));
+    }
+    let id = next_page_id_on(conn)?;
+    let now = now();
+    let record = PageRecord {
+        id,
+        name: trimmed.to_string(),
+        name_key: key,
+        kind: PageKind::Page,
+        journal_date: None,
+        favourite: false,
+        visit_order: None,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    insert_created_page_on(conn, &record, inverses)?;
+    Ok((id, true))
+}
+
+fn ensure_composite_journal_page(
+    conn: &Connection,
+    date: &str,
+    inverses: &mut Vec<Action>,
+) -> Result<(i64, bool)> {
+    ensure_date(date)?;
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM page WHERE journal_date = ?1",
+            [date],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+    {
+        return Ok((id, false));
+    }
+    let id = next_page_id_on(conn)?;
+    let now = now();
+    let record = PageRecord {
+        id,
+        name: date.to_string(),
+        name_key: date.to_string(),
+        kind: PageKind::Journal,
+        journal_date: Some(date.to_string()),
+        favourite: false,
+        visit_order: None,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    insert_created_page_on(conn, &record, inverses)?;
+    Ok((id, true))
+}
+
+fn next_sibling_key_on(
+    conn: &Connection,
+    page_id: i64,
+    parent_id: Option<i64>,
+    current: &str,
+) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT order_key FROM block
+             WHERE page_id = ?1 AND parent_id IS ?2 AND order_key > ?3
+             ORDER BY order_key LIMIT 1",
+            params![page_id, parent_id, current],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 fn next_block_id_on(conn: &Connection) -> Result<i64> {
@@ -3205,6 +4084,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         (7, SCHEMA_V7),
         (8, SCHEMA_V8),
         (9, SCHEMA_V9),
+        (10, SCHEMA_V10),
     ] {
         if version < target {
             let step = conn.unchecked_transaction()?;
@@ -3250,6 +4130,32 @@ fn backfill_search_text(conn: &Connection) -> Result<()> {
 
 fn apply_action(conn: &Connection, action: &Action) -> Result<Action> {
     match action {
+        Action::CreatePage { page } => {
+            conn.execute(
+                "INSERT INTO page
+                   (id, name, name_key, kind, journal_date, favourite, visit_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    page.id,
+                    page.name,
+                    page.name_key,
+                    match page.kind {
+                        PageKind::Journal => "journal",
+                        PageKind::Page => "page",
+                    },
+                    page.journal_date,
+                    page.favourite,
+                    page.visit_order,
+                    page.created_at,
+                    page.updated_at
+                ],
+            )?;
+            Ok(Action::DeletePage {
+                page: page.clone(),
+                blocks: Vec::new(),
+                capture: BoardCapture::default(),
+            })
+        }
         Action::SetContent { block_id, content } => {
             let old: String = conn
                 .query_row(
@@ -3679,6 +4585,44 @@ fn subtree(conn: &Connection, root: i64) -> Result<Vec<BlockRecord>> {
         pending.extend(children);
     }
     Ok(out)
+}
+
+/// Every block inside a generated root or generated section subtree on any page. A generated section
+/// is its heading block plus descendants only; the next top-level sibling stays human content.
+fn generated_block_ids_on(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut stmt = conn.prepare("SELECT id, parent_id, content FROM block")?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut roots: Vec<i64> = Vec::new();
+    for (id, parent_id, content) in rows {
+        match parent_id {
+            Some(parent) => children.entry(parent).or_default().push(id),
+            None => {
+                if project::is_generated_block_root(&content) {
+                    roots.push(id);
+                }
+            }
+        }
+    }
+    let mut excluded = HashSet::new();
+    let mut stack = roots;
+    while let Some(id) = stack.pop() {
+        if !excluded.insert(id) {
+            continue;
+        }
+        if let Some(descendants) = children.get(&id) {
+            stack.extend(descendants.iter().copied());
+        }
+    }
+    Ok(excluded)
 }
 
 fn block_ref(block: &BlockRow) -> BlockRef {

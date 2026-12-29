@@ -779,6 +779,8 @@ ApplicationWindow {
         families.sort((a, b) => a.localeCompare(b))
         root.fontFamilies = families
         blockWeb.registerBridge(journal)
+        root.refreshAiState()
+        root.syncAiSheet()
         journal.start()
     }
 
@@ -896,6 +898,14 @@ ApplicationWindow {
 
         function onDump_stateChanged() {
             dumpDialog.sync()
+        }
+
+        function onAi_stateChanged() {
+            root.refreshAiState()
+        }
+
+        function onAi_sheetChanged() {
+            root.syncAiSheet()
         }
 
         function onRevisionChanged() {
@@ -1031,7 +1041,8 @@ ApplicationWindow {
     }
 
     function modalDialogOpen() {
-        return shortcutsHelpDialog.opened || dumpDialog.opened || fontDialog.opened
+        return shortcutsHelpDialog.opened || dumpDialog.opened || aiReviewDialog.opened
+               || aiPendingChooser.opened || fontDialog.opened
                || renamePageDialog.opened || deletePageDialog.opened || newBoardDialog.opened
                || importModeChooser.opened || confirmRestore.opened || confirmReplace.opened
                || blockPicker.opened || datePopup.opened || pageMenu.opened
@@ -1040,7 +1051,7 @@ ApplicationWindow {
     function fieldFocused() {
         return searchField.activeFocus || renamePageDialog.fieldFocused
                || newBoardDialog.fieldFocused || blockPicker.fieldFocused
-               || fontDialog.fieldFocused || dumpDialog.fieldFocused
+               || fontDialog.fieldFocused || dumpDialog.fieldFocused || aiReviewDialog.fieldFocused
     }
 
     // The block a shortcut can act on without an editor: the live editing row, else the row
@@ -1459,6 +1470,123 @@ ApplicationWindow {
     property var dumpState: ({ ready: false, hint: "", pending: false, sheet: null,
                                     applying: false, error: "", raw: "" })
 
+    // The one AI state JSON the sub-view, strip and chooser render from.
+    property var aiState: ({ enabled: true, language: "auto", confirm_before_send: true,
+                             pending_runs: [], pending_total: 0, features: [],
+                             provider: { status: "missing", path: "", error: "", host: "",
+                                         model: "", session_configured: false },
+                             test: { state: "idle", message: "" } })
+    property var aiSheet: ({ active: false })
+    property var aiSheetReturnItem: null
+
+    function refreshAiState() {
+        let parsed = null
+        try {
+            parsed = JSON.parse(journal.ai_state)
+        } catch (error) {
+            parsed = null
+        }
+        if (parsed === null || typeof parsed !== "object") {
+            parsed = { enabled: true, language: "auto", confirm_before_send: true,
+                       pending_runs: [], pending_total: 0, features: [],
+                       provider: { status: "missing", path: "", error: "", host: "",
+                                   model: "", session_configured: false },
+                       test: { state: "idle", message: "" } }
+        }
+        root.aiState = parsed
+    }
+
+    function syncAiSheet() {
+        let sheet = { active: false }
+        try {
+            sheet = JSON.parse(journal.ai_sheet)
+        } catch (error) {
+            sheet = { active: false }
+        }
+        if (sheet === null || typeof sheet !== "object") {
+            sheet = { active: false }
+        }
+        root.aiSheet = sheet
+        if (sheet.active) {
+            if (sheet.body === "tree") {
+                aiFixtureTree.setLines(sheet.lines || [])
+            } else {
+                aiFixtureTree.setLines([])
+            }
+            if (!aiReviewDialog.opened) {
+                if (root.aiSheetReturnItem === null) {
+                    root.aiSheetReturnItem = root.activeFocusItem
+                }
+                aiReviewDialog.open()
+            }
+            aiSheetFocus.restart()
+        } else {
+            if (aiReviewDialog.opened) {
+                aiReviewDialog.close()
+            }
+            if (root.aiSheetReturnItem !== null) {
+                const returnItem = root.aiSheetReturnItem
+                root.aiSheetReturnItem = null
+                Qt.callLater(function () {
+                    if (returnItem && typeof returnItem.forceActiveFocus === "function") {
+                        returnItem.forceActiveFocus()
+                    }
+                })
+            }
+        }
+    }
+
+    function openAiPending(id, opener) {
+        const candidate = (opener !== undefined && opener !== null)
+                ? opener : root.activeFocusItem
+        root.aiSheetReturnItem = (candidate && typeof candidate.forceActiveFocus === "function")
+                ? candidate : null
+        journal.review_ai_pending(id)
+    }
+
+    function openAiPendingFromChooser(id) {
+        if (root.aiSheetReturnItem === null) {
+            root.aiSheetReturnItem = aiPendingStrip
+        }
+        journal.review_ai_pending(id)
+    }
+
+    function openAiPendingFromStrip() {
+        const runs = root.aiState && root.aiState.pending_runs
+                   ? root.aiState.pending_runs : []
+        if (runs.length === 0) {
+            return
+        }
+        if (runs.length === 1) {
+            root.openAiPending(runs[0].id, aiPendingStrip)
+        } else {
+            root.aiSheetReturnItem = aiPendingStrip
+            aiPendingChooser.open()
+        }
+    }
+
+    function aiSheetAccept(generation) {
+        journal.ai_sheet_accept(generation, "[]")
+    }
+
+    function aiSheetReject(generation) {
+        journal.ai_sheet_reject(generation)
+    }
+
+    Timer {
+        id: aiSheetFocus
+        interval: 50
+        repeat: false
+        onTriggered: if (aiReviewDialog.opened) aiReviewDialog.focusInitial()
+    }
+
+    Timer {
+        interval: 300000
+        running: true
+        repeat: true
+        onTriggered: if (journal.ready) journal.ai_tick()
+    }
+
     // Typing `[[` or `#` opens completion over the names core ranks for the query. The state lives
     // here for the same reason the slash menu does: a save rebuilds the delegates, and the menu must
     // outlive them. `linkKind` is core's word for which menu this is — QML never infers it.
@@ -1499,6 +1627,29 @@ ApplicationWindow {
         { name: "Outdent block", description: qsTr("Outdent this block"), match: "outdent unindent", action: "outdent" }
     ]
 
+    function aiFeatureEnabled(id) {
+        const features = root.aiState && root.aiState.features ? root.aiState.features : []
+        for (let i = 0; i < features.length; i++) {
+            if (features[i].id === id) {
+                return features[i].enabled === true
+            }
+        }
+        return false
+    }
+
+    function aiFeatureActive(id) {
+        return root.aiState && root.aiState.enabled === true && root.aiFeatureEnabled(id)
+    }
+
+    function availableBlockCommands() {
+        if (root.aiFeatureActive("dump")) {
+            return root.blockCommands
+        }
+        return root.blockCommands.filter(function (command) {
+            return command.action !== "dump"
+        })
+    }
+
     // A run of non-whitespace text that begins with "/" is a command token, so "/" at the start of a
     // block or after a space opens the menu — and "and/or" or a URL never does.
     function slashTokenAt(text, caret) {
@@ -1517,8 +1668,9 @@ ApplicationWindow {
     function slashMatches(query) {
         const needle = query.toLowerCase()
         let found = []
-        for (let i = 0; i < root.blockCommands.length; i++) {
-            const command = root.blockCommands[i]
+        const commands = root.availableBlockCommands()
+        for (let i = 0; i < commands.length; i++) {
+            const command = commands[i]
             const words = (command.name + " " + command.match).toLowerCase().split(" ")
             for (let w = 0; w < words.length; w++) {
                 if (words[w].startsWith(needle)) {
@@ -2046,6 +2198,10 @@ ApplicationWindow {
             caret = start + stamp.length
         }
 
+        if (action === "dump" && !root.aiFeatureActive("dump")) {
+            return
+        }
+
         // This block's text is about to come back from the store, so the copy held for the close-time
         // flush is dropped rather than written again on the way out.
         root.dropUnsavedRow(row)
@@ -2284,6 +2440,109 @@ ApplicationWindow {
         journal: appJournal
     }
 
+    AiReviewDialog {
+        id: aiReviewDialog
+        host: root
+        theme: appTheme
+        journal: appJournal
+        idPrefix: "ai"
+        objectName: "aiReviewDialog"
+        heading: root.aiSheet && root.aiSheet.title ? root.aiSheet.title : ""
+        generation: root.aiSheet && root.aiSheet.generation ? root.aiSheet.generation : 0
+        sentenceText: root.aiSheet && root.aiSheet.sentence ? root.aiSheet.sentence : ""
+        confirmVisible: root.aiSheet && root.aiSheet.active === true
+                        && root.aiSheet.mode === "confirm"
+        confirmLine: root.aiSheet && root.aiSheet.confirm_line ? root.aiSheet.confirm_line : ""
+        busyVisible: root.aiSheet && root.aiSheet.active === true && root.aiSheet.mode === "busy"
+        busyText: qsTr("Sending…")
+        busyCancellable: false
+        errorText: root.aiSheet && root.aiSheet.active === true && root.aiSheet.mode === "error"
+                   ? (root.aiSheet.error || "") : ""
+        rawText: root.aiSheet && root.aiSheet.active === true && root.aiSheet.mode === "error"
+                 ? (root.aiSheet.raw || "") : ""
+        resultVisible: root.aiSheet && root.aiSheet.active === true
+                       && root.aiSheet.mode === "result"
+        bodyVisible: root.aiSheet && root.aiSheet.active === true
+                     && root.aiSheet.mode === "result"
+                     && root.aiSheet.body !== undefined && root.aiSheet.body !== ""
+        dropped: root.aiSheet && root.aiSheet.counters ? (root.aiSheet.counters.dropped || 0) : 0
+        cappedOutput: root.aiSheet && root.aiSheet.counters
+                      ? (root.aiSheet.counters.capped_output || 0) : 0
+        truncatedBlocks: root.aiSheet && root.aiSheet.counters
+                         ? (root.aiSheet.counters.truncated_blocks || 0) : 0
+        truncatedDays: root.aiSheet && root.aiSheet.counters
+                       ? (root.aiSheet.counters.truncated_days || 0) : 0
+        selectedCount: root.aiSheet && root.aiSheet.body === "tree"
+                       ? aiFixtureTree.selectedCount
+                       : (root.aiSheet ? (root.aiSheet.selected_count || 0) : 0)
+        totalCount: root.aiSheet && root.aiSheet.body === "tree"
+                    ? aiFixtureTree.lineCount
+                    : (root.aiSheet ? (root.aiSheet.total_count || 0) : 0)
+        acceptText: root.aiSheet && root.aiSheet.accept_label
+                    ? root.aiSheet.accept_label : qsTr("Accept")
+        cancelText: root.aiSheet && root.aiSheet.cancel_label
+                    ? root.aiSheet.cancel_label : qsTr("Cancel")
+        bodyFocusTarget: root.aiSheet && root.aiSheet.body === "tree"
+                         ? aiFixtureTree.list : aiFixtureBody
+
+        onAcceptRequested: {
+            if (!root.aiSheet || root.aiSheet.active !== true) {
+                return
+            }
+            if (root.aiSheet.kind === "pending") {
+                return
+            }
+            root.aiSheetAccept(root.aiSheet.generation || 0)
+        }
+        onCancelRequested: {
+            if (!root.aiSheet || root.aiSheet.active !== true) {
+                return
+            }
+            const generation = root.aiSheet.generation || 0
+            if (root.aiSheet.kind === "pending") {
+                journal.reject_ai_pending(generation, root.aiSheet.pending_id || 0)
+            } else {
+                root.aiSheetReject(generation)
+            }
+        }
+        onSendRequested: {
+            if (root.aiSheet) {
+                journal.ai_fixture_send(root.aiSheet.generation || 0)
+            }
+        }
+
+        TreeLineBody {
+            id: aiFixtureTree
+            width: parent.width
+            theme: aiReviewDialog.theme
+            visible: root.aiSheet && root.aiSheet.body === "tree"
+            listObjectName: "aiTreeList"
+            checkObjectName: "aiTreeCheck"
+            hitObjectName: "aiTreeCheckHit"
+            onAcceptRequested: aiReviewDialog.accept()
+            onRejectRequested: aiReviewDialog.cancelAction()
+        }
+
+        FixtureBody {
+            id: aiFixtureBody
+            width: parent.width
+            theme: aiReviewDialog.theme
+            visible: root.aiSheet && root.aiSheet.body !== undefined
+                     && root.aiSheet.body !== "" && root.aiSheet.body !== "tree"
+            text: root.aiSheet && root.aiSheet.fixture_text ? root.aiSheet.fixture_text : ""
+            bodyKind: root.aiSheet && root.aiSheet.body_kind ? root.aiSheet.body_kind : ""
+            onAcceptRequested: aiReviewDialog.accept()
+            onRejectRequested: aiReviewDialog.cancelAction()
+        }
+    }
+
+    AiPendingChooser {
+        id: aiPendingChooser
+        host: root
+        theme: appTheme
+        journal: appJournal
+    }
+
     TopBar {
         id: topBar
         host: root
@@ -2352,11 +2611,25 @@ ApplicationWindow {
         anchors.rightMargin: 28
     }
 
+    AiPendingStrip {
+        id: aiPendingStrip
+        host: root
+        theme: appTheme
+        journal: appJournal
+        anchors.top: remoteStrip.bottom
+        anchors.topMargin: aiPendingStrip.visible ? 4 : 0
+        anchors.left: root.sidebarOpen ? sidebar.right : parent.left
+        anchors.leftMargin: 28
+        anchors.right: parent.right
+        anchors.rightMargin: 28
+    }
+
     ListView {
         id: list
         objectName: "column"
         anchors.top: root.namedPageHeaderVisible ? pageHeader.bottom
-                      : (remoteStrip.visible ? remoteStrip.bottom : topBar.bottom)
+                      : (aiPendingStrip.visible ? aiPendingStrip.bottom
+                         : (remoteStrip.visible ? remoteStrip.bottom : topBar.bottom))
         anchors.topMargin: root.namedPageHeaderVisible ? 10 : 28
         anchors.bottom: parent.bottom
         anchors.left: root.sidebarOpen ? sidebar.right : parent.left
@@ -2556,7 +2829,7 @@ ApplicationWindow {
         enabled: !searchField.activeFocus && !fontDialog.fieldFocused
                  && !renamePageDialog.fieldFocused && !newBoardDialog.fieldFocused
                  && !blockPicker.fieldFocused && !dumpDialog.fieldFocused
-                 && root.editingRow < 0
+                 && !aiReviewDialog.fieldFocused && root.editingRow < 0
         onActivated: root.openShortcutsHelp()
     }
 

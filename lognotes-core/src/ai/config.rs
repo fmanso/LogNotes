@@ -119,6 +119,51 @@ impl Config {
         }
         format!("{base}/{endpoint}")
     }
+
+    /// The endpoint host as shown in Settings: the authority, never the path, headers or key.
+    pub fn host(&self) -> String {
+        let bare = self
+            .base_url
+            .trim()
+            .strip_prefix("https://")
+            .or_else(|| self.base_url.trim().strip_prefix("http://"))
+            .unwrap_or(self.base_url.trim());
+        let authority = bare.split('/').next().unwrap_or(bare);
+        authority
+            .rsplit_once('@')
+            .map(|(_, host)| host)
+            .unwrap_or(authority)
+            .to_string()
+    }
+
+    /// A clone for one feature: the model override replaces `model` when non-empty.
+    pub fn with_model(&self, model: Option<&str>) -> Config {
+        let mut next = self.clone();
+        if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+            next.model = model.to_string();
+        }
+        next
+    }
+
+    /// A clone for one feature: a non-empty session override replaces the configured session id,
+    /// keeping the configured header name. With no `session` block in the file the override is
+    /// inert: no header is sent and no header name is invented.
+    pub fn with_feature_session(&self, session_id: Option<&str>) -> Config {
+        let mut next = self.clone();
+        if let Some(session_id) = session_id.map(str::trim).filter(|id| !id.is_empty())
+            && let Some(session) = &mut next.session
+        {
+            let header = session.header.clone();
+            next.headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case(&header));
+            session.id = session_id.to_string();
+        }
+        next
+    }
+
+    pub fn session_configured(&self) -> bool {
+        self.session.is_some()
+    }
 }
 
 fn has_header(headers: &[(String, String)], name: &str) -> bool {
@@ -428,6 +473,27 @@ mod tests {
         });
         let headers = config.request_headers();
         assert!(headers.contains(&("x-opencode-session".to_string(), "abc".to_string())));
+    }
+
+    #[test]
+    fn a_feature_session_override_replaces_a_repeated_configured_header() {
+        let mut config = config();
+        config
+            .headers
+            .push(("X-OpenCode-Session".to_string(), "old".to_string()));
+        config.session = Some(Session {
+            header: "x-opencode-session".to_string(),
+            id: "abc".to_string(),
+        });
+        let headers = config
+            .with_feature_session(Some("feature-7"))
+            .request_headers();
+        let session_headers: Vec<&String> = headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("x-opencode-session"))
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(session_headers, vec!["feature-7"]);
     }
 
     #[test]

@@ -10,8 +10,22 @@ use crate::model::{Marker, Page};
 /// The exact top-level heading of the agent-owned digest section.
 pub const DIGEST_HEADING: &str = "## Agent digest (auto-generated)";
 
+/// The exact top-level heading of the AI-owned decisions section on a human page.
+pub const DECISIONS_HEADING: &str = "## Decisions (auto-generated)";
+
+/// The exact top-level heading of the AI-owned learnings section on a human page.
+pub const LEARNINGS_HEADING: &str = "## Learnings (auto-generated)";
+
+/// Every exact top-level heading that owns a generated section.
+pub const GENERATED_SECTION_HEADINGS: [&str; 3] =
+    [DIGEST_HEADING, DECISIONS_HEADING, LEARNINGS_HEADING];
+
 /// The prefix that marks an agent-owned task root.
 pub const AGENT_PREFIX: &str = "[agent]";
+
+/// The prefix that marks an in-app AI-owned root. Unlike `[agent]`, `[ai]` requires end-of-text or
+/// whitespace after it and is case-sensitive.
+pub const AI_PREFIX: &str = "[ai]";
 
 /// The child heading whose descendants are the append-only timeline.
 pub const TIMELINE_HEADING: &str = "### Timeline";
@@ -151,9 +165,38 @@ pub struct ConsolidationResult {
     pub task_root_block_id: Option<i64>,
 }
 
-/// Whether a block is the top of an agent-owned task subtree.
+/// Whether a block is the top of an agent-owned task subtree. This is task ownership, not source
+/// exclusion; `[ai]` tasks are deliberately not agent-owned.
 pub fn is_agent_root(content: &str) -> bool {
     content.trim_start().starts_with(AGENT_PREFIX)
+}
+
+/// Whether a top-level block starts an in-app AI-owned root: `[ai]` followed by end-of-text or
+/// whitespace, after leading whitespace is ignored. Case-sensitive; `[ai]foo` and `[AI]` are human.
+pub fn is_ai_root(content: &str) -> bool {
+    let trimmed = content.trim_start();
+    let Some(rest) = trimmed.strip_prefix(AI_PREFIX) else {
+        return false;
+    };
+    rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace)
+}
+
+/// The source-exclusion root predicate: `[ai]` roots and legacy `[agent]` roots. Top-level is
+/// enforced by the caller that walks a page's roots.
+pub fn is_generated_root(content: &str) -> bool {
+    is_ai_root(content) || is_agent_root(content)
+}
+
+/// Whether a top-level block is exactly one of the AI-owned generated section headings, trimmed at
+/// both ends. Extra text, different casing and nested headings are human blocks.
+pub fn is_generated_section(content: &str) -> bool {
+    let trimmed = content.trim();
+    GENERATED_SECTION_HEADINGS.contains(&trimmed)
+}
+
+/// Either kind of top-level generated block used by source exclusion.
+pub fn is_generated_block_root(content: &str) -> bool {
+    is_generated_root(content) || is_generated_section(content)
 }
 
 /// The first strict `YYYY-MM-DD` inside `[[...]]` links in `text`.
@@ -304,5 +347,27 @@ mod tests {
             timeline_entry_date("2026-11-20: shipped [[2026-11-20]]").as_deref(),
             Some("2026-11-20")
         );
+    }
+
+    #[test]
+    fn generated_root_edges_hold_exactly() {
+        assert!(is_ai_root("[ai] digest"));
+        assert!(is_ai_root("  \t[ai] digest"));
+        assert!(is_ai_root("[ai]"));
+        assert!(is_ai_root("[ai]\nline"));
+        assert!(!is_ai_root("[ai]foo"), "no word boundary");
+        assert!(!is_ai_root("[AI] digest"), "case-sensitive");
+        assert!(!is_ai_root("text [ai] digest"), "mid-text is not a root");
+        assert!(is_generated_root("[agent]anything"), "legacy prefix");
+        assert!(is_generated_root("[ai] digest"));
+        assert!(!is_generated_root("[AI] digest"));
+
+        assert!(is_generated_section("  ## Decisions (auto-generated)  "));
+        assert!(is_generated_section(DIGEST_HEADING));
+        assert!(is_generated_section(LEARNINGS_HEADING));
+        assert!(!is_generated_section("## Decisions (auto-generated) draft"));
+        assert!(!is_generated_section("## decisions (auto-generated)"));
+        assert!(!is_agent_root("[ai] task"));
+        assert!(is_agent_root("[agent] task"));
     }
 }

@@ -23,7 +23,11 @@ Rectangle {
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Escape) {
-            if (themeEditorOpen) {
+            if (aiPurgeDialog.opened) {
+                cancelAiPurge()
+            } else if (aiOpen) {
+                closeAi()
+            } else if (themeEditorOpen) {
                 requestCloseEditor()
             } else {
                 host.closeSettings()
@@ -76,6 +80,250 @@ Rectangle {
     }
 
     // ---- the theme editor (sub-view) ------------------------------------------------------
+    // ---- the AI sub-view ------------------------------------------------------------------
+    property bool aiOpen: false
+    property var aiExpanded: ({})
+    property string aiStatusTarget: ""
+    property string aiStatusMessage: ""
+    property string aiPurgeKind: ""
+    property string aiPurgeFeature: ""
+    property string aiPurgeTitle: ""
+    property string aiPurgeBody: ""
+    property int aiPurgeCount: 0
+    property string aiPurgeReturnFeature: ""
+    property string aiFocusFeatureId: ""
+    readonly property string aiTestState: host.aiState && host.aiState.test
+                                         ? (host.aiState.test.state || "idle") : "idle"
+    readonly property string aiTestMessage: host.aiState && host.aiState.test
+                                            ? (host.aiState.test.message || "") : ""
+
+    onAiTestStateChanged: {
+        if ((aiTestState === "ok" || aiTestState === "failed") && aiTestMessage !== "") {
+            Accessible.announce(aiTestMessage)
+        }
+    }
+
+    function aiFeatureById(id) {
+        const list = host.aiState && host.aiState.features ? host.aiState.features : []
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].id === id) return list[i]
+        }
+        return null
+    }
+
+    function aiExpandedFor(id) {
+        return aiExpanded[id] === true
+    }
+
+    function toggleAiExpanded(id) {
+        const next = Object.assign({}, aiExpanded)
+        next[id] = !next[id]
+        aiExpanded = next
+    }
+
+    function setAiSetting(key, value) {
+        journal.set_ai_setting(key, value)
+    }
+
+    function setFeatureSetting(feature, key, value) {
+        setAiSetting("ai.feature." + feature.id + "." + key, value)
+    }
+
+    function scheduleSpec(feature) {
+        if (!feature || !feature.settings) return null
+        for (let i = 0; i < feature.settings.length; i++) {
+            if (feature.settings[i].type === "schedule") return feature.settings[i]
+        }
+        return null
+    }
+
+    function scheduleValue(feature, part) {
+        const spec = scheduleSpec(feature)
+        return spec && spec.value && spec.value[part] !== undefined
+               ? spec.value[part] : ""
+    }
+
+    function setScheduleValue(feature, part, value) {
+        setAiSetting("ai.feature." + feature.id + ".schedule." + part, value)
+    }
+
+    function openAi() {
+        settingsScroll.contentY = 0
+        host.themePickerOpen = false
+        themeEditorOpen = false
+        aiOpen = true
+        aiStatusTarget = ""
+        aiStatusMessage = ""
+        aiExpanded = ({})
+        aiFocusFeatureId = ""
+        journal.clear_ai_test()
+        aiBackFocusTimer.restart()
+    }
+
+    function closeAi() {
+        aiOpen = false
+        aiStatusTarget = ""
+        aiStatusMessage = ""
+        aiBackFocusTimer.stop()
+        aiEntryFocusTimer.restart()
+    }
+
+    function aiProviderStatusText() {
+        if (!host.aiState || !host.aiState.provider) return qsTr("No provider configured.")
+        if (!host.aiState.enabled) return qsTr("Off — no AI features run and nothing is sent.")
+        const provider = host.aiState.provider
+        if (provider.status === "missing") return qsTr("No provider configured.")
+        if (provider.status === "invalid") return qsTr("Provider file is not valid.")
+        return provider.host + " · " + provider.model
+    }
+
+    function featureHistoryLine(feature) {
+        return feature && feature.history && feature.history.line
+               ? feature.history.line : qsTr("No runs yet.")
+    }
+
+    function featureScheduleSummary(feature) {
+        return feature && feature.schedule && feature.schedule.summary
+               ? feature.schedule.summary : qsTr("Runs only when you start it.")
+    }
+
+    function masterPurgeRelevant() {
+        if (!host.aiState || !host.aiState.features) return false
+        if ((host.aiState.pending_total || 0) <= 0) return false
+        const features = host.aiState.features
+        for (let i = 0; i < features.length; i++) {
+            const feature = features[i]
+            if (feature.badge_source !== "none" && feature.enabled === true
+                    && (feature.pending_count || 0) > 0) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function resultWord(count) {
+        return count === 1 ? qsTr("result") : qsTr("results")
+    }
+
+    function masterPurgeCaption() {
+        let text = qsTr("Off stops every feature and sends nothing anywhere. Turning it off deletes unreviewed results that are waiting.")
+        const count = host.aiState ? (host.aiState.pending_total || 0) : 0
+        if (count > 0) {
+            text += " " + qsTr("%1 unreviewed %2 will be deleted.")
+                          .arg(count).arg(resultWord(count))
+        }
+        return text
+    }
+
+    function featurePurgeCaption(feature) {
+        if (!feature) return ""
+        if (feature.badge_source === "none") {
+            return qsTr("This feature keeps no results waiting; turning it off deletes nothing.")
+        }
+        const count = feature.pending_count || 0
+        if (count > 0) {
+            return qsTr("%1 unreviewed %2 will be deleted if you turn this off.")
+                   .arg(count).arg(resultWord(count))
+        }
+        return qsTr("Turning this off deletes any unreviewed results from this feature.")
+    }
+
+    function requestMasterToggle() {
+        if (!host.aiState || !host.aiState.enabled) {
+            setAiSetting("ai.enabled", "true")
+            return
+        }
+        if (masterPurgeRelevant()) {
+            const count = host.aiState.pending_total || 0
+            aiPurgeKind = "master"
+            aiPurgeFeature = ""
+            aiPurgeReturnFeature = ""
+            aiPurgeCount = count
+            aiPurgeTitle = qsTr("Turn off AI features?")
+            aiPurgeBody = qsTr("%1 unreviewed %2 will be deleted. Your notes, accepted results and run history stay.")
+                          .arg(count).arg(resultWord(count))
+            aiPurgeDialog.open()
+            return
+        }
+        setAiSetting("ai.enabled", "false")
+    }
+
+    function requestFeatureToggle(feature) {
+        if (!feature) return
+        if (!feature.enabled) {
+            setFeatureSetting(feature, "enabled", "true")
+            return
+        }
+        const count = feature.pending_count || 0
+        if (feature.badge_source !== "none" && count > 0) {
+            aiPurgeKind = "feature"
+            aiPurgeFeature = feature.id
+            aiPurgeReturnFeature = feature.id
+            aiPurgeCount = count
+            aiPurgeTitle = qsTr("Turn off %1?").arg(feature.title)
+            aiPurgeBody = qsTr("%1 unreviewed %2 from %3 will be deleted. Your notes, accepted results and run history stay.")
+                          .arg(count).arg(resultWord(count)).arg(feature.title)
+            aiPurgeDialog.open()
+            return
+        }
+        setFeatureSetting(feature, "enabled", "false")
+    }
+
+    function focusFeatureSwitch(featureId) {
+        aiFocusFeatureId = featureId
+        Qt.callLater(function () {
+            if (settingsPage.aiFocusFeatureId === featureId) {
+                settingsPage.aiFocusFeatureId = ""
+            }
+        })
+    }
+
+    function cancelAiPurge() {
+        const returnFeature = aiPurgeReturnFeature
+        aiPurgeReturnFeature = ""
+        aiPurgeDialog.close()
+        if (aiPurgeKind === "master") {
+            aiFocusFeatureId = ""
+            Qt.callLater(function () { aiMasterSwitch.forceActiveFocus() })
+        } else if (returnFeature !== "") {
+            focusFeatureSwitch(returnFeature)
+        }
+        aiPurgeKind = ""
+    }
+
+    function confirmAiPurge() {
+        const kind = aiPurgeKind
+        const featureId = aiPurgeFeature
+        const count = aiPurgeCount
+        aiPurgeReturnFeature = ""
+        aiPurgeKind = ""
+        aiPurgeDialog.close()
+        if (kind === "master") {
+            setAiSetting("ai.enabled", "false")
+            aiStatusTarget = "master"
+            aiFocusFeatureId = ""
+            Qt.callLater(function () { aiMasterSwitch.forceActiveFocus() })
+        } else {
+            const feature = aiFeatureById(featureId)
+            if (feature) {
+                setFeatureSetting(feature, "enabled", "false")
+            }
+            aiStatusTarget = featureId
+            focusFeatureSwitch(featureId)
+        }
+        aiStatusMessage = qsTr("Off. %1 unreviewed %2 deleted.")
+                          .arg(count).arg(resultWord(count))
+        Accessible.announce(aiStatusMessage)
+    }
+
+    function aiStatusFor(target) {
+        return aiStatusTarget === target ? aiStatusMessage : ""
+    }
+
+    function storedScheduleTime(feature) {
+        return scheduleValue(feature, "time") || "08:00"
+    }
+
     property bool themeEditorOpen: false
     property bool themeEditorIsNew: true
     property string themeEditorId: ""
@@ -368,13 +616,14 @@ function saveEditor() {
         objectName: "settingsFlickable"
         anchors.fill: parent
         anchors.margins: 28
-        contentHeight: themeEditorOpen ? themeEditor.height : settingsColumn.height
+        contentHeight: themeEditorOpen ? themeEditor.height
+                                        : (aiOpen ? aiColumn.height : settingsColumn.height)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
         Column {
             id: settingsColumn
-            visible: !themeEditorOpen
+            visible: !themeEditorOpen && !aiOpen
             width: parent.width
             spacing: theme.dvalue(18)
 
@@ -626,6 +875,40 @@ function saveEditor() {
                     color: theme.textFaint
                     font.pixelSize: theme.scaled(12)
                     wrapMode: Text.WordWrap
+                }
+            }
+
+            Rectangle { width: parent.width; height: 1; color: theme.rule }
+
+            // ---- AI
+            Column {
+                width: parent.width
+                spacing: theme.dvalue(8)
+
+                Label {
+                    text: qsTr("AI")
+                    color: theme.textGhost
+                    font.pixelSize: theme.scaled(10)
+                    font.letterSpacing: 1.2
+                    font.bold: true
+                    Accessible.name: qsTr("AI")
+                }
+
+                Label {
+                    objectName: "aiSettingsStatus"
+                    width: parent.width
+                    text: settingsPage.aiProviderStatusText()
+                    color: theme.textMuted
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                QuietButton {
+                    id: aiFeaturesButton
+                    objectName: "aiFeaturesButton"
+                    text: qsTr("AI features")
+                    Accessible.name: qsTr("AI features")
+                    onClicked: settingsPage.openAi()
                 }
             }
 
@@ -959,6 +1242,649 @@ function saveEditor() {
                     text: qsTr("Platform: %1").arg(Qt.platform.os)
                     color: theme.textFaint
                     font.pixelSize: theme.scaled(12)
+                }
+            }
+        }
+
+        // ---- the AI sub-view ------------------------------------------------------------
+        Column {
+            id: aiColumn
+            visible: aiOpen
+            width: parent.width
+            spacing: theme.dvalue(18)
+
+            Row {
+                spacing: theme.dvalue(12)
+
+                QuietButton {
+                    id: aiBackButton
+                    objectName: "aiBackButton"
+                    text: qsTr("Back to Settings")
+                    Accessible.name: qsTr("Back to Settings")
+                    onClicked: settingsPage.closeAi()
+                }
+            }
+
+            Label {
+                text: qsTr("AI")
+                color: theme.text
+                font.pixelSize: theme.scaled(22)
+                font.bold: true
+                Accessible.name: qsTr("AI")
+            }
+
+            Label {
+                width: parent.width
+                text: qsTr("Optional features that use a model configured in lognotes-ai.json. Nothing is sent until you turn a feature on, press Send, or let an enabled schedule run.")
+                color: theme.textFaint
+                font.pixelSize: theme.scaled(12)
+                wrapMode: Text.WordWrap
+            }
+
+            // ---- PROVIDER -----------------------------------------------------------------
+            Column {
+                width: parent.width
+                spacing: theme.dvalue(8)
+
+                Label {
+                    text: qsTr("PROVIDER")
+                    color: theme.textGhost
+                    font.pixelSize: theme.scaled(10)
+                    font.letterSpacing: 1.2
+                    font.bold: true
+                    Accessible.name: qsTr("Provider section")
+                }
+
+                Label {
+                    objectName: "aiProviderMissing"
+                    width: parent.width
+                    visible: host.aiState.provider
+                             && host.aiState.provider.status === "missing"
+                    text: qsTr("No provider configured")
+                    color: theme.text
+                    font.pixelSize: theme.scaled(13)
+                }
+
+                Label {
+                    objectName: "aiProviderError"
+                    width: parent.width
+                    visible: host.aiState.provider
+                             && host.aiState.provider.status === "invalid"
+                    text: host.aiState.provider ? (host.aiState.provider.error || "") : ""
+                    color: theme.dangerText
+                    font.pixelSize: theme.scaled(13)
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    objectName: "aiProviderLine"
+                    width: parent.width
+                    visible: host.aiState.provider
+                             && host.aiState.provider.status === "valid"
+                    text: host.aiState.provider
+                          ? qsTr("Provider: %1 · %2")
+                            .arg(host.aiState.provider.host)
+                            .arg(host.aiState.provider.model)
+                          : ""
+                    color: theme.text
+                    font.pixelSize: theme.scaled(13)
+                    wrapMode: Text.WordWrap
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: theme.dvalue(12)
+                    visible: host.aiState.provider
+                             && (host.aiState.provider.status === "missing"
+                                 || host.aiState.provider.status === "invalid"
+                                 || host.aiState.provider.status === "valid")
+
+                    Label {
+                        objectName: "aiProviderPath"
+                        width: parent.width - providerOpenFolder.width - theme.dvalue(12)
+                        text: host.aiState.provider ? (host.aiState.provider.path || "") : ""
+                        color: theme.text
+                        font.pixelSize: theme.scaled(13)
+                        elide: Text.ElideMiddle
+                    }
+
+                    QuietButton {
+                        id: providerOpenFolder
+                        objectName: "aiProviderOpenFolder"
+                        text: qsTr("Open folder")
+                        Accessible.name: qsTr("Open the AI settings folder")
+                        onClicked: Qt.openUrlExternally(journal.data_folder)
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    visible: host.aiState.provider
+                             && host.aiState.provider.status === "missing"
+                    text: qsTr("Everything here stays off until you add this file.")
+                    color: theme.textFaint
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: theme.dvalue(6)
+                    visible: host.aiState.provider
+                             && host.aiState.provider.status === "valid"
+
+                    Row {
+                        width: parent.width
+                        height: theme.dvalue(32)
+
+                        QuietButton {
+                            id: aiTestConnection
+                            objectName: "aiTestConnection"
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: host.aiState.test && host.aiState.test.state === "testing"
+                                  ? qsTr("Testing…") : qsTr("Test connection")
+                            enabled: host.aiState && host.aiState.enabled === true
+                                     && !(host.aiState.test
+                                          && host.aiState.test.state === "testing")
+                            Accessible.name: text
+                            onClicked: journal.test_ai_connection()
+                        }
+
+                        Label {
+                            objectName: "aiTestStatus"
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: aiTestConnection.width + theme.dvalue(10)
+                            width: parent.width - x
+                            text: host.aiState.test && host.aiState.test.message
+                                  ? host.aiState.test.message : ""
+                            color: host.aiState.test && host.aiState.test.state === "failed"
+                                   ? theme.dangerText
+                                   : (host.aiState.test && host.aiState.test.state === "ok"
+                                      ? theme.success : theme.textMuted)
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Sends a tiny test message, never your notes.")
+                        color: theme.textFaint
+                        font.pixelSize: theme.scaled(12)
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
+            Rectangle { width: parent.width; height: 1; color: theme.rule }
+
+            // ---- GENERAL ------------------------------------------------------------------
+            Column {
+                width: parent.width
+                spacing: theme.dvalue(8)
+
+                Label {
+                    text: qsTr("GENERAL")
+                    color: theme.textGhost
+                    font.pixelSize: theme.scaled(10)
+                    font.letterSpacing: 1.2
+                    font.bold: true
+                    Accessible.name: qsTr("General section")
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: theme.dvalue(10)
+
+                    Label {
+                        width: parent.width - aiMasterSwitch.width - theme.dvalue(10)
+                        text: qsTr("Use AI features")
+                        color: theme.text
+                        font.pixelSize: theme.scaled(13)
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    AiSwitch {
+                        id: aiMasterSwitch
+                        objectName: "aiMasterSwitch"
+                        theme: settingsPage.theme
+                        checked: host.aiState ? host.aiState.enabled === true : false
+                        switchEnabled: true
+                        switchName: qsTr("Use AI features")
+                        onToggled: settingsPage.requestMasterToggle()
+                    }
+                }
+
+                Label {
+                    objectName: "aiMasterCaption"
+                    width: parent.width
+                    text: settingsPage.masterPurgeCaption()
+                    color: theme.textFaint
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    objectName: "aiMasterStatus"
+                    width: parent.width
+                    visible: aiStatusFor("master") !== ""
+                    text: aiStatusFor("master")
+                    color: theme.textMuted
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: theme.dvalue(4)
+
+                    Label {
+                        text: qsTr("Language")
+                        color: theme.text
+                        font.pixelSize: theme.scaled(12)
+                    }
+
+                    Row {
+                        spacing: theme.dvalue(8)
+
+                        QuietButton {
+                            objectName: "aiLanguageAuto"
+                            text: qsTr("Same as the note")
+                            variant: host.aiState && host.aiState.language === "auto"
+                                     ? "active" : "default"
+                            onClicked: settingsPage.setAiSetting("ai.language", "auto")
+                        }
+
+                        QuietButton {
+                            objectName: "aiLanguageEs"
+                            text: qsTr("Español")
+                            variant: host.aiState && host.aiState.language === "es"
+                                     ? "active" : "default"
+                            onClicked: settingsPage.setAiSetting("ai.language", "es")
+                        }
+
+                        QuietButton {
+                            objectName: "aiLanguageEn"
+                            text: qsTr("English")
+                            variant: host.aiState && host.aiState.language === "en"
+                                     ? "active" : "default"
+                            onClicked: settingsPage.setAiSetting("ai.language", "en")
+                        }
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Language the AI writes in. Same as the note follows what it reads.")
+                        color: theme.textFaint
+                        font.pixelSize: theme.scaled(12)
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: theme.dvalue(10)
+
+                    Label {
+                        width: parent.width - aiConfirmSwitch.width - theme.dvalue(10)
+                        text: qsTr("Confirm before sending")
+                        color: theme.text
+                        font.pixelSize: theme.scaled(13)
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    AiSwitch {
+                        id: aiConfirmSwitch
+                        objectName: "aiConfirmSwitch"
+                        theme: settingsPage.theme
+                        checked: host.aiState
+                                 ? host.aiState.confirm_before_send === true : true
+                        switchEnabled: true
+                        switchName: qsTr("Confirm before sending")
+                        onToggled: settingsPage.setAiSetting(
+                                       "ai.confirm_before_send",
+                                       checked ? "false" : "true")
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("New features show what will be sent and wait for Send. /dump keeps its one-step sheet in this version.\nScheduled runs never ask: turning a schedule on is the permission.")
+                    color: theme.textFaint
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            // ---- WAITING FOR REVIEW -------------------------------------------------------
+            Column {
+                width: parent.width
+                spacing: theme.dvalue(8)
+                visible: host.aiState.pending_runs
+                         && host.aiState.pending_runs.length > 0
+
+                Rectangle { width: parent.width; height: 1; color: theme.rule }
+
+                Label {
+                    text: qsTr("WAITING FOR REVIEW")
+                    color: theme.textGhost
+                    font.pixelSize: theme.scaled(10)
+                    font.letterSpacing: 1.2
+                    font.bold: true
+                    Accessible.name: qsTr("Waiting for review section")
+                }
+
+                Repeater {
+                    model: host.aiState.pending_runs || []
+
+                    Column {
+                        width: parent.width
+                        spacing: theme.dvalue(4)
+
+                        Row {
+                            width: parent.width
+                            spacing: theme.dvalue(10)
+
+                            Label {
+                                objectName: "aiWaitingLabel"
+                                width: parent.width - waitingReviewButton.width - theme.dvalue(10)
+                                text: modelData.label
+                                color: theme.text
+                                font.pixelSize: theme.scaled(13)
+                                font.bold: true
+                                elide: Text.ElideRight
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+
+                            QuietButton {
+                                id: waitingReviewButton
+                                objectName: "aiWaitingReview"
+                                text: qsTr("Review")
+                                Accessible.name: qsTr("Review %1").arg(modelData.label)
+                                onClicked: host.openAiPending(modelData.id, waitingReviewButton)
+                            }
+                        }
+
+                        Label {
+                            width: parent.width
+                            text: (modelData.ready_label || "") + " · "
+                                  + (modelData.expires_label || "")
+                            color: theme.textMuted
+                            font.pixelSize: theme.scaled(12)
+                        }
+                    }
+                }
+            }
+
+            Rectangle { width: parent.width; height: 1; color: theme.rule }
+
+            // ---- FEATURES -----------------------------------------------------------------
+            Column {
+                width: parent.width
+                spacing: theme.dvalue(18)
+
+                Label {
+                    text: qsTr("FEATURES")
+                    color: theme.textGhost
+                    font.pixelSize: theme.scaled(10)
+                    font.letterSpacing: 1.2
+                    font.bold: true
+                    Accessible.name: qsTr("Features section")
+                }
+
+                Label {
+                    objectName: "aiMasterOffHint"
+                    width: parent.width
+                    visible: host.aiState && host.aiState.enabled !== true
+                    text: qsTr("Turn on Use AI features to change these.")
+                    color: theme.textMuted
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                }
+
+                Repeater {
+                    model: host.aiState.features || []
+
+                    Column {
+                        id: featureRow
+                        property var featureData: modelData
+                        width: parent.width
+                        spacing: theme.dvalue(6)
+
+                        Row {
+                            width: parent.width
+                            spacing: theme.dvalue(10)
+
+                            Label {
+                                width: parent.width - featureSwitch.width - theme.dvalue(10)
+                                text: featureData ? featureData.title : ""
+                                color: theme.text
+                                font.pixelSize: theme.scaled(13)
+                                font.bold: true
+                                wrapMode: Text.WordWrap
+                            }
+
+                            AiSwitch {
+                                id: featureSwitch
+                                objectName: featureData
+                                            ? "aiFeatureSwitch_" + featureData.id : ""
+                                theme: settingsPage.theme
+                                checked: featureData ? featureData.enabled === true : false
+                                switchEnabled: host.aiState && host.aiState.enabled === true
+                                switchName: featureData ? featureData.title : ""
+                                focusRequested: featureData
+                                                 && settingsPage.aiFocusFeatureId === featureData.id
+                                Component.onCompleted: if (focusRequested) forceActiveFocus()
+                                onToggled: settingsPage.requestFeatureToggle(featureData)
+                            }
+                        }
+
+                        Label {
+                            width: parent.width
+                            text: featureData ? featureData.blurb : ""
+                            color: theme.textMuted
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Label {
+                            objectName: featureData ? "aiFeaturePrivacy_" + featureData.id : ""
+                            width: parent.width
+                            text: featureData
+                                  ? "<b>" + qsTr("What leaves the machine:") + "</b> "
+                                    + featureData.leaves_the_machine
+                                  : ""
+                            textFormat: Text.RichText
+                            color: theme.textMuted
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Label {
+                            objectName: featureData ? "aiFeaturePurgeCaption_" + featureData.id : ""
+                            width: parent.width
+                            text: settingsPage.featurePurgeCaption(featureData)
+                            color: theme.textFaint
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Label {
+                            objectName: featureData ? "aiFeatureStatus_" + featureData.id : ""
+                            width: parent.width
+                            visible: featureData
+                                     && settingsPage.aiStatusTarget === featureData.id
+                                     && settingsPage.aiStatusMessage !== ""
+                            text: featureData
+                                  ? settingsPage.aiStatusFor(featureData.id) : ""
+                            color: theme.textMuted
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        QuietButton {
+                            objectName: featureData
+                                        ? "aiFeatureSettings_" + featureData.id : ""
+                            text: qsTr("Settings %1").arg(
+                                      settingsPage.aiExpandedFor(featureData ? featureData.id : "")
+                                      ? "▾" : "▸")
+                            Accessible.name: featureData
+                                             ? qsTr("Settings for %1").arg(featureData.title) : ""
+                            Accessible.expanded: featureData
+                                                 ? settingsPage.aiExpandedFor(featureData.id) : false
+                            onClicked: settingsPage.toggleAiExpanded(
+                                           featureData ? featureData.id : "")
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: theme.dvalue(8)
+                            visible: featureData
+                                     && settingsPage.aiExpandedFor(featureData.id)
+
+                            Rectangle {
+                                width: 1
+                                height: featureControls.height
+                                color: theme.rule
+                            }
+
+                            Column {
+                                id: featureControls
+                                width: parent.width - theme.dvalue(9)
+                                spacing: theme.dvalue(10)
+
+                                Repeater {
+                                    model: featureData ? featureData.settings : []
+
+                                    AiSettingControl {
+                                        width: parent.width
+                                        host: settingsPage.host
+                                        journal: settingsPage.journal
+                                        feature: featureRow.featureData
+                                        spec: modelData
+                                        theme: settingsPage.theme
+                                        controlsEnabled: host.aiState
+                                                         && host.aiState.enabled === true
+                                    }
+                                }
+
+                                // Session ID: inert static line without a session block.
+                                Column {
+                                    width: parent.width
+                                    spacing: theme.dvalue(4)
+                                    visible: !(host.aiState.provider
+                                               && host.aiState.provider.session_configured)
+
+                                    Label {
+                                        width: parent.width
+                                        objectName: featureData
+                                                    ? "aiSessionInert_" + featureData.id : ""
+                                        text: qsTr("No session header configured in lognotes-ai.json — this setting has no effect")
+                                        color: theme.textMuted
+                                        font.pixelSize: theme.scaled(12)
+                                        wrapMode: Text.WordWrap
+                                        Accessible.name: text
+                                    }
+                                }
+
+                                Column {
+                                    width: parent.width
+                                    spacing: theme.dvalue(4)
+                                    visible: host.aiState.provider
+                                             && host.aiState.provider.session_configured
+
+                                    Label {
+                                        text: qsTr("Session ID")
+                                        color: theme.text
+                                        font.pixelSize: theme.scaled(12)
+                                    }
+
+                                    QuietField {
+                                        objectName: featureData
+                                                    ? "aiSessionField_" + featureData.id : ""
+                                        width: parent.width
+                                        enabled: host.aiState
+                                                 && host.aiState.enabled === true
+                                        text: featureData ? (featureData.session_id || "") : ""
+                                        placeholderText: qsTr("Shared session")
+                                        onEditingFinished: if (featureData) {
+                                            settingsPage.setFeatureSetting(
+                                                featureData, "session_id", text.trim())
+                                        }
+                                        onAccepted: if (featureData) {
+                                            settingsPage.setFeatureSetting(
+                                                featureData, "session_id", text.trim())
+                                        }
+                                    }
+                                }
+
+                                // Model override is the last control.
+                                Column {
+                                    width: parent.width
+                                    spacing: theme.dvalue(4)
+
+                                    Label {
+                                        text: qsTr("Model")
+                                        color: theme.text
+                                        font.pixelSize: theme.scaled(12)
+                                    }
+
+                                    QuietField {
+                                        objectName: featureData
+                                                    ? "aiModel_" + featureData.id : ""
+                                        width: parent.width
+                                        enabled: host.aiState
+                                                 && host.aiState.enabled === true
+                                        text: featureData ? (featureData.model || "") : ""
+                                        placeholderText: host.aiState.provider
+                                                         ? (host.aiState.provider.model || "")
+                                                         : ""
+                                        onEditingFinished: if (featureData) {
+                                            settingsPage.setFeatureSetting(
+                                                featureData, "model", text.trim())
+                                        }
+                                        onAccepted: if (featureData) {
+                                            settingsPage.setFeatureSetting(
+                                                featureData, "model", text.trim())
+                                        }
+                                    }
+
+                                    Label {
+                                        width: parent.width
+                                        text: qsTr("Leave empty to use %1 from lognotes-ai.json.")
+                                              .arg(host.aiState.provider
+                                                   && host.aiState.provider.model !== ""
+                                                   ? host.aiState.provider.model
+                                                   : qsTr("the model"))
+                                        color: theme.textFaint
+                                        font.pixelSize: theme.scaled(11)
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            objectName: featureData
+                                        ? "aiFeatureHistory_" + featureData.id : ""
+                            width: parent.width
+                            text: settingsPage.featureHistoryLine(featureData)
+                            color: theme.textMuted
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Label {
+                            objectName: featureData
+                                        ? "aiFeatureScheduleSummary_" + featureData.id : ""
+                            width: parent.width
+                            visible: featureData && featureData.schedulable === true
+                            text: settingsPage.featureScheduleSummary(featureData)
+                            color: theme.textFaint
+                            font.pixelSize: theme.scaled(12)
+                            wrapMode: Text.WordWrap
+                        }
+                    }
                 }
             }
         }
@@ -1428,6 +2354,83 @@ function saveEditor() {
             }
         }
 
+    }
+
+    Timer {
+        id: aiBackFocusTimer
+        interval: 50
+        repeat: false
+        onTriggered: if (aiBackButton) aiBackButton.forceActiveFocus()
+    }
+
+    Timer {
+        id: aiEntryFocusTimer
+        interval: 50
+        repeat: false
+        onTriggered: if (aiFeaturesButton) aiFeaturesButton.forceActiveFocus()
+    }
+
+    Timer {
+        id: aiPurgeFocusTimer
+        interval: 50
+        repeat: false
+        onTriggered: if (aiPurgeDialog.opened) aiPurgeCancel.forceActiveFocus()
+    }
+
+    ThemedDialogBase {
+        id: aiPurgeDialog
+        objectName: "aiPurgeDialog"
+        theme: settingsPage.theme
+        width: 420
+        title: aiPurgeTitle
+        onOpened: aiPurgeFocusTimer.restart()
+
+        contentItem: Column {
+            objectName: "aiPurgeContent"
+            property string dialogTitle: aiPurgeDialog.title
+            width: 388
+            spacing: theme.dvalue(12)
+            focus: true
+
+            Keys.onEscapePressed: (event) => {
+                settingsPage.cancelAiPurge()
+                event.accepted = true
+            }
+
+            Label {
+                objectName: "aiPurgeBody"
+                width: parent.width
+                text: aiPurgeBody
+                color: theme.text
+                font.pixelSize: theme.scaled(13)
+                wrapMode: Text.WordWrap
+            }
+
+            Item {
+                width: parent.width
+                height: theme.dvalue(32)
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: theme.dvalue(8)
+
+                    QuietButton {
+                        id: aiPurgeCancel
+                        objectName: "aiPurgeCancel"
+                        text: qsTr("Cancel")
+                        onClicked: settingsPage.cancelAiPurge()
+                    }
+
+                    QuietButton {
+                        objectName: "aiPurgeConfirm"
+                        text: qsTr("Turn off and delete")
+                        variant: "danger"
+                        onClicked: settingsPage.confirmAiPurge()
+                    }
+                }
+            }
+        }
     }
 
 ThemedDialogBase {

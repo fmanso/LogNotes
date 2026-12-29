@@ -5,6 +5,8 @@ use thiserror::Error;
 
 use super::client::{ChatRequest, FetchError, Message, Role, complete};
 use super::config::Config;
+use super::request::language_line;
+use super::settings::Language;
 use super::{MAX_RAW_BYTES, truncate_at};
 use crate::is_date_name;
 use crate::model::{Marker, NewBlock};
@@ -58,6 +60,18 @@ pub fn check_source(source: &str) -> Result<(), SourceError> {
 
 /// The two messages: the instructions plus today and the known pages, then the dump verbatim.
 pub fn request(config: &Config, source: &str, pages: &[String], today: &str) -> ChatRequest {
+    request_with_language(config, source, pages, today, Language::Auto)
+}
+
+/// The dump request with the optional output-language instruction; `Auto` appends nothing, so the
+/// default request stays byte-identical to the original sheet.
+pub fn request_with_language(
+    config: &Config,
+    source: &str,
+    pages: &[String],
+    today: &str,
+    language: Language,
+) -> ChatRequest {
     let prompt = config.prompt.as_deref().unwrap_or(BUNDLED_PROMPT);
     let names: Vec<&str> = pages
         .iter()
@@ -69,12 +83,17 @@ pub fn request(config: &Config, source: &str, pages: &[String], today: &str) -> 
     } else {
         names.join(", ")
     };
+    let language = if language == Language::Auto {
+        String::new()
+    } else {
+        format!("{}\n", language_line(language))
+    };
     ChatRequest {
         messages: vec![
             Message {
                 role: Role::System,
                 content: format!(
-                    "{}\n\nToday is {today}.\nKnown pages: {known}.",
+                    "{}\n\n{language}Today is {today}.\nKnown pages: {known}.",
                     prompt.trim_end()
                 ),
             },
@@ -92,7 +111,20 @@ pub fn interpret(
     pages: &[String],
     today: &str,
 ) -> Result<ParsedDump, FetchError> {
-    let reply = complete(config, &request(config, source, pages, today))?;
+    interpret_with_language(config, Language::Auto, source, pages, today)
+}
+
+pub fn interpret_with_language(
+    config: &Config,
+    language: Language,
+    source: &str,
+    pages: &[String],
+    today: &str,
+) -> Result<ParsedDump, FetchError> {
+    let reply = complete(
+        config,
+        &request_with_language(config, source, pages, today, language),
+    )?;
     parse(&reply, config.max_nodes).map_err(|error| match error {
         ParseError::NoNodes => FetchError::NothingToKeep,
         other => FetchError::Malformed {

@@ -19,13 +19,13 @@ The file takes these keys. Only `base_url` and `model` are required.
 | `endpoint` | string | The path appended to `base_url`. Defaults to `/chat/completions`. |
 | `model` | string | The model name the endpoint expects. |
 | `headers` | object | Extra request headers. A header value may read an environment variable with `${env:NAME}`. |
-| `session` | object | `{"header": "x-opencode-session", "id": "..."}` keeps one conversation together across calls. |
+| `session` | object | `{"header": "x-opencode-session", "id": "..."}` keeps one conversation together across calls. Shared by all AI features by default; a feature can override the id with its `session_id` setting. |
 | `timeout` | number | Seconds to wait for an answer. Defaults to 45. |
 | `json` | object | How the endpoint is told the reply must be JSON. See provider quirks. |
 | `params` | object | Extra fields merged into the request body. |
-| `prompt` | string | Replaces the bundled instructions that tell the model the reply shape. |
-| `max_nodes` | number | The most blocks a proposal may keep, from 1 to 200. Defaults to 200. |
-| `max_pages` | number | The most page names sent with the block. Defaults to 300. |
+| `prompt` | string | `/dump` only: replaces the bundled instructions that tell the model the reply shape. Never replaces a feature's `prompts/<feature>.md`. |
+| `max_nodes` | number | `/dump` only: the most blocks a dump proposal may keep, from 1 to 200. Defaults to 200. |
+| `max_pages` | number | `/dump` only: the most page names sent with the block. Defaults to 300. |
 
 ## Use opencode-go
 
@@ -107,3 +107,233 @@ Each failure keeps the source block where it was and puts a sentence in the shee
 - Any other status: `the model returned <status>: <message>`.
 
 Close the sheet, fix the file, and run `/dump` again. The block keeps its text, with the `/dump` token removed, until you press Accept.
+
+## The AI foundation and Settings sub-view
+
+Settings has one **AI** row between **DATA** and **REMOTE WORK**. It opens a dedicated AI sub-view
+(`SettingsPage.qml`, rendered from the bridge's single `ai_state` JSON): **PROVIDER**, **GENERAL**,
+**WAITING FOR REVIEW** (only when a prepared result is waiting) and **FEATURES**. QML never reads
+`lognotes-ai.json`, never hard-codes the eleven features or their settings, and never shows a header,
+key or base-URL path. **Back to Settings** (or Esc) returns to Settings with focus on the **AI features**
+row.
+
+The provider section reads only from `lognotes-ai.json`:
+
+- No file: `No provider configured`, the expected path beside the database, and **Open folder**. Every
+  feature stays inert and silent: nothing is sent until a provider file exists and a feature runs.
+- File present but invalid: the `ConfigError` sentence verbatim.
+- File valid: the endpoint host and model, never headers; **Test connection** sends a tiny JSON-shaped
+  prompt (`Reply with {"ok":true}`) through the same `ai::complete` path, including the configured JSON
+  field. It adds a small token cap only when `params` set none, treats any 2xx response carrying
+  assistant content as success, reports latency, and otherwise shows the actual `FetchError` sentence.
+  It never sends note content.
+
+### Settings keys
+
+All AI settings live in the existing `setting` table as TEXT:
+
+- `ai.enabled` — master switch, default on (inert without a provider file). When off, every AI
+  entry point is hidden or inert: the `/dump` slash command disappears, `dump_block` refuses before
+  the provider request, Test connection sends nothing, and no pending payload can be sent.
+- `ai.language` — `auto` (default), `es`, `en`. One language instruction line is appended to every
+  feature's system prompt.
+- `ai.confirm_before_send` — default on. Manual runs of new features show a pre-send line with
+  Send/Cancel; `/dump` is exempt in v1 and keeps its one-step sheet. Scheduled runs never ask: enabling
+  the schedule is the consent.
+- `ai.feature.<id>.enabled` — default off, except `dump` which defaults on.
+- `ai.feature.<id>.model` — empty means the file's `model`; a non-empty override clones `Config` and
+  replaces `model` only.
+- `ai.feature.<id>.session_id` — empty means the shared config session. A non-empty value replaces the
+  id while keeping the configured header name. When `lognotes-ai.json` has no `session` block there is
+  no header name to keep, so the setting is **inert**: no session header is sent, no header name is
+  invented, and the Settings row renders a static caption instead of an input.
+- `ai.feature.<id>.schedule.mode` / `.schedule.day` / `.schedule.time` — shared schedule keys for
+  schedulable features (`day` is weekly-only). History (`last_attempt` / `last_success`) is derived from
+  `ai_run_log` and is never stored as a setting.
+- `ai.feature.<id>.<param>` — any control declared in that feature's registry settings schema.
+
+Unknown or malformed stored values fall back to the declared default on read; a malformed write is
+refused and never replaces the stored value. The Settings renderer is schema-driven: `bool` (switch),
+`text` (`QuietField`), `number` (bounded stepper), `enum` (segmented `QuietButton`s), `schedule`
+(mode, weekly day, 24h time and summary) and `list` (fields with Add/Remove). No feature hand-codes its
+settings QML.
+
+### Canonical feature ids and badge sources
+
+The registry fixes the eleven ids, their titles, blurbs, prompt slots (`lognotes-core/prompts/<id>.md`)
+and one declared `badge_source` each:
+
+| id | title | badge_source |
+| --- | --- | --- |
+| `dump` | Dump and sort | `none` |
+| `day_close` | Day close | `pending_run` |
+| `weekly_review` | Weekly review | `pending_run` |
+| `project_digest` | Project digest | `pending_run` |
+| `ask_journal` | Ask the journal | `none` |
+| `catch_up` | Catch-up brief | `none` |
+| `curation` | Curation inbox | `proposals` |
+| `decisions` | Decision extraction | `pending_run` |
+| `open_threads` | Open threads | `proposals` |
+| `meeting_minutes` | Meeting minutes | `none` |
+| `learnings` | Reusable learnings | `pending_run` |
+
+Badge counts are derived, never stored: the count of unexpired `ai_pending_run` rows for a
+`pending_run` feature, or unexpired `ai_proposal` rows for a `proposals` feature, or zero for `none`.
+A feature never sums two sources and the two units are never mixed. Expired rows never count, even
+before the sweep. `ai_dedup` and `ai_run_log` rows never count.
+
+## Provenance: source exclusion and task ownership
+
+Two predicates are kept apart and never merged.
+
+**Source exclusion** (`project::is_generated_root` / `is_generated_section`) excludes generated content
+from every feature's sources: project context, search/retrieval, curation and its prefilters, and any
+other scope a feature assembles.
+
+- A **generated root** is a **top-level** block (`parent_id` null) whose text, after `trim_start`,
+  starts with `[ai]` followed by end-of-text or whitespace, **or** the legacy `[agent]` prefix rule
+  (`project::is_agent_root`). `[ai]` is case-sensitive with a word boundary: `[AI] …`, `[ai]foo`,
+  nested `[ai] …` and mid-text occurrences are human content. The root's whole descendant subtree is
+  generated, whatever its text says. Multiple `[ai]` roots on one page are allowed.
+- A **generated section** is a **top-level** block whose text, trimmed at both ends, is exactly one of
+  `## Agent digest (auto-generated)`, `## Decisions (auto-generated)` or
+  `## Learnings (auto-generated)`. The section is the heading block plus its descendant subtree only;
+  the next top-level sibling is human content. Extra text, different casing and nested headings are
+  human blocks.
+- Each AI-owned heading is unique per page. If a page has two or more top-level blocks with the same
+  AI-owned heading, an operation that would write or replace that section, or read it as the feature's
+  previous output, is refused before any provider call with a sentence naming the page and heading; it
+  leaves a `refused` run-log row (`billed = false`) and changes no notes. Both duplicate sections stay
+  excluded from sources, and human blocks around them stay byte-identical.
+
+**Reserved prefix:** source exclusion is textual. A human **top-level** block that literally starts
+with `[ai] ` (or `[ai]` followed by whitespace) is treated as generated and excluded from sources,
+subtree included; there is no way to tell it from a generated root by text alone. Indent it or prefix
+other text to keep a human note in sources. A human block added as a child under a generated heading is
+inside the generated section: it is excluded from sources, and a feature refreshing that section may
+replace it. Exclusion alone never deletes or rewrites a block.
+
+**Task ownership** is separate: `project::is_agent_root` still matches only `[agent]`, so `[agent]`
+tasks belong to the external MCP agent and `[ai]` tasks belong to in-app features. `closable_agent_tasks`
+keeps refusing `[ai]` tasks; MCP can never close an in-app task and vice versa. Human blocks are never
+rewritten, except the three exceptions declared by their own issues: curation inbox (#107), open
+threads (#109) and meeting minutes with `keep_source` off (#110).
+
+## Shared validation counters
+
+Every feature's parse/validate returns one shape:
+`{ items, sentence, dropped, capped_output, truncated_input: { blocks, days }, raw_reply }`.
+Counting order is **entry cap → validation → output caps**; no item is counted twice and there is no
+bare `truncated` counter.
+
+- `dropped` — items removed by validation or by the feature's hard entry cap on the raw reply. Unit:
+  items.
+- `capped_output` — otherwise-valid output items trimmed by output caps after validation. Unit: items.
+- `truncated_input.blocks` — **citable source blocks** not sent because the input budget or a declared
+  input cap cut them. `truncated_input.days` — distinct source days with at least one omitted citable
+  block (0 for a scope with no journal days). Never added to item counts.
+- Context trimming (existing titles, page names and the like) is **not** a counter and is never
+  recorded in the run log; it appears only in the sheet sentence in its own unit (for example
+  `12 page names omitted`).
+
+Source-id discipline: blocks are sent with short ids (`b1`, `b2`, …) plus day/page framing, and claims
+carry `citations: [...]`. A claim citing an id that was not sent is dropped; citations render as
+`[[YYYY-MM-DD]]` day links. A claim with no surviving source is dropped or labelled unsourced by the
+feature, never silently kept.
+
+## Shared persistence
+
+The schema migration v10 adds four tables. Pending payloads are the only place note text is duplicated
+at rest; everything else holds hashes and metadata.
+
+- `ai_pending_run` — `{ feature, period, subject_id, payload, created_at, expires_at }`, linked to the
+  run-log row that produced it. Default expiry 7 days (a feature may declare shorter). Expired rows are
+  deleted on launch/timer and the linked unaccepted `success` row transitions to `expired`, without
+  payload.
+- `ai_proposal` — pending proposals only: `{ feature, payload, fingerprint, created_at, expires_at }`.
+  Default expiry 30 days. Deciding a proposal (accept, reject, or judge leave-as-is) deletes its row
+  and payload immediately and writes an `ai_dedup` record.
+- `ai_dedup` — one hash-only record per decided item, unique per `(feature, fingerprint)`:
+  `{ feature, state (accepted|rejected|judged_leave), fingerprint, source_hash, title_hash,
+  target_page_id?, created_at }`. Normalised titles are stored only as hashes, never in clear. There is
+  no payload and no `expires_at`: `ai_dedup` never expires and sits outside badge counts and every
+  purge (master-off and feature-off keep it).
+- `ai_run_log` — one row per run, billed or not: `{ feature, period, schedule_period, subject_id,
+  started_at, outcome (success|failure|empty|refused|expired|purged), billed, complete, sentence,
+  dropped, capped_output, truncated_input_blocks, truncated_input_days, source_hash, output_hash,
+  accepted_at }`. Metadata only, never payload or note text. No row is written only for no provider
+  configured and confirm-before-send cancelled; every other run records one row.
+  - `billed = true` exactly when the run invoked `ai::complete` (the internal JSON-mode retry is part
+    of the same attempt). `refused` (pre-send rejection: over budget, duplicate AI-owned heading,
+    invalid scope) is `billed = false`, moves backoff, does not satisfy the period/slot and does not
+    count toward the cap. Local `empty`/`success` results are `billed = false`, satisfy the period/slot
+    and do not count toward the cap.
+  - `period` is semantic: `day_close` → date being closed (`YYYY-MM-DD`, including a manual run for day
+    D), `weekly_review` → `YYYY-Www`, `project_digest` → through date `YYYY-MM-DD` with `subject_id`
+    the project page id, `curation` → `YYYY-Www` with `subject_id` null. Other features declare theirs
+    in their own issue; a feature with no natural period uses the run date. `schedule_period` is the
+    schedule slot (`YYYY-MM-DD` daily, `YYYY-Www` weekly) beside it, scoped per `subject_id`; a manual
+    run of a schedulable feature records its slot, and unscheduled features record null.
+  - Acceptance is recorded in place on the run's own row: `accepted_at`, post-edit `output_hash`, and
+    `complete = true` only when everything proposed was accepted with `dropped = 0`,
+    `capped_output = 0` and no feature completeness condition failed. Partial acceptance records
+    `complete = false` and keeps `source_hash`; `source_hash` is never cleared to mark partial work.
+    Accepting with zero items is a rejection (payload deleted, `accepted_at`/`complete` stay null).
+    Rejecting a pending run leaves `accepted_at`/`complete` null and satisfies its period and slot.
+    Accepting a run never mutates a prior accepted row; freshness reads the latest accepted row for
+    `(feature, period, subject_id)`. An accepted output stands in for its source only with
+    `complete = true` plus a matching `source_hash`.
+  - `expired` and `purged` are transitions of an unaccepted `success` row when its pending run expires
+    or is purged; an accepted row never transitions and its hashes are never rewritten.
+  - History derives `last_attempt` from every run row and `last_success` from `success`/`empty` rows
+    (including former successes later transitioned to `expired`/`purged`), scoped per feature and
+    `subject_id` (null is the feature-level bucket).
+
+Turning the master switch off purges all unaccepted pending runs and proposals (payloads included) and
+transitions linked unaccepted `success` rows to `purged`; turning one feature off purges only that
+feature. Pending proposal expiry/purge deletes the proposal and leaves producing run outcomes at
+`success`. Purge warnings/modals appear only for features whose declared `badge_source != none` and with
+unaccepted pending work; `badge_source = none` features (`dump`, `ask_journal`, `catch_up`,
+`meeting_minutes`) show no purge warning and no modal.
+
+## Scheduling and validation policy
+
+There is no daemon. A schedulable feature is due when the app runs (launch and coarse timer), its latest
+schedule slot is not consumed, no live pending result for that slot waits, backoff has elapsed and the
+billed-attempt cap for the slot is not reached. A missed run fires once for the latest missed or current
+period, never as a backlog. Due calculation is a pure function of injected local/UTC now plus the
+run-log rows.
+
+- A `success` consumes the slot (including one that defers scope); an `empty` consumes it only for the
+  `source_hash` recorded on its row, so changed material reopens the slot. `refused`/`failure` do not
+  consume it.
+- A `failure` or `refused` row backs off exponentially from `last_attempt`: 15 minutes doubling to a
+  6-hour cap. A success or empty resets backoff.
+- At most 5 billed attempts per `(feature, schedule_period, subject_id)`; only `billed = true` rows
+  count. Manual billed runs count toward the cap but are never blocked by it.
+- An unreviewed success whose pending result expired or was purged does not satisfy its period/slot and
+  does not block a re-run.
+- Scheduled results write a pending sheet that never auto-opens; the app-level strip/row and Settings'
+  **WAITING FOR REVIEW** list it, and clicking opens the shared review frame.
+
+## Shared review sheet and composite undo
+
+`AiReviewDialog.qml` is the shared frame: title, sentence, confirm/busy/error states, raw reply with
+Copy, fixed-order validation counters, generation guard, focus handling, keyboard operation and
+accessible names. Bodies plug into the frame:
+
+- `TreeLineBody.qml` — flat `{ index, depth, text, marker, scheduled, badge, citations }` lines with
+  checkboxes, parent-uncheck cascading, muted badge chips and `[[YYYY-MM-DD]]` citation lines. Used only
+  by `/dump` and day close/weekly review/project digest (#102/#103/#104).
+- Feature-owned bodies for #105–#111 (answer, brief, inbox, triage, minutes, decisions, learnings) live
+  in the same frame; the tree-line schema deliberately grows no editable fields, pickers or disabled
+  rows. `FixtureBody.qml` is the #101 test/livetest fixture.
+
+`/dump` is the first caller and keeps its one-step sheet, **Sorting…** busy state, line object names and
+behaviour, and is exempt from confirm-before-send in v1.
+
+The shared **composite undo** primitive (`Store::apply_composite`) writes page creation, block inserts,
+deletes, content updates (`Action::SetContent` under `Action::Composite`) and marker/schedule changes in
+one transaction and one undo group. One undo restores prior content byte-identical and removes/reverts
+the whole group; redo reapplies it. It covers note content only: undoing an accepted proposal does not
+restore inbox/proposal rows, remove `ai_dedup` records or clear the run log's `accepted_at`.
