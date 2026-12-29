@@ -471,11 +471,7 @@ impl DayCloseScope {
     /// The over-budget refusal sentence, naming D, total size, composition and the budget setting.
     pub fn budget_sentence(&self, budget_kib: u32) -> String {
         let blocks_kib = Self::kib(self.block_bytes);
-        let total_kib = if self.agenda_bytes > 0 {
-            blocks_kib + Self::kib(self.agenda_bytes)
-        } else {
-            blocks_kib
-        };
+        let total_kib = Self::kib(self.total_bytes);
         let composition = if self.agenda_count() > 0 {
             format!(
                 "with agenda rows ({blocks_kib} KiB of blocks, {} KiB of agenda)",

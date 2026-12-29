@@ -1542,7 +1542,7 @@ ApplicationWindow {
     }
 
     function startDayClose(date, opener) {
-        if (!date || !root.dayCloseAvailable()) return
+        if (!date || !root.isDateName(date) || !root.dayCloseAvailable()) return
         root.dayCloseReturn = opener === undefined ? null : opener
         journal.day_close(date)
     }
@@ -1815,7 +1815,7 @@ ApplicationWindow {
         const commands = root.availableBlockCommands()
         for (let i = 0; i < commands.length; i++) {
             const command = commands[i]
-            if (command.needsDate === true && (date === undefined || date === "")) continue
+            if (command.needsDate === true && !root.isDateName(date || "")) continue
             const words = (command.name + " " + command.match).toLowerCase().split(" ")
             for (let w = 0; w < words.length; w++) {
                 if (words[w].startsWith(needle)) {
@@ -2323,7 +2323,7 @@ ApplicationWindow {
         } else if (action === "close-day") {
             const date = item ? (item.rowDate || "") : ""
             if (!root.dayCloseAvailable()) return
-            if (date === "") {
+            if (!root.isDateName(date)) {
                 root.refuseSlash(qsTr("could not close the day: this block is not on a dated day"))
                 return
             }

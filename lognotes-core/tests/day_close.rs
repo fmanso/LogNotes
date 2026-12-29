@@ -11,7 +11,10 @@ use lognotes_core::ai::day_close::{
     standup_from_proposal, standup_from_root, validate_reply, write_close,
 };
 use lognotes_core::ai::settings::feature_key;
-use lognotes_core::ai::{self, Config, JsonMode, NewRunLog, RunOutcome, Session};
+use lognotes_core::ai::{
+    self, Config, DayOfWeek, DueContext, JsonMode, NewRunLog, NotDueReason, OtherReason,
+    RunOutcome, ScheduleConfig, ScheduleMode, Session,
+};
 
 fn add(store: &mut Store, page: i64, parent: Option<i64>, text: &str) -> i64 {
     store.insert_block(page, parent, text).expect("insert")
@@ -469,6 +472,11 @@ fn writing_replacing_undo_and_output_hash_detects_hand_edits() {
         replacement_warning(&store2, "2026-12-30", old).expect("warning"),
         Some(day_close::ReplaceWarning::UnknownHash)
     );
+    assert!(
+        day_close::ReplaceWarning::UnknownHash
+            .sentence("2026-12-30")
+            .contains("predates the run history")
+    );
 }
 
 #[test]
@@ -499,7 +507,39 @@ fn budget_counts_blocks_and_agenda_and_over_budget_sentence_names_both() {
     assert!(sentence.contains("KiB of agenda"), "{sentence}");
     assert_eq!(scope.block_count(), 1);
     assert_eq!(scope.agenda_count(), 1);
-    assert!(!scope.over_budget(128) || scope.total_bytes > 128 * 1024);
+    assert!(scope.over_budget(4));
+    assert!(!scope.over_budget(128));
+    let total_kib = scope.total_bytes.div_ceil(1024);
+    assert!(
+        sentence.contains(&format!("2026-12-29 is {total_kib} KiB with agenda rows")),
+        "the total rounds from total_bytes, not the sum of rounded parts: {sentence}"
+    );
+
+    // A refused row is unbilled, keeps the scope hash, and leaves the billed cap untouched.
+    let mut refused_store = Store::open_in_memory().expect("refused store");
+    refused_store
+        .log_ai_refusal(
+            day_close::FEATURE_ID,
+            "2026-12-29",
+            Some("2026-12-29"),
+            None,
+            Some("2026-12-29T19:00:00Z"),
+            &sentence,
+            Some(&scope.source_hash),
+        )
+        .expect("refusal row");
+    let rows = refused_store.ai_run_log().expect("run log");
+    let row = rows.first().expect("refused row");
+    assert_eq!(row.outcome, RunOutcome::Refused);
+    assert!(!row.billed);
+    assert_eq!(row.period, "2026-12-29");
+    assert_eq!(row.schedule_period.as_deref(), Some("2026-12-29"));
+    assert_eq!(row.source_hash.as_deref(), Some(scope.source_hash.as_str()));
+    assert_eq!(row.accepted_at, None);
+    assert_eq!(
+        ai::billed_attempts(&rows, day_close::FEATURE_ID, "2026-12-29", None),
+        0
+    );
 }
 
 #[test]
@@ -662,7 +702,7 @@ fn fake_provider_receives_the_scope_and_reply_writes_the_close() {
             "the previous close is not sent: {user}"
         );
         let reply = serde_json::json!({
-            "choices": [{"message": {"content": "{\"moved\":[{\"text\":\"Did it\",\"citations\":[\"b1\"]}],\"blocked\":[],\"decisions\":[],\"tomorrow\":[]}"}}]
+            "choices": [{"message": {"content": "{\"moved\":[{\"text\":\"Did it\",\"citations\":[\"b1\"]}],\"blocked\":[{\"text\":\"Waited\",\"citations\":[\"b1\"]}],\"decisions\":[],\"tomorrow\":[{\"text\":\"Review\",\"citations\":[\"b1\"]}]}"}}]
         })
         .to_string();
         write!(
@@ -686,7 +726,7 @@ fn fake_provider_receives_the_scope_and_reply_writes_the_close() {
     let user = server.join().expect("server");
     assert!(user.contains("[b1] 2026-12-29"));
     let proposal = validate_reply(&reply, &scope, &DayCloseSettings::default()).expect("proposal");
-    assert_eq!(proposal.lines.len(), 1);
+    assert_eq!(proposal.lines.len(), 3);
     let written = write_close(
         &mut store,
         "2026-12-29",
@@ -698,6 +738,13 @@ fn fake_provider_receives_the_scope_and_reply_writes_the_close() {
         close_roots(&store, "2026-12-29")
             .expect("roots")
             .contains(&written.root_id)
+    );
+    let standup = standup_from_root(&store, written.root_id)
+        .expect("local standup")
+        .expect("written close has a standup");
+    assert_eq!(
+        standup.text, "Yesterday: Did it\nToday: Review\nBlockers: Waited",
+        "the standup is built locally from the written close"
     );
 }
 
@@ -762,6 +809,376 @@ fn feature_settings_declare_the_day_close_keys() {
             .expect("settings")
             .budget_kib,
         16
+    );
+    assert!(
+        ai::settings::set_setting(&mut store, &feature_key("day_close", "standup"), "false")
+            .is_ok()
+    );
+    assert!(
+        !DayCloseSettings::from_store(&store)
+            .expect("settings")
+            .standup,
+        "the standup setting switches the copy affordance off"
+    );
+}
+
+#[test]
+fn section_off_acceptance_records_complete_false_with_hashes() {
+    let mut store = Store::open_in_memory().expect("store");
+    let day = store.ensure_journal_page("2026-12-29").expect("day");
+    add(&mut store, day, None, "moved block");
+    let scope = DayCloseScope::assemble(&store, "2026-12-29").expect("scope");
+    let settings = DayCloseSettings {
+        decisions: false,
+        ..DayCloseSettings::default()
+    };
+    let reply = r#"{
+      "moved": [{"text": "Shipped", "citations": ["b1"]}],
+      "blocked": [{"text": "Waiting", "citations": ["b1"]}],
+      "decisions": [{"text": "Not kept", "citations": ["b1"]}],
+      "tomorrow": []
+    }"#;
+    let proposal = validate_reply(reply, &scope, &settings).expect("proposal");
+    assert!(!proposal.all_sections_enabled);
+    assert_eq!(proposal.lines.len(), 2);
+    assert!(
+        proposal
+            .lines
+            .iter()
+            .all(|line| line.section != Section::Decisions)
+    );
+    let selected: Vec<&day_close::DayCloseLine> = proposal.lines.iter().collect();
+    let written = write_close(&mut store, "2026-12-29", None, &selected).expect("write");
+    let complete = proposal.complete_when_accepting(selected.len());
+    assert!(!complete, "a section switched off is a partial close");
+    let run = store
+        .record_ai_run(&NewRunLog {
+            feature: day_close::FEATURE_ID,
+            period: "2026-12-29",
+            schedule_period: Some("2026-12-29"),
+            subject_id: None,
+            started_at: Some("2026-12-29T19:00:00Z"),
+            outcome: RunOutcome::Success,
+            billed: true,
+            sentence: "Drafted",
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash: Some(&scope.source_hash),
+            output_hash: None,
+        })
+        .expect("run row");
+    store
+        .accept_ai_run(run, "2026-12-29T20:00:00Z", &written.output_hash, complete)
+        .expect("accept");
+    let rows = store.ai_run_log().expect("rows");
+    let accepted = rows.iter().find(|row| row.id == run).expect("accepted row");
+    assert_eq!(
+        accepted.accepted_at.as_deref(),
+        Some("2026-12-29T20:00:00Z")
+    );
+    assert_eq!(accepted.complete, Some(false));
+    assert_eq!(
+        accepted.source_hash.as_deref(),
+        Some(scope.source_hash.as_str())
+    );
+    assert_eq!(
+        accepted.output_hash.as_deref(),
+        Some(written.output_hash.as_str())
+    );
+    assert_eq!(accepted.schedule_period.as_deref(), Some("2026-12-29"));
+    assert_eq!(accepted.subject_id, None);
+}
+
+#[test]
+fn fake_provider_failure_and_malformed_leave_the_day_unchanged() {
+    let mut store = Store::open_in_memory().expect("store");
+    let day = store.ensure_journal_page("2026-12-29").expect("day");
+    add(&mut store, day, None, "human root");
+    let scope = DayCloseScope::assemble(&store, "2026-12-29").expect("scope");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        for response in [
+            ("401 Unauthorized", "{\"error\":\"bad key\"}"),
+            (
+                "200 OK",
+                "{\"choices\":[{\"message\":{\"content\":\"not json\"}}]}",
+            ),
+        ] {
+            let (mut stream, _) = accept(&listener, Duration::from_secs(5));
+            let _ = read_request(&mut stream);
+            let body = response.1;
+            write!(
+                &mut stream,
+                "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                response.0,
+                body.len()
+            )
+            .expect("write");
+            stream.flush().expect("flush");
+        }
+    });
+    let request = ai::feature_request(
+        day_close::FEATURE_ID,
+        &config(port),
+        ai::Language::Auto,
+        "2026-12-29",
+        &scope.scope_text(),
+    )
+    .expect("request");
+    let unauthorized = ai::complete(&config(port), &request).expect_err("401");
+    assert_eq!(
+        unauthorized.note(),
+        "the model refused the credentials (401): bad key"
+    );
+    assert_eq!(unauthorized.raw(), "");
+    let malformed_reply = ai::complete(&config(port), &request).expect("200 reply");
+    let parse_error =
+        validate_reply(&malformed_reply, &scope, &DayCloseSettings::default()).expect_err("bad");
+    let malformed = ai::FetchError::Malformed {
+        detail: parse_error.to_string(),
+        raw: malformed_reply.clone(),
+    };
+    assert_eq!(malformed.raw(), "not json");
+    assert!(malformed.note().contains("something unreadable"));
+    server.join().expect("server");
+    let before = store
+        .page_blocks_all(
+            store
+                .journal_page("2026-12-29")
+                .expect("page")
+                .expect("exists")
+                .id,
+        )
+        .expect("blocks");
+    assert!(close_roots(&store, "2026-12-29").expect("roots").is_empty());
+    let run = store
+        .record_ai_run(&NewRunLog {
+            feature: day_close::FEATURE_ID,
+            period: "2026-12-29",
+            schedule_period: Some("2026-12-29"),
+            subject_id: None,
+            started_at: Some("2026-12-29T19:00:00Z"),
+            outcome: RunOutcome::Failure,
+            billed: true,
+            sentence: &malformed.note(),
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash: Some(&scope.source_hash),
+            output_hash: None,
+        })
+        .expect("failure row");
+    let rows = store.ai_run_log().expect("rows");
+    let row = rows.iter().find(|row| row.id == run).expect("row");
+    assert_eq!(row.outcome, RunOutcome::Failure);
+    assert!(row.billed);
+    assert_eq!(row.accepted_at, None);
+    assert_eq!(row.source_hash.as_deref(), Some(scope.source_hash.as_str()));
+    let after = store
+        .page_blocks_all(
+            store
+                .journal_page("2026-12-29")
+                .expect("page")
+                .expect("exists")
+                .id,
+        )
+        .expect("blocks");
+    assert_eq!(after, before, "failures leave the day unchanged");
+}
+
+#[test]
+fn scheduled_due_day_close_refusals_backoff_cap_and_slot_rules() {
+    let schedule = ScheduleConfig {
+        mode: ScheduleMode::Daily,
+        day: DayOfWeek::Monday,
+        time: "08:30".to_string(),
+    };
+    let local_now = chrono::NaiveDate::from_ymd_opt(2026, 12, 28)
+        .expect("monday")
+        .and_hms_opt(7, 0, 0)
+        .expect("time");
+    let slot_date = schedule.latest_slot_date(local_now).expect("due slot");
+    assert_eq!(slot_date.format("%Y-%m-%d").to_string(), "2026-12-27");
+    let slot = "2026-12-27";
+    fn due_for<'a>(
+        schedule: &'a ScheduleConfig,
+        local_now: chrono::NaiveDateTime,
+        utc_now: &str,
+        rows: &'a [ai::RunLogRow],
+        hash: &'a str,
+        pending: bool,
+    ) -> DueContext<'a> {
+        DueContext {
+            feature_id: day_close::FEATURE_ID,
+            cadence: ai::Cadence::Daily,
+            schedule,
+            local_now,
+            utc_now: chrono::DateTime::parse_from_rfc3339(utc_now)
+                .expect("utc")
+                .with_timezone(&chrono::Utc),
+            subject_id: None,
+            rows,
+            current_source_hash: Some(hash),
+            live_pending_for_slot: pending,
+        }
+    }
+    let mut store = Store::open_in_memory().expect("store");
+    let day = store.ensure_journal_page(slot).expect("slot day");
+    add(&mut store, day, None, "sunday material");
+    let scope = DayCloseScope::assemble(&store, slot).expect("scope");
+    let hash = scope.source_hash.as_str();
+
+    // No rows: due for the latest slot date. A live pending run stops a second prepare.
+    let empty_rows = store.ai_run_log().expect("rows");
+    assert!(
+        ai::due(&due_for(
+            &schedule,
+            local_now,
+            "2026-12-28T06:00:00Z",
+            &empty_rows,
+            hash,
+            false
+        ))
+        .due
+    );
+    assert_eq!(
+        ai::due(&due_for(
+            &schedule,
+            local_now,
+            "2026-12-28T06:00:00Z",
+            &empty_rows,
+            hash,
+            true
+        ))
+        .reason,
+        OtherReason::NotDue(NotDueReason::Pending)
+    );
+
+    // A refused row is unbilled, backs off, and does not hit the cap.
+    store
+        .log_ai_refusal(
+            day_close::FEATURE_ID,
+            slot,
+            Some(slot),
+            None,
+            Some("2026-12-28T06:00:00Z"),
+            "over budget",
+            Some(hash),
+        )
+        .expect("refusal");
+    let refused_rows = store.ai_run_log().expect("rows");
+    assert_eq!(
+        ai::due(&due_for(
+            &schedule,
+            local_now,
+            "2026-12-28T06:05:00Z",
+            &refused_rows,
+            hash,
+            false
+        ))
+        .reason,
+        OtherReason::NotDue(NotDueReason::Backoff)
+    );
+    assert!(
+        ai::due(&due_for(
+            &schedule,
+            local_now,
+            "2026-12-28T06:16:00Z",
+            &refused_rows,
+            hash,
+            false
+        ))
+        .due
+    );
+    assert_eq!(
+        ai::billed_attempts(&refused_rows, day_close::FEATURE_ID, slot, None),
+        0
+    );
+
+    // Five billed failures hit the cap even after backoff has elapsed.
+    for index in 0..5 {
+        store
+            .record_ai_run(&NewRunLog {
+                feature: day_close::FEATURE_ID,
+                period: slot,
+                schedule_period: Some(slot),
+                subject_id: None,
+                started_at: Some(&format!("2026-12-28T06:1{index}:00Z")),
+                outcome: RunOutcome::Failure,
+                billed: true,
+                sentence: "failed",
+                dropped: 0,
+                capped_output: 0,
+                truncated_input_blocks: 0,
+                truncated_input_days: 0,
+                source_hash: Some(hash),
+                output_hash: None,
+            })
+            .expect("failure row");
+    }
+    let capped_rows = store.ai_run_log().expect("rows");
+    let capped = ai::due(&due_for(
+        &schedule,
+        local_now,
+        "2026-12-28T10:00:00Z",
+        &capped_rows,
+        hash,
+        false,
+    ));
+    assert!(!capped.due);
+    assert_eq!(capped.reason, OtherReason::NotDue(NotDueReason::Cap));
+    assert_eq!(capped.billed_attempts, 5);
+
+    // An accepted/empty slot is consumed for its chunk; a changed chunk reopens it.
+    let mut consumed_store = Store::open_in_memory().expect("consumed store");
+    let day = consumed_store.ensure_journal_page(slot).expect("day");
+    add(&mut consumed_store, day, None, "material");
+    let consumed_scope = DayCloseScope::assemble(&consumed_store, slot).expect("scope");
+    consumed_store
+        .record_ai_run(&NewRunLog {
+            feature: day_close::FEATURE_ID,
+            period: slot,
+            schedule_period: Some(slot),
+            subject_id: None,
+            started_at: Some("2026-12-28T06:00:00Z"),
+            outcome: RunOutcome::Empty,
+            billed: false,
+            sentence: "empty",
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash: Some(&consumed_scope.source_hash),
+            output_hash: None,
+        })
+        .expect("empty row");
+    let consumed_rows = consumed_store.ai_run_log().expect("rows");
+    assert_eq!(
+        ai::due(&due_for(
+            &schedule,
+            local_now,
+            "2026-12-28T06:16:00Z",
+            &consumed_rows,
+            &consumed_scope.source_hash,
+            false
+        ))
+        .reason,
+        OtherReason::NotDue(NotDueReason::SlotConsumed)
+    );
+    assert!(
+        ai::due(&due_for(
+            &schedule,
+            local_now,
+            "2026-12-28T06:16:00Z",
+            &consumed_rows,
+            "different-chunk",
+            false
+        ))
+        .due
     );
 }
 

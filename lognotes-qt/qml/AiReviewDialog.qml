@@ -99,18 +99,23 @@ ThemedDialogBase {
     }
 
     function accept() {
-        if (!resultVisible || !canAccept) {
-            return
-        }
-        if (confirmingAccept) {
-            confirmingAccept = false
-            acceptRequested(generation)
+        if (!resultVisible || !canAccept || confirmingAccept) {
             return
         }
         if (acceptConfirmText !== "") {
             confirmingAccept = true
+            cancelButton.forceActiveFocus()
+            focusTimer.restart()
             return
         }
+        acceptRequested(generation)
+    }
+
+    function confirmAccept() {
+        if (!resultVisible || !canAccept || !confirmingAccept) {
+            return
+        }
+        confirmingAccept = false
         acceptRequested(generation)
     }
 
@@ -433,7 +438,13 @@ ThemedDialogBase {
                         variant: aiDialog.confirmingAccept ? "danger" : "primary"
                         enabled: aiDialog.canAccept
                         Accessible.description: enabled ? "" : aiDialog.acceptDisabledReason
-                        onClicked: aiDialog.accept()
+                        onClicked: {
+                            if (aiDialog.confirmingAccept) {
+                                aiDialog.confirmAccept()
+                            } else {
+                                aiDialog.accept()
+                            }
+                        }
                     }
                 }
             }

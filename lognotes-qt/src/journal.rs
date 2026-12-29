@@ -3068,6 +3068,19 @@ impl DayCloseWorker {
         self.copy_nonce = self.copy_nonce.wrapping_add(1);
         self.copy_nonce
     }
+
+    fn can_start_manual(&self) -> bool {
+        self.active.is_none()
+    }
+
+    fn can_send(&self, generation: u64) -> bool {
+        let Some(active) = self.active else {
+            return false;
+        };
+        self.runs.get(&active).is_some_and(|run| {
+            run.generation == generation && !run.scheduled && !run.sent && run.proposal.is_none()
+        })
+    }
 }
 
 struct DayCloseRun {
@@ -3075,6 +3088,7 @@ struct DayCloseRun {
     generation: u64,
     date: String,
     scheduled: bool,
+    sent: bool,
     scope: Option<lognotes_core::ai::day_close::DayCloseScope>,
     settings: lognotes_core::ai::day_close::DayCloseSettings,
     proposal: Option<lognotes_core::ai::day_close::DayCloseProposal>,
@@ -3488,6 +3502,7 @@ fn start_day_close_manual(
         generation,
         date: date.to_string(),
         scheduled: false,
+        sent: false,
         scope: Some(scope),
         settings,
         proposal: None,
@@ -3529,9 +3544,14 @@ fn start_day_close_manual(
             None,
         );
         queue_sheet(queue, sheet);
-    } else if let Some(run) = worker.runs.get(&token) {
-        let spawned = spawn_day_close_provider(store, run, queue, tx, true);
+    } else if let Some(run) = worker.runs.get_mut(&token) {
+        run.sent = true;
+        let spawned = worker
+            .runs
+            .get(&token)
+            .is_some_and(|run| spawn_day_close_provider(store, run, queue, tx, true));
         if !spawned {
+            worker.runs.remove(&token);
             worker.active = None;
         }
     }
@@ -3600,6 +3620,7 @@ fn start_day_close_scheduled(
         generation: 0,
         date: date.to_string(),
         scheduled: true,
+        sent: false,
         scope: Some(scope),
         settings,
         proposal: None,
@@ -3608,6 +3629,9 @@ fn start_day_close_scheduled(
         old_root: roots.first().copied(),
     };
     worker.runs.insert(token, run);
+    if let Some(run) = worker.runs.get_mut(&token) {
+        run.sent = true;
+    }
     let spawned = worker
         .runs
         .get(&token)
@@ -4529,6 +4553,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                                             generation,
                                             date: payload.date,
                                             scheduled: true,
+                                            sent: false,
                                             scope: None,
                                             settings,
                                             proposal: Some(proposal),
@@ -4588,6 +4613,9 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                 generation,
                 queue,
             } => {
+                if !day_close.can_start_manual() {
+                    continue;
+                }
                 if let Some(store) = store.as_mut() {
                     start_day_close_manual(store, &mut day_close, generation, &date, &queue, &tx);
                 }
@@ -4596,20 +4624,21 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                 let Some(store) = store.as_mut() else {
                     continue;
                 };
+                if !day_close.can_send(generation) {
+                    continue;
+                }
                 let Some(active) = day_close.active else {
                     continue;
                 };
-                let in_flight = day_close.runs.get(&active).is_some_and(|run| {
-                    run.generation == generation && !run.scheduled && run.proposal.is_none()
-                });
-                if !in_flight {
-                    continue;
+                if let Some(run) = day_close.runs.get_mut(&active) {
+                    run.sent = true;
                 }
                 let spawned = day_close
                     .runs
                     .get(&active)
                     .is_some_and(|run| spawn_day_close_provider(store, run, &queue, &tx, true));
                 if !spawned {
+                    day_close.runs.remove(&active);
                     day_close.active = None;
                 }
             }
@@ -7935,5 +7964,66 @@ mod tests {
             "the alt match is picked out inside the bracket: {html}"
         );
         assert!(!html.contains("asset:"), "no hash in the snippet: {html}");
+    }
+    #[test]
+    fn day_close_worker_guards_active_start_and_repeated_send() {
+        let run = |token: u64, generation: u64, scheduled: bool, sent: bool| DayCloseRun {
+            token,
+            generation,
+            date: "2026-12-29".to_string(),
+            scheduled,
+            sent,
+            scope: None,
+            settings: lognotes_core::ai::day_close::DayCloseSettings::default(),
+            proposal: None,
+            run_id: None,
+            pending_id: None,
+            old_root: None,
+        };
+        let mut worker = DayCloseWorker::default();
+        assert!(worker.can_start_manual());
+        assert!(!worker.can_send(1));
+        worker.runs.insert(1, run(1, 7, false, false));
+        worker.active = Some(1);
+        assert!(
+            !worker.can_start_manual(),
+            "a second start waits for the active run"
+        );
+        assert!(worker.can_send(7));
+        assert!(!worker.can_send(8), "a stale generation cannot send");
+        if let Some(active) = worker.runs.get_mut(&1) {
+            active.sent = true;
+        }
+        assert!(
+            !worker.can_send(7),
+            "a request in flight cannot be sent twice"
+        );
+        worker.runs.insert(2, run(2, 9, true, false));
+        worker.active = Some(2);
+        assert!(
+            !worker.can_send(9),
+            "a scheduled run is not sent from the sheet"
+        );
+        worker.runs.insert(3, run(3, 10, false, false));
+        worker.active = Some(3);
+        worker.runs.get_mut(&3).expect("run").proposal = Some(
+            lognotes_core::ai::day_close::validate_reply(
+                r#"{"moved":[],"blocked":[],"decisions":[],"tomorrow":[]}"#,
+                &lognotes_core::ai::day_close::DayCloseScope {
+                    date: "2026-12-29".to_string(),
+                    sources: Vec::new(),
+                    source_hash: lognotes_core::ai::day_close::source_hash(&[]),
+                    block_bytes: 0,
+                    agenda_bytes: 0,
+                    total_bytes: 0,
+                },
+                &lognotes_core::ai::day_close::DayCloseSettings::default(),
+            )
+            .expect("empty proposal"),
+        );
+        assert!(
+            !worker.can_send(10),
+            "a reviewed proposal has nothing left to send"
+        );
     }
 }

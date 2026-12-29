@@ -64,6 +64,9 @@ Item {
     // The stable id the history entry stores; a row index moves, a block id does not.
     property int rowBlockId: rowData.blockId
     property bool rowClosed: rowData.closed
+    readonly property bool dayCloseAvailableHere: host && host.aiState
+            && host.aiState.enabled === true && host.aiFeatureEnabled("day_close")
+            && host.aiState.provider && host.aiState.provider.status === "valid"
     readonly property bool showsDayCloseStandup: rowData.kind === "block"
             && rowData.depth === 0 && rowData.text === "[ai] Day close"
             && host.isDateName(rowDate) && host.dayCloseAvailable()
@@ -215,37 +218,26 @@ Item {
         visible: rowItem.isHeading
                  && (dayCloseControl.visible || dayModeControl.visible)
 
-        Item {
-            visible: dayCloseControl.visible
-            width: visible ? dayCloseControl.width : 0
-            height: theme.dvalue(28)
-
-            DayCloseControl {
-                id: dayCloseControl
-                host: rowItem.host
-                journal: rowItem.journal
-                theme: rowItem.theme
-                dayDate: rowData.date
-                closed: rowItem.rowClosed
-                anchors.verticalCenter: parent.verticalCenter
-            }
+        DayCloseControl {
+            id: dayCloseControl
+            host: rowItem.host
+            journal: rowItem.journal
+            theme: rowItem.theme
+            dayDate: rowData.date
+            closed: rowItem.rowClosed
+            available: rowItem.dayCloseAvailableHere
+            anchors.verticalCenter: parent.verticalCenter
         }
 
-        Item {
-            visible: dayModeControl.visible
-            width: visible ? dayModeControl.width : 0
-            height: theme.dvalue(28)
-
-            DayModeControl {
-                id: dayModeControl
-                host: rowItem.host
-                journal: rowItem.journal
-                theme: rowItem.theme
-                visible: host.offersDayMode(rowData.kind, rowData.date)
-                dayDate: rowData.date
-                mode: rowData.dayMode
-                anchors.verticalCenter: parent.verticalCenter
-            }
+        DayModeControl {
+            id: dayModeControl
+            host: rowItem.host
+            journal: rowItem.journal
+            theme: rowItem.theme
+            visible: host.offersDayMode(rowData.kind, rowData.date)
+            dayDate: rowData.date
+            mode: rowData.dayMode
+            anchors.verticalCenter: parent.verticalCenter
         }
     }
 

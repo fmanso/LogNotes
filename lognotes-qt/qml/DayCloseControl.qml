@@ -10,7 +10,7 @@ Item {
     property Theme theme
     property string dayDate: ""
     property bool closed: false
-    readonly property bool available: host ? host.dayCloseAvailable() : false
+    property bool available: false
     readonly property string longDate: Qt.formatDate(new Date(dayDate + "T12:00:00"),
                                                     "dddd, MMMM d, yyyy")
     readonly property bool focusWanted: host
