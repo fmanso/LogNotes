@@ -98,7 +98,7 @@ impl CitableBlock {
             bytes += 1 + day.len(); // " day"
         }
         if let Some(page) = &self.page {
-            bytes += " · ".len() + page.len();
+            bytes += if self.day.is_some() { " · ".len() } else { 1 } + page.len();
         }
         bytes += 1; // newline
         bytes + self.content.len()
@@ -127,7 +127,11 @@ impl CitableScope {
                 out.push_str(day);
             }
             if let Some(page) = &block.page {
-                out.push_str(" · ");
+                if block.day.is_some() {
+                    out.push_str(" · ");
+                } else {
+                    out.push(' ');
+                }
                 out.push_str(page);
             }
             out.push('\n');
@@ -136,11 +140,18 @@ impl CitableScope {
         out
     }
 
-    /// Map every sent source id to the day a citation renders as.
+    /// Map every sent source id to the page a citation renders as: the journal date when the
+    /// source lives on a journal day, otherwise the named page. The scheduled date is never a
+    /// citation target.
     pub fn citation_sources(&self) -> BTreeMap<String, Option<String>> {
         self.blocks
             .iter()
-            .map(|block| (block.source_id.clone(), block.day.clone()))
+            .map(|block| {
+                (
+                    block.source_id.clone(),
+                    block.day.clone().or_else(|| block.page.clone()),
+                )
+            })
             .collect()
     }
 }
@@ -197,7 +208,7 @@ pub struct Citations {
 }
 
 impl Citations {
-    /// The project-digest convention: `[[YYYY-MM-DD]]` day links.
+    /// One `[[destination]]` link per distinct destination, in first-cited order.
     pub fn rendered(&self) -> String {
         self.days
             .iter()
@@ -208,7 +219,7 @@ impl Citations {
 }
 
 /// Resolve a claim's citations. Any id not sent drops the claim; an empty citation list is a
-/// missing source. Duplicate days collapse, order is preserved.
+/// missing source. Duplicate destinations collapse, order is preserved.
 pub fn resolve_citations(
     raw: &[String],
     sent: &BTreeMap<String, Option<String>>,

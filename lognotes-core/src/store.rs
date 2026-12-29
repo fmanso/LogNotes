@@ -1547,6 +1547,18 @@ impl Store {
             .collect())
     }
 
+    /// The agenda rows a feature may use as sources: [`Store::agenda`] with every row inside a
+    /// generated root or generated section excluded by the #101 predicates. The agenda view itself
+    /// keeps using [`Store::agenda`] unchanged.
+    pub fn agenda_sources(&self, anchor: &str, horizon_days: u32) -> Result<Vec<AgendaRow>> {
+        let excluded = generated_block_ids_on(&self.conn)?;
+        Ok(self
+            .agenda(anchor, horizon_days)?
+            .into_iter()
+            .filter(|row| !excluded.contains(&row.block.id))
+            .collect())
+    }
+
     /// Blocks that reference `page`: explicit links first, then plain mentions.
     ///
     /// Mentions come from the full-text index, minus the blocks that already link, and are matched on
@@ -2882,6 +2894,83 @@ impl Store {
                     inverses.push(apply_action(&tx, &Action::Insert { record })?);
                     outcome.inserted.push(id);
                 }
+                CompositeOp::InsertTree {
+                    page,
+                    parent_id,
+                    after,
+                    roots,
+                } => {
+                    validate_tree(roots)?;
+                    let (page_id, label) = match page {
+                        PageRef::Existing(id) => {
+                            page_record(&tx, *id)?;
+                            (*id, id.to_string())
+                        }
+                        PageRef::Named(name) => {
+                            let (id, _) = ensure_composite_named_page(&tx, name, &mut inverses)?;
+                            (id, name.clone())
+                        }
+                        PageRef::Journal(date) => {
+                            let (id, _) = ensure_composite_journal_page(&tx, date, &mut inverses)?;
+                            (id, date.clone())
+                        }
+                    };
+                    outcome.pages.push((label, page_id));
+                    let (resolved_parent, order_key) = match after {
+                        Some(anchor_id) => {
+                            let anchor = block_record(&tx, *anchor_id)?;
+                            if anchor.page_id != page_id {
+                                return Err(Error::NotFound(*anchor_id));
+                            }
+                            if let Some(parent) = parent_id
+                                && Some(*parent) != anchor.parent_id
+                            {
+                                return Err(Error::InvalidPosition {
+                                    prev: None,
+                                    next: None,
+                                });
+                            }
+                            let next = next_sibling_key_on(
+                                &tx,
+                                page_id,
+                                anchor.parent_id,
+                                &anchor.order_key,
+                            )?;
+                            let key = key_between(Some(&anchor.order_key), next.as_deref())?;
+                            (anchor.parent_id, key)
+                        }
+                        None => {
+                            if let Some(parent) = parent_id {
+                                let parent_record = block_record(&tx, *parent)?;
+                                if parent_record.page_id != page_id {
+                                    return Err(Error::NotFound(*parent));
+                                }
+                            }
+                            let last = match parent_id {
+                                Some(parent) => last_child_key(&tx, *parent)?,
+                                None => last_top_key(&tx, page_id)?,
+                            };
+                            let key = key_between(last.as_deref(), None)?;
+                            (*parent_id, key)
+                        }
+                    };
+                    let mut key = order_key;
+                    for root in roots {
+                        let mut ids = Vec::new();
+                        insert_composite_tree(
+                            &tx,
+                            page_id,
+                            resolved_parent,
+                            &key,
+                            root,
+                            &mut inverses,
+                            &mut ids,
+                        )?;
+                        outcome.inserted.extend(ids);
+                        let next = next_sibling_key_on(&tx, page_id, resolved_parent, &key)?;
+                        key = key_between(Some(&key), next.as_deref())?;
+                    }
+                }
                 CompositeOp::DeleteBlock { block_id } => {
                     inverses.push(apply_action(
                         &tx,
@@ -3303,6 +3392,35 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Accept a run that has no pending payload (a manual review sheet): set `accepted_at`, the
+    /// post-edit `output_hash` and `complete` on the run's own row. `complete` is forced false when
+    /// the run recorded dropped or capped items. `source_hash` and `outcome` are unchanged.
+    pub fn accept_ai_run(
+        &mut self,
+        run_id: i64,
+        accepted_at: &str,
+        output_hash: &str,
+        complete: bool,
+    ) -> Result<()> {
+        let (dropped, capped): (i64, i64) = self
+            .conn
+            .query_row(
+                "SELECT dropped, capped_output FROM ai_run_log WHERE id = ?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound(run_id))?;
+        let complete = complete && dropped == 0 && capped == 0;
+        self.conn.execute(
+            "UPDATE ai_run_log
+             SET accepted_at = ?2, output_hash = ?3, complete = ?4
+             WHERE id = ?1",
+            params![run_id, accepted_at, output_hash, i64::from(complete)],
+        )?;
+        Ok(())
     }
 
     /// Accept a pending run: set `accepted_at`, the post-edit `output_hash` and `complete` on the
@@ -4905,6 +5023,36 @@ fn append_child(
         None,
         inverses,
     )
+}
+
+/// Insert one `NewBlock` subtree inside a composite transaction, recording each block id in
+/// pre-order and each inverse in the same group.
+fn insert_composite_tree(
+    conn: &Connection,
+    page_id: i64,
+    parent_id: Option<i64>,
+    order_key: &str,
+    node: &NewBlock,
+    inverses: &mut Vec<Action>,
+    inserted: &mut Vec<i64>,
+) -> Result<i64> {
+    let id = insert_block_at(
+        conn,
+        page_id,
+        parent_id,
+        order_key,
+        &node.text,
+        node.marker,
+        node.scheduled_date.clone(),
+        inverses,
+    )?;
+    inserted.push(id);
+    for child in &node.children {
+        let last = last_child_key(conn, id)?;
+        let key = key_between(last.as_deref(), None)?;
+        insert_composite_tree(conn, page_id, Some(id), &key, child, inverses, inserted)?;
+    }
+    Ok(id)
 }
 
 fn insert_tree(

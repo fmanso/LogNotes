@@ -207,6 +207,27 @@ fn schedule_spec(cadence: Cadence) -> SettingSpec {
     spec
 }
 
+fn day_close_schedule_spec() -> SettingSpec {
+    let mut spec = SettingSpec::new(
+        "schedule",
+        SettingKind::Schedule,
+        "Schedule",
+        json!({"mode": "manual", "day": "mon", "time": "18:30"}),
+    )
+    .description("Runs daily at the chosen time and sends without asking.");
+    spec.options = vec![
+        EnumOption {
+            value: "manual".to_string(),
+            label: "Manual".to_string(),
+        },
+        EnumOption {
+            value: "daily".to_string(),
+            label: "Daily".to_string(),
+        },
+    ];
+    spec
+}
+
 pub fn schedule_mode_options() -> Vec<EnumOption> {
     vec![
         EnumOption {
@@ -309,13 +330,49 @@ pub fn canonical_features() -> Vec<Feature> {
         feature(
             "day_close",
             "Day close",
-            "Closes the day into a summary, tasks and open threads.",
-            "today's pages and blocks.",
-            "A stronger model gives a better day summary.",
+            "Closes a day into what moved, what is blocked, decisions and what tomorrow starts with.",
+            "the day's blocks, plus its open scheduled tasks (due or overdue on that day).",
+            "A quick model is enough for one day.",
             BadgeSource::PendingRun,
             Some(Cadence::Daily),
             DAY_CLOSE_PROMPT,
-            vec![schedule_spec(Cadence::Daily)],
+            vec![
+                SettingSpec::new(
+                    "budget_kib",
+                    SettingKind::Number,
+                    "Input budget",
+                    json!(24),
+                )
+                .description(
+                    "Largest scope sent to the model. Above it the close stops and sends nothing.",
+                )
+                .range(4.0, 128.0, 4.0)
+                .unit("KiB"),
+                SettingSpec::new("moved", SettingKind::Bool, "Moved", json!(true))
+                    .description("Include this section in the close."),
+                SettingSpec::new("blocked", SettingKind::Bool, "Blocked", json!(true))
+                    .description("Include this section in the close."),
+                SettingSpec::new("decisions", SettingKind::Bool, "Decisions", json!(true))
+                    .description("Include this section in the close."),
+                SettingSpec::new("tomorrow", SettingKind::Bool, "Tomorrow", json!(true))
+                    .description("Include this section in the close."),
+                SettingSpec::new(
+                    "max_items",
+                    SettingKind::Number,
+                    "Items per section",
+                    json!(5),
+                )
+                .description("Most lines the model may return in each section.")
+                .range(1.0, 20.0, 1.0),
+                SettingSpec::new(
+                    "standup",
+                    SettingKind::Bool,
+                    "Copy standup button",
+                    json!(true),
+                )
+                .description("Offer Copy standup in the sheet and on the written close."),
+                day_close_schedule_spec(),
+            ],
         ),
         feature(
             "weekly_review",

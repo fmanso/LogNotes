@@ -973,6 +973,13 @@ bool lognotes_set_clipboard_text(const QString& text) {
     return true;
 }
 
+QString lognotes_clipboard_text() {
+    if (auto* clipboard = QGuiApplication::clipboard()) {
+        return clipboard->text();
+    }
+    return QString();
+}
+
 bool lognotes_set_clipboard_image_and_text(const QString& text) {
     auto* mime = new QMimeData();
     mime->setImageData(clipboard_picture(64, 48));

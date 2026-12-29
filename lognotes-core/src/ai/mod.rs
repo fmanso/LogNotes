@@ -5,6 +5,7 @@
 mod client;
 pub mod composite;
 mod config;
+pub mod day_close;
 mod dump;
 pub mod persistence;
 pub mod registry;
@@ -16,6 +17,13 @@ pub mod validation;
 pub use client::{ChatRequest, FetchError, Message, Role, complete};
 pub use composite::{CompositeOp, CompositeOutcome, PageRef};
 pub use config::{Config, ConfigError, JsonMode, Session};
+pub use day_close::{
+    DayCloseLine, DayCloseParseError, DayClosePayload, DayCloseProposal, DayCloseScope,
+    DayCloseSettings, DayCloseSource, Home, ReplaceWarning, Section, SourceKind, StandupText,
+    WrittenClose, clean_standup_line, close_output_hash, close_roots, close_subtree_hash,
+    normalize_standup_text, replacement_warning, source_hash, standup_from_proposal,
+    standup_from_root, standup_sentence, validate_reply, write_close,
+};
 pub use dump::{
     DumpProposal, Line, MAX_DEPTH, MAX_NODES, MAX_SOURCE_BYTES, ParseError, ParsedDump,
     SourceError, check_source, interpret, interpret_with_language, parse, request,

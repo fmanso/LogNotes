@@ -74,7 +74,9 @@ ThemedDialogBase {
                     ["/delete", qsTr("Delete this block and its children")],
                     ["/indent /outdent", qsTr("Indent or outdent this block")],
                     ["/image", qsTr("Insert an image from a file (paste and drop work too)")]
-                ] }
+                ].concat(host.dayCloseAvailable && host.dayCloseAvailable()
+                         ? [["/close", qsTr("Close the day of the block you are in")]]
+                         : []) }
             ]
 
             delegate: Column {

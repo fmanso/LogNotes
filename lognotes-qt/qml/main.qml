@@ -70,6 +70,21 @@ ApplicationWindow {
         dayModeFocusTimeout.restart()
     }
 
+    // The heading Close-the-day button that should regain focus after its sheet closes.
+    property string dayCloseFocusDate: ""
+    property bool dayCloseFocusPending: false
+    Timer {
+        id: dayCloseFocusTimeout
+        interval: 2000
+        onTriggered: root.dayCloseFocusPending = false
+    }
+
+    function holdDayCloseFocus(date) {
+        root.dayCloseFocusDate = date
+        root.dayCloseFocusPending = true
+        dayCloseFocusTimeout.restart()
+    }
+
     // A Remote switch press flips on the press, and the write's snapshot then destroys the
     // delegate the button is still held on. Until the press ages out, the column is not
     // interactive, so the moves and release that follow the rebuild cannot be taken by the
@@ -908,6 +923,10 @@ ApplicationWindow {
             root.syncAiSheet()
         }
 
+        function onAi_copyChanged() {
+            root.handleAiCopy()
+        }
+
         function onRevisionChanged() {
             // `rebuilding` stays up for the rest of this turn: the delegate that was just destroyed
             // reports its blur *after* this handler, and that blur must not render the block the
@@ -1478,6 +1497,101 @@ ApplicationWindow {
                              test: { state: "idle", message: "" } })
     property var aiSheet: ({ active: false })
     property var aiSheetReturnItem: null
+    property var dayCloseReturn: null
+    property bool aiSheetCopied: false
+    property string aiSheetStatusText: ""
+    property int aiCopySeenNonce: 0
+    property int aiSheetSeenGeneration: -1
+
+    function dayCloseAvailable() {
+        return root.aiState && root.aiState.enabled === true
+                && root.aiFeatureEnabled("day_close")
+                && root.aiState.provider && root.aiState.provider.status === "valid"
+    }
+
+    function aiFeatureSetting(id, key) {
+        const features = root.aiState && root.aiState.features ? root.aiState.features : []
+        for (let i = 0; i < features.length; i++) {
+            if (features[i].id !== id) continue
+            const settings = features[i].settings || []
+            for (let j = 0; j < settings.length; j++) {
+                if (settings[j].key === key) return settings[j].value
+            }
+        }
+        return undefined
+    }
+
+    function dayCloseStandupEnabled() {
+        if (!root.aiFeatureEnabled("day_close")) return false
+        return root.aiFeatureSetting("day_close", "standup") !== false
+    }
+
+    function setAiSetting(key, value) {
+        journal.set_ai_setting(key, value)
+    }
+
+    function refreshAiSchedule() {
+        journal.ai_tick()
+    }
+
+    function isoNextDay(date) {
+        if (!date) return ""
+        const when = new Date(date + "T12:00:00")
+        when.setDate(when.getDate() + 1)
+        return Qt.formatDate(when, "yyyy-MM-dd")
+    }
+
+    function startDayClose(date, opener) {
+        if (!date || !root.dayCloseAvailable()) return
+        root.dayCloseReturn = opener === undefined ? null : opener
+        journal.day_close(date)
+    }
+
+    function copyDayCloseStandupFromSheet() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "day_close") return
+        const accepted = aiFixtureTree.acceptedIndices()
+        journal.day_close_copy_standup(sheet.generation || 0, JSON.stringify(accepted))
+    }
+
+    function copyDayCloseStandupRoot(blockId, date) {
+        if (!root.dayCloseAvailable()) return
+        journal.day_close_copy_standup_root(blockId)
+    }
+
+    function handleAiCopy() {
+        let copy = null
+        try {
+            copy = JSON.parse(journal.ai_copy)
+        } catch (error) {
+            copy = null
+        }
+        if (copy === null || copy.nonce === root.aiCopySeenNonce) return
+        root.aiCopySeenNonce = copy.nonce
+        standupClipboard.text = copy.text || ""
+        standupClipboard.selectAll()
+        standupClipboard.copy()
+        const sentence = copy.sentence || ""
+        if (sentence !== "") standupClipboard.announce(sentence)
+        if (copy.source === "sheet") {
+            root.aiSheetCopied = true
+            root.aiSheetStatusText = sentence
+            aiSheetCopyReset.restart()
+        }
+    }
+
+    function restoreDayCloseFocus(target) {
+        if (target === null || target === undefined) return
+        if (target.kind === "heading") {
+            root.holdDayCloseFocus(target.date)
+            return
+        }
+        if (target.kind === "editor") {
+            let row = journal.row_for_block(target.blockId)
+            if (row < 0 && target.row !== undefined) row = target.row
+            if (row >= 0) root.beginEdit(row, 0)
+        }
+    }
 
     function refreshAiState() {
         let parsed = null
@@ -1508,6 +1622,12 @@ ApplicationWindow {
         }
         root.aiSheet = sheet
         if (sheet.active) {
+            const generation = sheet.generation || 0
+            if (generation !== root.aiSheetSeenGeneration) {
+                root.aiSheetSeenGeneration = generation
+                root.aiSheetCopied = false
+                root.aiSheetStatusText = ""
+            }
             if (sheet.body === "tree") {
                 aiFixtureTree.setLines(sheet.lines || [])
             } else {
@@ -1524,7 +1644,12 @@ ApplicationWindow {
             if (aiReviewDialog.opened) {
                 aiReviewDialog.close()
             }
-            if (root.aiSheetReturnItem !== null) {
+            if (root.dayCloseReturn !== null) {
+                const target = root.dayCloseReturn
+                root.dayCloseReturn = null
+                root.aiSheetReturnItem = null
+                Qt.callLater(function () { root.restoreDayCloseFocus(target) })
+            } else if (root.aiSheetReturnItem !== null) {
                 const returnItem = root.aiSheetReturnItem
                 root.aiSheetReturnItem = null
                 Qt.callLater(function () {
@@ -1565,8 +1690,8 @@ ApplicationWindow {
         }
     }
 
-    function aiSheetAccept(generation) {
-        journal.ai_sheet_accept(generation, "[]")
+    function aiSheetAccept(generation, accepted) {
+        journal.ai_sheet_accept(generation, accepted === undefined ? "[]" : accepted)
     }
 
     function aiSheetReject(generation) {
@@ -1578,6 +1703,25 @@ ApplicationWindow {
         interval: 50
         repeat: false
         onTriggered: if (aiReviewDialog.opened) aiReviewDialog.focusInitial()
+    }
+
+    Timer {
+        id: aiSheetCopyReset
+        interval: 2000
+        repeat: false
+        onTriggered: root.aiSheetCopied = false
+    }
+
+    TextEdit {
+        id: standupClipboard
+        visible: false
+        width: 0
+        height: 0
+        readOnly: true
+
+        function announce(message) {
+            Accessible.announce(message)
+        }
     }
 
     Timer {
@@ -1621,6 +1765,7 @@ ApplicationWindow {
         { name: "Image", description: qsTr("Insert an image from a file"), match: "image picture photo screenshot", action: "image" },
         { name: "Time", description: qsTr("Insert the current time"), match: "time now clock", action: "time" },
         { name: "Dump and sort", description: qsTr("Turn this block into a tree"), match: "dump sort tidy ai", action: "dump" },
+        { name: "Close the day", description: qsTr("Draft this day's close with AI"), match: "close day", action: "close-day", needsDate: true },
         { name: "Fold/Unfold block", description: qsTr("Fold or unfold this block"), match: "fold unfold collapse expand", action: "fold" },
         { name: "Delete block", description: qsTr("Delete this block and its children"), match: "delete remove", action: "delete" },
         { name: "Indent block", description: qsTr("Indent this block"), match: "indent nest", action: "indent" },
@@ -1642,11 +1787,10 @@ ApplicationWindow {
     }
 
     function availableBlockCommands() {
-        if (root.aiFeatureActive("dump")) {
-            return root.blockCommands
-        }
         return root.blockCommands.filter(function (command) {
-            return command.action !== "dump"
+            if (command.action === "dump") return root.aiFeatureActive("dump")
+            if (command.action === "close-day") return root.dayCloseAvailable()
+            return true
         })
     }
 
@@ -1665,12 +1809,13 @@ ApplicationWindow {
 
     // What the query leaves of the command list, in table order: a word of its name or of its `match`
     // string has to start with what was typed.
-    function slashMatches(query) {
+    function slashMatches(query, date) {
         const needle = query.toLowerCase()
         let found = []
         const commands = root.availableBlockCommands()
         for (let i = 0; i < commands.length; i++) {
             const command = commands[i]
+            if (command.needsDate === true && (date === undefined || date === "")) continue
             const words = (command.name + " " + command.match).toLowerCase().split(" ")
             for (let w = 0; w < words.length; w++) {
                 if (words[w].startsWith(needle)) {
@@ -1684,14 +1829,14 @@ ApplicationWindow {
 
     // Open (or move) the menu for the token the caret is in. `anchor` is the caret's rectangle in the
     // window, so the list sits under the character being typed rather than under the block.
-    function openSlash(row, token, text, saved, anchor) {
+    function openSlash(row, token, text, saved, anchor, date) {
         root.slashRow = row
         root.slashStart = token.start
         root.slashEnd = token.end
         root.slashText = text
         root.slashSaved = saved
         root.slashAnchor = anchor
-        root.slashItems = root.slashMatches(token.query)
+        root.slashItems = root.slashMatches(token.query, date)
         root.slashSelected = 0
     }
 
@@ -2175,6 +2320,26 @@ ApplicationWindow {
         } else if (action === "indent" || action === "outdent") {
             root.moveSlashBlock(action, row, item, editor)
             return
+        } else if (action === "close-day") {
+            const date = item ? (item.rowDate || "") : ""
+            if (!root.dayCloseAvailable()) return
+            if (date === "") {
+                root.refuseSlash(qsTr("could not close the day: this block is not on a dated day"))
+                return
+            }
+            const rewritten = root.slashRewrite("")
+            const blockId = item ? item.rowBlockId : -1
+            root.dropUnsavedRow(row)
+            root.dropSlash()
+            root.editingRow = row
+            root.focusRow = row
+            root.focusCursor = start
+            root.wantsFocus = true
+            root.rebuilding = true
+            journal.edit(row, rewritten)
+            if (editor) editor.text = rewritten
+            root.startDayClose(date, { "kind": "editor", "row": row, "blockId": blockId })
+            return
         }
 
         let rewritten = root.slashRewrite("")
@@ -2460,6 +2625,7 @@ ApplicationWindow {
                    ? (root.aiSheet.error || "") : ""
         rawText: root.aiSheet && root.aiSheet.active === true && root.aiSheet.mode === "error"
                  ? (root.aiSheet.raw || "") : ""
+        errorIsHint: root.aiSheet && root.aiSheet.hint === true
         resultVisible: root.aiSheet && root.aiSheet.active === true
                        && root.aiSheet.mode === "result"
         bodyVisible: root.aiSheet && root.aiSheet.active === true
@@ -2482,11 +2648,33 @@ ApplicationWindow {
                     ? root.aiSheet.accept_label : qsTr("Accept")
         cancelText: root.aiSheet && root.aiSheet.cancel_label
                     ? root.aiSheet.cancel_label : qsTr("Cancel")
+        warningText: root.aiSheet && root.aiSheet.warning_text
+                     ? root.aiSheet.warning_text : ""
+        noticeText: {
+            const sheet = root.aiSheet
+            if (!sheet || !sheet.partial_notice || sheet.partial_notice === "") return ""
+            const unchecked = sheet.body === "tree"
+                              && aiFixtureTree.selectedCount < aiFixtureTree.lineCount
+            return (sheet.partial_always === true || unchecked) ? sheet.partial_notice : ""
+        }
+        acceptConfirmText: root.aiSheet && root.aiSheet.accept_confirm_label
+                           ? root.aiSheet.accept_confirm_label : ""
+        extraActionText: {
+            const sheet = root.aiSheet
+            if (!sheet || sheet.standup !== true || !root.dayCloseStandupEnabled()) return ""
+            return root.aiSheetCopied ? qsTr("Copied") : qsTr("Copy standup")
+        }
+        statusText: root.aiSheetStatusText
         bodyFocusTarget: root.aiSheet && root.aiSheet.body === "tree"
                          ? aiFixtureTree.list : aiFixtureBody
 
         onAcceptRequested: {
             if (!root.aiSheet || root.aiSheet.active !== true) {
+                return
+            }
+            const accepted = JSON.stringify(aiFixtureTree.acceptedIndices())
+            if (root.aiSheet.feature === "day_close") {
+                root.aiSheetAccept(root.aiSheet.generation || 0, accepted)
                 return
             }
             if (root.aiSheet.kind === "pending") {
@@ -2506,10 +2694,14 @@ ApplicationWindow {
             }
         }
         onSendRequested: {
-            if (root.aiSheet) {
+            if (!root.aiSheet) return
+            if (root.aiSheet.feature === "day_close") {
+                journal.ai_sheet_send(root.aiSheet.generation || 0)
+            } else {
                 journal.ai_fixture_send(root.aiSheet.generation || 0)
             }
         }
+        onExtraActionRequested: root.copyDayCloseStandupFromSheet()
 
         TreeLineBody {
             id: aiFixtureTree

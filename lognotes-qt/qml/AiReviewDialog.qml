@@ -34,6 +34,15 @@ ThemedDialogBase {
     property string acceptDisabledReason: qsTr("Nothing is selected.")
     property Item bodyFocusTarget: null
     property bool copied: false
+    // Generic frame additions for #102: warnings/notices above the counters, a status line, an
+    // optional extra footer action and an accept-confirmation step. No feature strings live here.
+    property string warningText: ""
+    property string noticeText: ""
+    property string statusText: ""
+    property string extraActionText: ""
+    property bool extraActionEnabled: true
+    property string acceptConfirmText: ""
+    property bool confirmingAccept: false
     readonly property bool fieldFocused: rawEdit.activeFocus
     readonly property bool canAccept: selectedCount > 0
     readonly property bool canSend: true
@@ -42,6 +51,7 @@ ThemedDialogBase {
     signal acceptRequested(int generation)
     signal cancelRequested(int generation)
     signal sendRequested(int generation)
+    signal extraActionRequested()
 
     objectName: idPrefix + "ReviewDialog"
     title: heading
@@ -67,6 +77,9 @@ ThemedDialogBase {
         if (resultVisible && !bodyVisible) {
             return resultCloseButton
         }
+        if (resultVisible && bodyVisible && confirmingAccept) {
+            return cancelButton
+        }
         if (resultVisible && bodyVisible && bodyFocusTarget !== null) {
             return bodyFocusTarget
         }
@@ -89,10 +102,28 @@ ThemedDialogBase {
         if (!resultVisible || !canAccept) {
             return
         }
+        if (confirmingAccept) {
+            confirmingAccept = false
+            acceptRequested(generation)
+            return
+        }
+        if (acceptConfirmText !== "") {
+            confirmingAccept = true
+            return
+        }
         acceptRequested(generation)
     }
 
+    function leaveConfirm() {
+        confirmingAccept = false
+        focusTimer.restart()
+    }
+
     function cancelAction() {
+        if (confirmingAccept) {
+            leaveConfirm()
+            return
+        }
         if (busyVisible) {
             if (busyCancellable) {
                 cancelRequested(generation)
@@ -148,11 +179,16 @@ ThemedDialogBase {
     readonly property bool errorVisible: errorText !== ""
     readonly property bool sheetVisible: confirmVisible || busyVisible || errorVisible || resultVisible
 
-    onOpened: focusTimer.restart()
+    onOpened: {
+        confirmingAccept = false
+        focusTimer.restart()
+    }
+    onGenerationChanged: confirmingAccept = false
     onConfirmVisibleChanged: if (opened) focusTimer.restart()
     onBusyVisibleChanged: if (opened) focusTimer.restart()
     onErrorTextChanged: if (opened) focusTimer.restart()
     onResultVisibleChanged: if (opened) focusTimer.restart()
+    onConfirmingAcceptChanged: if (opened) focusTimer.restart()
 
     Timer {
         id: focusTimer
@@ -281,11 +317,67 @@ ThemedDialogBase {
                 spacing: theme.dvalue(8)
             }
 
+            Row {
+                width: parent.width
+                visible: aiDialog.noticeText !== ""
+                spacing: theme.dvalue(6)
+
+                Label {
+                    text: "\u24D8"
+                    color: theme.warning
+                    font.pixelSize: theme.scaled(12)
+                    Accessible.ignored: true
+                }
+
+                Label {
+                    objectName: aiDialog.idPrefix + "NoticeText"
+                    width: parent.width - theme.dvalue(18)
+                    text: aiDialog.noticeText
+                    color: theme.warning
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                    Accessible.name: text
+                }
+            }
+
+            Row {
+                width: parent.width
+                visible: aiDialog.warningText !== ""
+                spacing: theme.dvalue(6)
+
+                Label {
+                    text: "\u26A0"
+                    color: theme.warning
+                    font.pixelSize: theme.scaled(12)
+                    Accessible.ignored: true
+                }
+
+                Label {
+                    objectName: aiDialog.idPrefix + "WarningText"
+                    width: parent.width - theme.dvalue(18)
+                    text: aiDialog.warningText
+                    color: theme.warning
+                    font.pixelSize: theme.scaled(12)
+                    wrapMode: Text.WordWrap
+                    Accessible.name: text
+                }
+            }
+
             Label {
                 objectName: aiDialog.idPrefix + "Counters"
                 width: parent.width
                 visible: text !== ""
                 text: aiDialog.countersText()
+                color: theme.textMuted
+                font.pixelSize: theme.scaled(12)
+                wrapMode: Text.WordWrap
+            }
+
+            Label {
+                objectName: aiDialog.idPrefix + "Status"
+                width: parent.width
+                visible: text !== ""
+                text: aiDialog.statusText
                 color: theme.textMuted
                 font.pixelSize: theme.scaled(12)
                 wrapMode: Text.WordWrap
@@ -312,17 +404,33 @@ ThemedDialogBase {
                     spacing: theme.dvalue(8)
 
                     QuietButton {
+                        id: extraActionButton
+                        objectName: aiDialog.idPrefix + "ExtraAction"
+                        visible: aiDialog.extraActionText !== ""
+                        text: aiDialog.extraActionText
+                        enabled: aiDialog.extraActionEnabled
+                        onClicked: aiDialog.extraActionRequested()
+                    }
+
+                    QuietButton {
                         id: cancelButton
                         objectName: aiDialog.idPrefix + "Cancel"
                         text: aiDialog.cancelText
-                        onClicked: aiDialog.cancelAction()
+                        onClicked: {
+                            if (aiDialog.confirmingAccept) {
+                                aiDialog.leaveConfirm()
+                            } else {
+                                aiDialog.cancelAction()
+                            }
+                        }
                     }
 
                     QuietButton {
                         id: acceptButton
                         objectName: aiDialog.idPrefix + "Accept"
-                        text: aiDialog.acceptText
-                        variant: "primary"
+                        text: aiDialog.confirmingAccept
+                              ? aiDialog.acceptConfirmText : aiDialog.acceptText
+                        variant: aiDialog.confirmingAccept ? "danger" : "primary"
                         enabled: aiDialog.canAccept
                         Accessible.description: enabled ? "" : aiDialog.acceptDisabledReason
                         onClicked: aiDialog.accept()

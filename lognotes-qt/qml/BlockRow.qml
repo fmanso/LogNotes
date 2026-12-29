@@ -33,6 +33,7 @@ Item {
         readonly property int children: model.children ?? 0
         readonly property string dayMode: model.dayMode ?? ""
         readonly property bool written: model.written ?? false
+        readonly property bool closed: model.closed ?? false
     }
 
     component QuietButton: QuietButtonBase {
@@ -47,7 +48,8 @@ Item {
             ? 0
             : (rowItem.isHeading
                ? sectionHeading.implicitHeight + 22
-               : blockRow.height + rowItem.diagramSpace + rowItem.imageSpace)
+               : blockRow.height + rowItem.diagramSpace + rowItem.imageSpace
+                 + rowItem.standupSpace)
 
     property alias blockEditor: editor
     property bool isBlock: kind === "block" || kind === "placeholder"
@@ -61,6 +63,12 @@ Item {
     property string rowText: rowData.text
     // The stable id the history entry stores; a row index moves, a block id does not.
     property int rowBlockId: rowData.blockId
+    property bool rowClosed: rowData.closed
+    readonly property bool showsDayCloseStandup: rowData.kind === "block"
+            && rowData.depth === 0 && rowData.text === "[ai] Day close"
+            && host.isDateName(rowDate) && host.dayCloseAvailable()
+            && host.dayCloseStandupEnabled()
+    property real standupSpace: showsDayCloseStandup ? theme.dvalue(34) : 0
 
     // The window-level fold flushes through here: the debounce belongs to the editor, and
     // a fold that left it running would save stale text over the folded snapshot.
@@ -115,9 +123,8 @@ Item {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 4
-        anchors.right: host.offersDayMode(rowData.kind, rowData.date)
-                       ? dayModeControl.left : parent.right
-        anchors.rightMargin: host.offersDayMode(rowData.kind, rowData.date) ? 8 : 0
+        anchors.right: headingControls.visible ? headingControls.left : parent.right
+        anchors.rightMargin: headingControls.visible ? 8 : 0
         implicitHeight: headingLabel.implicitHeight
         height: implicitHeight
         // The column ends at today, so a future day is only ever on its own page: there the date
@@ -140,6 +147,7 @@ Item {
                   : (rowData.kind === "unlinked-header"
                      ? (host.unlinkedExpanded ? "▾ " : "▸ ") + rowData.text
                      : rowData.text)
+            elide: Text.ElideRight
             color: rowData.kind === "page-header" ? theme.text : theme.textMuted
             font.family: host.noteFont
             font.pixelSize: theme.scaled(rowData.kind === "heading" ? 15
@@ -199,16 +207,46 @@ Item {
         }
     }
 
-    DayModeControl {
-        id: dayModeControl
-        host: rowItem.host
-        journal: rowItem.journal
-        theme: rowItem.theme
-        visible: host.offersDayMode(rowData.kind, rowData.date)
-        dayDate: rowData.date
-        mode: rowData.dayMode
+    Row {
+        id: headingControls
         anchors.right: parent.right
         anchors.verticalCenter: sectionHeading.verticalCenter
+        spacing: theme.dvalue(8)
+        visible: rowItem.isHeading
+                 && (dayCloseControl.visible || dayModeControl.visible)
+
+        Item {
+            visible: dayCloseControl.visible
+            width: visible ? dayCloseControl.width : 0
+            height: theme.dvalue(28)
+
+            DayCloseControl {
+                id: dayCloseControl
+                host: rowItem.host
+                journal: rowItem.journal
+                theme: rowItem.theme
+                dayDate: rowData.date
+                closed: rowItem.rowClosed
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        Item {
+            visible: dayModeControl.visible
+            width: visible ? dayModeControl.width : 0
+            height: theme.dvalue(28)
+
+            DayModeControl {
+                id: dayModeControl
+                host: rowItem.host
+                journal: rowItem.journal
+                theme: rowItem.theme
+                visible: host.offersDayMode(rowData.kind, rowData.date)
+                dayDate: rowData.date
+                mode: rowData.dayMode
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
     }
 
     // Anchored layout rather than a Row: an editor whose width is computed from its own
@@ -423,10 +461,10 @@ Item {
                     }
                     return
                 }
-                if (token !== null && host.slashMatches(token.query).length > 0) {
+                if (token !== null && host.slashMatches(token.query, rowData.date).length > 0) {
                     debounce.stop()
                     host.openSlash(index, token, editor.text, rowData.text,
-                                   host.caretAnchor(editor))
+                                   host.caretAnchor(editor), rowData.date)
                     return
                 }
                 if (host.slashRow === index) {
@@ -822,6 +860,26 @@ Item {
             enabled: rowItem.isReference
             cursorShape: Qt.PointingHandCursor
             onClicked: host.openSource(rowData.blockId, rowData.source)
+        }
+    }
+
+    Item {
+        id: standupArea
+        visible: rowItem.showsDayCloseStandup
+        anchors.top: blockRow.bottom
+        anchors.topMargin: theme.dvalue(4)
+        anchors.left: blockRow.left
+        anchors.leftMargin: markerBox.x + markerBox.width + 8
+        width: standupButton.implicitWidth
+        height: theme.dvalue(28)
+
+        QuietButton {
+            id: standupButton
+            objectName: "dayCloseCopyStandup"
+            text: qsTr("Copy standup")
+            height: theme.dvalue(28)
+            Accessible.name: qsTr("Copy standup for %1").arg(host.isoNextDay(rowItem.rowDate))
+            onClicked: host.copyDayCloseStandupRoot(rowItem.rowBlockId, rowItem.rowDate)
         }
     }
 
