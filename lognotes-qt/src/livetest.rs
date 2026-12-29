@@ -152,6 +152,8 @@ pub fn run() -> ! {
     crate::journal::set_database_path(database);
     let dump_stub = start_dump_stub();
     write_dump_config(&root, dump_stub.port);
+    // The dummy registry feature and fixture bodies exist only for the driver scenario.
+    unsafe { std::env::set_var("LOGNOTES_AI_FIXTURE", "1") };
 
     let _app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
@@ -195,6 +197,7 @@ pub fn run() -> ! {
     run_settings_and_themes(&root, &mut check, &shot);
     run_backup_export_import_and_restore(&root, &mut check, &shot);
     run_completion_code_and_dump(&root, &mut check, &shot, &dump_stub);
+    run_ai_foundation(&root, &mut check, &shot);
     run_board(&root, &mut check, &shot);
     let today = run_remote_work(&root, &mut check, &shot);
     run_completion_and_close(&root, &mut check, &shot, today);
@@ -5220,6 +5223,803 @@ fn run_completion_code_and_dump(
     );
 
     // ---- a board: document, block map, export, import, and the theme -------------------------
+}
+
+fn ai_state() -> Value {
+    serde_json::from_str(&driver::journal_property(&QString::from("ai_state")).to_string())
+        .unwrap_or(Value::Null)
+}
+
+fn ai_feature(id: &str) -> Value {
+    ai_state()
+        .get("features")
+        .and_then(Value::as_array)
+        .and_then(|features| {
+            features
+                .iter()
+                .find(|feature| feature.get("id").and_then(Value::as_str) == Some(id))
+        })
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn ai_setting(feature_id: &str, key: &str) -> Value {
+    ai_feature(feature_id)
+        .get("settings")
+        .and_then(Value::as_array)
+        .and_then(|settings| {
+            settings
+                .iter()
+                .find(|setting| setting.get("key").and_then(Value::as_str) == Some(key))
+        })
+        .map(|setting| setting.get("value").cloned().unwrap_or(Value::Null))
+        .unwrap_or(Value::Null)
+}
+
+struct AiProbeStub {
+    port: u16,
+    seen: std::sync::mpsc::Receiver<String>,
+}
+
+fn start_ai_probe_stub() -> AiProbeStub {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind the AI stub");
+    let port = listener.local_addr().expect("the AI stub address").port();
+    let (tx, seen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for attempt in 0..2 {
+            let (mut stream, _) = listener.accept().expect("the AI request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .expect("a read timeout");
+            let request = read_http_request(&mut stream);
+            if attempt == 0 {
+                let body = json!({
+                    "choices": [{"message": {"content": "{\"ok\":true}"}}]
+                })
+                .to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .expect("the AI reply");
+            } else {
+                let body = json!({"error": {"message": "bad key"}}).to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .expect("the AI refusal");
+            }
+            stream.flush().expect("flush");
+            let _ = tx.send(request);
+        }
+    });
+    AiProbeStub { port, seen }
+}
+
+fn write_ai_config(root: &std::path::Path, port: u16, model: &str, session: bool) {
+    let mut config = json!({
+        "base_url": format!("http://127.0.0.1:{port}"),
+        "model": model,
+        "headers": {"Authorization": "Bearer livetest-secret"},
+    });
+    if session {
+        config["session"] = json!({"header": "x-ai-session", "id": "shared"});
+    }
+    std::fs::write(root.join("lognotes-ai.json"), config.to_string())
+        .expect("write the AI settings");
+}
+
+fn run_ai_foundation(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
+    let config_path = root.join("lognotes-ai.json");
+    let saved_config = root.join("lognotes-ai.json.saved");
+    let _ = std::fs::remove_file(&saved_config);
+    let _ = std::fs::rename(&config_path, &saved_config);
+
+    // ---- unconfigured: the entry says so, opens the sub-view, and sends nothing ------------
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let status = driver::named_text(&QString::from("aiSettingsStatus"), 0).to_string();
+    let no_provider_listener = TcpListener::bind("127.0.0.1:0").expect("a quiet listener");
+    no_provider_listener
+        .set_nonblocking(true)
+        .expect("non-blocking listener");
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::focus_name().to_string() == "aiBackButton");
+    let missing = driver::named_text(&QString::from("aiProviderMissing"), 0).to_string();
+    let path_line = driver::named_text(&QString::from("aiProviderPath"), 0).to_string();
+    let open_folder = driver::visible(&QString::from("aiProviderOpenFolder"));
+    let no_test_button = !driver::visible(&QString::from("aiTestConnection"));
+    shot("ai-01-unconfigured");
+    check(
+        "AI entry and sub-view show the unconfigured state with its expected path",
+        status == "No provider configured."
+            && missing == "No provider configured"
+            && path_line.ends_with("lognotes-ai.json")
+            && open_folder
+            && no_test_button
+            && driver::focus_name().to_string() == "aiBackButton",
+        format!(
+            "status={status:?} missing={missing:?} path={path_line:?} open={open_folder} no_test={no_test_button} focus={}",
+            driver::focus_name()
+        ),
+    );
+    // Toggles remain configurable even without a provider; nothing is sent.
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 420.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    driver::settle();
+    let toggled_on = ai_feature("day_close")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(true);
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    driver::settle();
+    let toggled_off = ai_feature("day_close")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(false);
+    let no_connection = no_provider_listener.accept().is_err();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    wait_until(|| driver::focus_name().to_string() == "aiFeaturesButton");
+    check(
+        "without a provider toggles stay configurable and no request is made",
+        toggled_on
+            && toggled_off
+            && no_connection
+            && driver::focus_name().to_string() == "aiFeaturesButton",
+        format!(
+            "on={toggled_on} off={toggled_off} no_connection={no_connection} focus={}",
+            driver::focus_name()
+        ),
+    );
+
+    // ---- invalid file: ConfigError verbatim, no Test button -------------------------------
+    std::fs::write(&config_path, "{ not json").expect("write invalid AI config");
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    let expected_error = lognotes_core::Config::load(&config_path)
+        .expect_err("invalid config")
+        .to_string();
+    let shown_error = driver::named_text(&QString::from("aiProviderError"), 0).to_string();
+    check(
+        "an invalid provider file shows its ConfigError sentence verbatim",
+        shown_error == expected_error && !driver::visible(&QString::from("aiTestConnection")),
+        format!("shown={shown_error:?} expected={expected_error:?}"),
+    );
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+
+    // ---- valid file: host + model, never headers or keys; Test connection -----------------
+    let probe = start_ai_probe_stub();
+    write_ai_config(root, probe.port, "ai-model", true);
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    let provider_line = driver::named_text(&QString::from("aiProviderLine"), 0).to_string();
+    let state_text = driver::journal_property(&QString::from("ai_state")).to_string();
+    let provider_clean = !state_text.contains("livetest-secret")
+        && !state_text.contains("Authorization")
+        && !state_text.contains("x-ai-session");
+    driver::click_named(&QString::from("aiTestConnection"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiTestStatus"), 0)
+            .to_string()
+            .starts_with("Connected · ")
+    });
+    let connected = driver::named_text(&QString::from("aiTestStatus"), 0).to_string();
+    let first_request = probe
+        .seen
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap_or_default();
+    let first_body: Value = first_request
+        .split_once("\r\n\r\n")
+        .and_then(|(_, body)| serde_json::from_str(body).ok())
+        .unwrap_or(Value::Null);
+    let json_mode = first_body
+        .pointer("/response_format/type")
+        .and_then(Value::as_str)
+        == Some("json_object");
+    let token_cap = first_body.get("max_tokens").and_then(Value::as_u64) == Some(16);
+    shot("ai-02-connected");
+    driver::click_named(&QString::from("aiTestConnection"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiTestStatus"), 0)
+            .to_string()
+            .starts_with("the model refused")
+    });
+    let failed = driver::named_text(&QString::from("aiTestStatus"), 0).to_string();
+    let _ = probe.seen.recv_timeout(std::time::Duration::from_secs(5));
+    check(
+        "valid provider shows host and model without headers; Test connection speaks JSON mode and reports errors",
+        provider_line == format!("Provider: 127.0.0.1:{} · ai-model", probe.port)
+            && provider_clean
+            && connected.starts_with("Connected · ")
+            && json_mode
+            && token_cap
+            && failed == "the model refused the credentials (401): bad key",
+        format!(
+            "line={provider_line:?} clean={provider_clean} connected={connected:?} json={json_mode} cap={token_cap} failed={failed:?}"
+        ),
+    );
+
+    // ---- session_id: normal field with a session block, inert caption without one --------
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_day_close"), 0);
+    driver::settle();
+    let session_field = driver::visible(&QString::from("aiSessionField_day_close"));
+    let session_inert_off = !driver::visible(&QString::from("aiSessionInert_day_close"));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    write_ai_config(root, probe.port, "ai-model", false);
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_day_close"), 0);
+    driver::settle();
+    let inert_text = driver::named_text(&QString::from("aiSessionInert_day_close"), 0).to_string();
+    let session_field_off = !driver::visible(&QString::from("aiSessionField_day_close"));
+    check(
+        "session_id is a field with a session block and an inert caption without one",
+        session_field
+            && session_inert_off
+            && session_field_off
+            && inert_text
+                == "No session header configured in lognotes-ai.json — this setting has no effect",
+        format!(
+            "field={session_field} inert_off={session_inert_off} field_off={session_field_off} text={inert_text:?}"
+        ),
+    );
+    // Restore the session block for the remaining checks.
+    write_ai_config(root, probe.port, "ai-model", true);
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+
+    // ---- feature rows and schema-driven dummy controls ------------------------------------
+    let day_close = ai_feature("day_close");
+    let privacy = driver::named_text(&QString::from("aiFeaturePrivacy_day_close"), 0).to_string();
+    let switch_role = driver::accessible(
+        &QString::from("aiFeatureSwitch_day_close"),
+        0,
+        &QString::from("role"),
+    )
+    .to_string();
+    let switch_name = driver::accessible(
+        &QString::from("aiFeatureSwitch_day_close"),
+        0,
+        &QString::from("name"),
+    )
+    .to_string();
+    let switch_checked = driver::accessible(
+        &QString::from("aiFeatureSwitch_day_close"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    check(
+        "feature rows carry blurb, what leaves the machine and a labelled switch",
+        day_close.get("title").and_then(Value::as_str) == Some("Day close")
+            && privacy.contains("What leaves the machine:")
+            && privacy.contains("today's pages and blocks.")
+            && switch_name == "Day close"
+            && switch_checked == "false"
+            && switch_role != "<no item>",
+        format!(
+            "privacy={privacy:?} role={switch_role} name={switch_name:?} checked={switch_checked}"
+        ),
+    );
+
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_dummy_preview"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    let controls_present = driver::visible(&QString::from("aiSetting_dummy_preview_flag_control"))
+        && driver::visible(&QString::from("aiSetting_dummy_preview_label_field"))
+        && driver::visible(&QString::from("aiSetting_dummy_preview_limit_inc"))
+        && driver::visible(&QString::from("aiSetting_dummy_preview_style_option_full"))
+        && driver::visible(&QString::from(
+            "aiSetting_dummy_preview_schedule_mode_weekly",
+        ))
+        && driver::visible(&QString::from("aiScheduleTime_dummy_preview"))
+        && driver::visible(&QString::from("aiListAdd_dummy_preview_tags"));
+    check(
+        "the dummy feature renders every schema control from data",
+        controls_present,
+        format!("present={controls_present}"),
+    );
+
+    driver::click_named(&QString::from("aiSetting_dummy_preview_flag_control"), 0);
+    driver::settle();
+    wait_until(|| ai_setting("dummy_preview", "flag") == json!(true));
+    driver::click_named(&QString::from("aiSetting_dummy_preview_label_field"), 0);
+    driver::settle();
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("hello"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| ai_setting("dummy_preview", "label") == json!("hello"));
+    driver::click_named(&QString::from("aiSetting_dummy_preview_limit_inc"), 0);
+    wait_until(|| ai_setting("dummy_preview", "limit") == json!(6));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    driver::click_named(
+        &QString::from("aiSetting_dummy_preview_style_option_full"),
+        0,
+    );
+    wait_until(|| ai_setting("dummy_preview", "style") == json!("full"));
+    driver::click_named(
+        &QString::from("aiSetting_dummy_preview_schedule_mode_weekly"),
+        0,
+    );
+    wait_until(|| {
+        ai_setting("dummy_preview", "schedule")
+            .pointer("/mode")
+            .and_then(Value::as_str)
+            == Some("weekly")
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    driver::click_named(
+        &QString::from("aiSetting_dummy_preview_schedule_day_wed"),
+        0,
+    );
+    wait_until(|| {
+        ai_setting("dummy_preview", "schedule")
+            .pointer("/day")
+            .and_then(Value::as_str)
+            == Some("wed")
+    });
+    driver::click_named(&QString::from("aiScheduleTime_dummy_preview"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("07:30"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        ai_setting("dummy_preview", "schedule")
+            .pointer("/time")
+            .and_then(Value::as_str)
+            == Some("07:30")
+    });
+    // Malformed time is refused with the inline message and the old value stays.
+    driver::click_named(&QString::from("aiScheduleTime_dummy_preview"), 0);
+    driver::press_key(key::A, modifier::CTRL);
+    driver::type_text(&QString::from("7:3"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiScheduleTimeError_dummy_preview"), 0).to_string()
+            == "Write the time as 24 hours, like 07:30."
+    });
+    let old_time = ai_setting("dummy_preview", "schedule")
+        .pointer("/time")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    driver::click_named(&QString::from("aiListAdd_dummy_preview_tags"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiListField_dummy_preview_tags"), 2);
+    driver::type_text(&QString::from("extra"));
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        ai_setting("dummy_preview", "tags")
+            .as_array()
+            .is_some_and(|tags| tags.iter().any(|tag| tag == "extra"))
+    });
+    let list_saved = ai_setting("dummy_preview", "tags")
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "extra"));
+    shot("ai-03-settings");
+    check(
+        "schema controls save and malformed schedule time is refused inline",
+        ai_setting("dummy_preview", "flag") == json!(true)
+            && ai_setting("dummy_preview", "label") == json!("hello")
+            && ai_setting("dummy_preview", "limit") == json!(6)
+            && ai_setting("dummy_preview", "style") == json!("full")
+            && old_time == "07:30"
+            && list_saved,
+        format!(
+            "time={old_time:?} list={list_saved} label={:?}",
+            ai_setting("dummy_preview", "label")
+        ),
+    );
+    // Reopening the sub-view re-renders the persisted values.
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_dummy_preview"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiSetting_dummy_preview_label_field")));
+    wait_until(|| driver::visible(&QString::from("aiScheduleTime_dummy_preview")));
+    let reopened_text =
+        driver::named_text(&QString::from("aiSetting_dummy_preview_label_field"), 0).to_string();
+    let reopened_time =
+        driver::named_text(&QString::from("aiScheduleTime_dummy_preview"), 0).to_string();
+    check(
+        "schema control values persist after reopening the sub-view",
+        reopened_text == "hello" && reopened_time == "07:30",
+        format!("label={reopened_text:?} time={reopened_time:?}"),
+    );
+
+    // ---- purge captions and modal ---------------------------------------------------------
+    // Collapse dummy and scroll to day_close and dump.
+    driver::click_named(&QString::from("aiFeatureSettings_dummy_preview"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    let dump_caption_before =
+        driver::named_text(&QString::from("aiFeaturePurgeCaption_dump"), 0).to_string();
+    let day_caption_before =
+        driver::named_text(&QString::from("aiFeaturePurgeCaption_day_close"), 0).to_string();
+    driver::click_named(&QString::from("aiFeatureSwitch_dump"), 0);
+    driver::settle();
+    let dump_off_no_modal = !driver::visible(&QString::from("aiPurgeDialog"))
+        && ai_feature("dump").get("enabled").and_then(Value::as_bool) == Some(false);
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("pending"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    let day_caption_pending =
+        driver::named_text(&QString::from("aiFeaturePurgeCaption_day_close"), 0).to_string();
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    let modal_body = driver::named_text(&QString::from("aiPurgeBody"), 0).to_string();
+    let modal_open = driver::visible(&QString::from("aiPurgeContent"));
+    shot("ai-04-purge-modal");
+    driver::click_named(&QString::from("aiPurgeCancel"), 0);
+    driver::settle();
+    let cancel_kept = ai_feature("day_close")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(true);
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    driver::click_named(&QString::from("aiPurgeConfirm"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    let status_after_purge =
+        driver::named_text(&QString::from("aiFeatureStatus_day_close"), 0).to_string();
+    let run_log_kept = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        !store.ai_run_log().expect("run log").is_empty()
+    };
+    check(
+        "purge captions and modal follow badge_source and unaccepted pending counts",
+        dump_caption_before.contains("keeps no results waiting")
+            && day_caption_before
+                == "Turning this off deletes any unreviewed results from this feature."
+            && dump_off_no_modal
+            && day_caption_pending == "1 unreviewed result will be deleted if you turn this off."
+            && modal_open
+            && modal_body
+                == "1 unreviewed result from Day close will be deleted. Your notes, accepted results and run history stay."
+            && cancel_kept
+            && status_after_purge == "Off. 1 unreviewed result deleted."
+            && run_log_kept,
+        format!(
+            "dump_before={dump_caption_before:?} day_before={day_caption_before:?} dump_off={dump_off_no_modal} day_pending={day_caption_pending:?} modal={modal_open} body={modal_body:?} kept={cancel_kept} status={status_after_purge:?} log={run_log_kept}"
+        ),
+    );
+
+    // Master switch modal only when a badge_source != none feature is on and pending > 0.
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("pending"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    let master_caption = driver::named_text(&QString::from("aiMasterCaption"), 0).to_string();
+    driver::click_named(&QString::from("aiMasterSwitch"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    let master_modal_title = driver::named_string(
+        &QString::from("aiPurgeContent"),
+        &QString::from("dialogTitle"),
+    )
+    .to_string();
+    driver::click_named(&QString::from("aiPurgeCancel"), 0);
+    driver::settle();
+    let master_kept = ai_state().get("enabled").and_then(Value::as_bool) == Some(true);
+    driver::click_named(&QString::from("aiMasterSwitch"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    driver::click_named(&QString::from("aiPurgeConfirm"), 0);
+    wait_until(|| {
+        ai_state().get("enabled").and_then(Value::as_bool) == Some(false)
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    let master_status = driver::named_text(&QString::from("aiMasterStatus"), 0).to_string();
+    let master_hint = driver::visible(&QString::from("aiMasterOffHint"));
+    let feature_disabled = driver::accessible(
+        &QString::from("aiFeatureSwitch_day_close"),
+        0,
+        &QString::from("disabled"),
+    )
+    .to_string()
+        == "true";
+    check(
+        "master purge modal appears only with pending results from a badge feature that is on",
+        master_caption.contains("1 unreviewed result will be deleted.")
+            && master_modal_title == "Turn off AI features?"
+            && master_kept
+            && master_status == "Off. 1 unreviewed result deleted."
+            && master_hint
+            && feature_disabled,
+        format!(
+            "caption={master_caption:?} title={master_modal_title:?} kept={master_kept} status={master_status:?} hint={master_hint} disabled={feature_disabled}"
+        ),
+    );
+    driver::click_named(&QString::from("aiMasterSwitch"), 0);
+    wait_until(|| ai_state().get("enabled").and_then(Value::as_bool) == Some(true));
+    // Leaving one prepared result waiting shows it under WAITING FOR REVIEW in the sub-view.
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("pending"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiWaitingLabel")));
+    let waiting_label = driver::named_text(&QString::from("aiWaitingLabel"), 0).to_string();
+    let waiting_review = driver::visible(&QString::from("aiWaitingReview"));
+    shot("ai-05-waiting-review");
+    check(
+        "the sub-view lists a prepared result under WAITING FOR REVIEW",
+        waiting_label.starts_with("Day close · ") && waiting_review,
+        format!("label={waiting_label:?} review={waiting_review}"),
+    );
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    driver::close_settings();
+    driver::settle();
+
+    // ---- pending result row, waiting list, and rejecting removes the row -----------------
+    wait_until(|| driver::visible(&QString::from("aiPendingStripLabel")));
+    let strip_text = driver::named_text(&QString::from("aiPendingStripLabel"), 0).to_string();
+    let no_auto_dialog = !driver::visible(&QString::from("aiTreeList"))
+        && !driver::visible(&QString::from("aiFixtureBody"));
+    shot("ai-05-pending-strip");
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiFixtureBody")));
+    let pending_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    let focus_body = driver::focus_name().to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    wait_until(|| {
+        ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+            && !driver::visible(&QString::from("aiFixtureBody"))
+    });
+    let strip_gone = !driver::visible(&QString::from("aiPendingStripLabel"));
+    check(
+        "a pending run never auto-opens; the strip opens it and rejecting removes the row",
+        strip_text == "AI · Day close is ready to review"
+            && no_auto_dialog
+            && pending_title.starts_with("Day close · ")
+            && strip_gone,
+        format!(
+            "strip={strip_text:?} no_auto={no_auto_dialog} title={pending_title:?} focus={focus_body:?} gone={strip_gone}"
+        ),
+    );
+
+    // ---- confirm before sending, frame states, counters, errors and tree-line body --------
+    let run_log_before = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        store.ai_run_log().expect("run log").len()
+    };
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("confirm"));
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    let confirm_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let confirm_focus = driver::focus_name().to_string();
+    let confirm_clean = !driver::journal_property(&QString::from("ai_state"))
+        .to_string()
+        .contains("livetest-secret");
+    shot("ai-06-confirm");
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    let run_log_after_cancel = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        store.ai_run_log().expect("run log").len()
+    };
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("confirm"));
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    let sent_result = driver::named_text(&QString::from("aiSentence"), 0).to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    check(
+        "confirm before sending shows the exact pre-send line; Cancel writes no row and Send shows the result",
+        confirm_line
+            == format!(
+                "Sending 42 blocks from 2026-12-22 to 2026-12-28 to 127.0.0.1:{} · ai-model.",
+                probe.port
+            )
+            && confirm_focus == "aiConfirmCancel"
+            && confirm_clean
+            && run_log_before == run_log_after_cancel
+            && sent_result == "Closed the day.",
+        format!(
+            "line={confirm_line:?} focus={confirm_focus} clean={confirm_clean} rows={run_log_before}/{run_log_after_cancel} result={sent_result:?}"
+        ),
+    );
+
+    // Counters: fixed order, units, zeros omitted, days 0 form.
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("counters"));
+    wait_until(|| driver::visible(&QString::from("aiCounters")));
+    let counters = driver::named_text(&QString::from("aiCounters"), 0).to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    driver::call_journal(
+        &QString::from("ai_fixture"),
+        &QString::from("counters_days_zero"),
+    );
+    wait_until(|| driver::visible(&QString::from("aiCounters")));
+    let counters_zero_days = driver::named_text(&QString::from("aiCounters"), 0).to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    check(
+        "validation counters render in fixed order with fixed units",
+        counters
+            == "dropped: 2 items · capped: 1 item · input truncated: 3 blocks across 2 days not sent"
+            && counters_zero_days == "input truncated: 3 blocks not sent",
+        format!("counters={counters:?} zero_days={counters_zero_days:?}"),
+    );
+
+    // Error state: sentence, raw reply, Copy/Copied.
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("error"));
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let error_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let raw_text = driver::named_text(&QString::from("aiRaw"), 0).to_string();
+    driver::click_named(&QString::from("aiCopy"), 0);
+    wait_until(|| driver::named_text(&QString::from("aiCopy"), 0).to_string() == "Copied");
+    let copied = driver::named_text(&QString::from("aiCopy"), 0).to_string();
+    driver::wait_ms(2200);
+    let copy_reset = driver::named_text(&QString::from("aiCopy"), 0).to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    check(
+        "the error state shows the FetchError sentence, raw reply and Copy/Copied",
+        error_text == "the model refused the credentials (401): bad key"
+            && !raw_text.is_empty()
+            && copied == "Copied"
+            && copy_reset == "Copy",
+        format!("error={error_text:?} raw={raw_text:?} copied={copied:?} reset={copy_reset:?}"),
+    );
+
+    // Tree-line body: badge, citations and accessible name; parent uncheck cascades.
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("tree"));
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| {
+        let focus = driver::focus_name().to_string();
+        focus == "aiTreeList" || focus == "aiTreeRow"
+    });
+    let tree_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    let tree_focus = driver::focus_name().to_string();
+    let row_name =
+        driver::accessible(&QString::from("aiTreeRow"), 0, &QString::from("name")).to_string();
+    let badge_visible = driver::named_text(&QString::from("aiTreeBadgeText"), 0).to_string();
+    let citations_visible = driver::named_text(&QString::from("aiTreeCitations"), 0).to_string();
+    driver::press_key(key::SPACE, modifier::NONE);
+    driver::settle();
+    let after_parent_uncheck = driver::named_text(&QString::from("aiCount"), 0).to_string();
+    let sheet_generation = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|value| value.get("generation").and_then(Value::as_u64))
+    .unwrap_or(1);
+    // A stale accept (older generation) is ignored while the sheet stays open.
+    let stale_call = QString::from(format!("[{}]", sheet_generation.saturating_sub(1)).as_str());
+    driver::call_host(&QString::from("aiSheetAccept"), &stale_call);
+    driver::wait_ms(150);
+    let stale_ignored = driver::visible(&QString::from("aiTreeList"));
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    shot("ai-07-tree-fixture");
+    check(
+        "the shared frame hosts the tree-line body with badges, citations and cascade",
+        tree_title.starts_with("Preview feature · ")
+            && (tree_focus == "aiTreeList" || tree_focus == "aiTreeRow")
+            && row_name.contains("Parent task")
+            && row_name.contains("TODO")
+            && row_name.contains("new")
+            && row_name.contains("[[2026-12-27]]")
+            && badge_visible == "new"
+            && citations_visible == "[[2026-12-27]] [[2026-12-28]]"
+            && after_parent_uncheck == "1 of 3 selected"
+            && stale_ignored,
+        format!(
+            "title={tree_title:?} focus={tree_focus:?} row={row_name:?} badge={badge_visible:?} citations={citations_visible:?} count={after_parent_uncheck:?} stale_ignored={stale_ignored}"
+        ),
+    );
+
+    // Feature-owned body fixture in the same frame.
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("body"));
+    wait_until(|| driver::visible(&QString::from("aiFixtureBody")));
+    let body_text = driver::named_text(&QString::from("aiFixtureBodyText"), 0).to_string();
+    let accept_disabled =
+        driver::accessible(&QString::from("aiAccept"), 0, &QString::from("disabled")).to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    check(
+        "the shared frame hosts a feature-owned body fixture",
+        body_text.contains("Editable rows")
+            && driver::visible(&QString::from("aiFixtureBody")) == false,
+        format!("text={body_text:?} accept_disabled={accept_disabled}"),
+    );
+
+    // Restore the original config for the remaining scenarios.
+    let _ = std::fs::rename(&saved_config, &config_path);
 }
 
 fn run_board(

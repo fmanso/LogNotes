@@ -199,6 +199,10 @@ pub mod qobject {
         /// The Dump and sort sheet as one JSON value: `ready`, `hint`, `pending`, `sheet`, `applying`,
         /// `error`, and `raw`.
         #[qproperty(QString, dump_state)]
+        /// The one JSON value the AI sub-view renders: provider, general settings, features, pending.
+        #[qproperty(QString, ai_state)]
+        /// The shared AI review sheet state (pending results and the #101 livetest fixture).
+        #[qproperty(QString, ai_sheet)]
         #[qproperty(i32, focus_row)]
         /// What the settings page did last: "Copied to …", "Exported 3 pages…", or why it could not.
         #[qproperty(QString, note)]
@@ -394,6 +398,50 @@ pub mod qobject {
         /// Throw the proposal away without writing anything.
         #[qinvokable]
         fn reject_dump(self: Pin<&mut Self>, generation: u64);
+
+        /// Write one AI setting key after validation; malformed values leave the stored value alone.
+        #[qinvokable]
+        fn set_ai_setting(self: Pin<&mut Self>, key: &QString, value: &QString);
+
+        /// Run the Test connection probe through the same `ai::complete` path as real runs.
+        #[qinvokable]
+        fn test_ai_connection(self: Pin<&mut Self>);
+
+        /// Clear the last Test connection result when the page or sub-view is reopened.
+        #[qinvokable]
+        fn clear_ai_test(self: Pin<&mut Self>);
+
+        /// Coarse timer and launch sweep for expired pending payloads.
+        #[qinvokable]
+        fn ai_tick(self: Pin<&mut Self>);
+
+        /// Open one pending result in the shared review frame.
+        #[qinvokable]
+        fn review_ai_pending(self: Pin<&mut Self>, id: i64);
+
+        /// Reject a pending result, deleting its payload and leaving the period satisfied.
+        #[qinvokable]
+        fn reject_ai_pending(self: Pin<&mut Self>, generation: u64, id: i64);
+
+        /// Accept a pending result from the shared frame (fixture path in #101).
+        #[qinvokable]
+        fn accept_ai_pending(self: Pin<&mut Self>, generation: u64, id: i64);
+
+        /// Close the generic AI sheet without a write (fixture cancel / close).
+        #[qinvokable]
+        fn ai_sheet_reject(self: Pin<&mut Self>, generation: u64);
+
+        /// Accept the generic AI sheet (fixture path).
+        #[qinvokable]
+        fn ai_sheet_accept(self: Pin<&mut Self>, generation: u64, accepted: &QString);
+
+        /// Move the fixture confirm frame from Send to its result (driver tests only).
+        #[qinvokable]
+        fn ai_fixture_send(self: Pin<&mut Self>, generation: u64);
+
+        /// Drive the #101 livetest fixture sheet and fixture pending run when enabled by env.
+        #[qinvokable]
+        fn ai_fixture(self: Pin<&mut Self>, command: &QString);
 
         /// Show the journal column again.
         #[qinvokable]
@@ -748,6 +796,13 @@ pub struct JournalRust {
     /// The proposal being shown, if any. QML only ever sees the flat projection in `dump_state`.
     dump: Option<OpenDump>,
     dump_generation: u64,
+    ai_state: QString,
+    ai_sheet: QString,
+    /// The store-derived half of `ai_state`; the bridge merges provider and probe state into it.
+    ai_store_data: String,
+    ai_test_state: String,
+    ai_test_message: String,
+    ai_sheet_generation: u64,
     /// A block a search asked for, to be turned into a row once a snapshot containing it arrives.
     pending_focus: i32,
     /// The row the view should put the caret in, or -1.
@@ -980,7 +1035,10 @@ pub(crate) enum Job {
         queue: CxxQtThread<Journal>,
     },
     /// Run a command and signal completion, so the caller can wait for the write to land.
-    Flush { command: Command, done: Sender<()> },
+    Flush {
+        command: Command,
+        done: Sender<()>,
+    },
     /// One call from the local agent bridge. The worker answers on `reply`; a write also refreshes the
     /// view so the app shows what the agent did.
     Agent {
@@ -990,7 +1048,10 @@ pub(crate) enum Job {
         reply: Sender<Result<String, String>>,
     },
     /// Store the canvas document without producing a snapshot: the canvas already shows it.
-    SaveDocument { name: String, document: String },
+    SaveDocument {
+        name: String,
+        document: String,
+    },
     /// Build the block map for the cards on the canvas.
     Blocks {
         ids: Vec<i64>,
@@ -1005,6 +1066,26 @@ pub(crate) enum Job {
     AcceptDump {
         row: i32,
         request: ReplaceBlock,
+        queue: CxxQtThread<Journal>,
+    },
+    AiSetSetting {
+        key: String,
+        value: String,
+        queue: CxxQtThread<Journal>,
+    },
+    AiReviewPending {
+        id: i64,
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    AiRejectPending {
+        id: i64,
+        queue: CxxQtThread<Journal>,
+    },
+    AiTick {
+        queue: CxxQtThread<Journal>,
+    },
+    AiFixturePending {
         queue: CxxQtThread<Journal>,
     },
 }
@@ -1215,6 +1296,13 @@ impl qobject::Journal {
             .set_themes(QString::from(theme::builtins_json().as_str()));
         self.as_mut().fill_paths();
         self.as_mut().set_dump_state(ai::initial_state());
+        self.as_mut().rust_mut().ai_store_data = ai::empty_store_state();
+        self.as_mut().rust_mut().ai_test_state = "idle".to_string();
+        self.as_mut().rust_mut().ai_test_message = String::new();
+        self.as_mut().rust_mut().ai_sheet_generation = 0;
+        self.as_mut()
+            .set_ai_sheet(QString::from(ai::sheet_closed()));
+        self.as_mut().rebuild_ai_state();
 
         if let Some(error) = STARTUP_ERROR.get() {
             self.as_mut().set_error(QString::from(error.as_str()));
@@ -1807,6 +1895,197 @@ impl qobject::Journal {
                     ai::state_error(&failure.message, &failure.raw).as_str(),
                 ));
             }
+        }
+    }
+
+    fn rebuild_ai_state(mut self: Pin<&mut Self>) {
+        let provider = ai::provider_view();
+        let store_data = self.ai_store_data.to_string();
+        let test_state = self.rust().ai_test_state.clone();
+        let test_message = self.rust().ai_test_message.clone();
+        let state = ai::merged_state(&store_data, &provider, &test_state, &test_message);
+        self.as_mut().set_ai_state(QString::from(state.as_str()));
+    }
+
+    pub(crate) fn apply_ai_store_data(mut self: Pin<&mut Self>, data: String) {
+        self.as_mut().rust_mut().ai_store_data = data;
+        self.as_mut().rebuild_ai_state();
+    }
+
+    pub(crate) fn apply_ai_probe(mut self: Pin<&mut Self>, state: &str, message: &str) {
+        {
+            let mut rust = self.as_mut().rust_mut();
+            rust.ai_test_state = state.to_string();
+            rust.ai_test_message = message.to_string();
+        }
+        self.as_mut().rebuild_ai_state();
+    }
+
+    pub(crate) fn apply_ai_sheet(mut self: Pin<&mut Self>, sheet: String) {
+        let generation = serde_json::from_str::<serde_json::Value>(&sheet)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("active")
+                    .and_then(serde_json::Value::as_bool)
+                    .filter(|active| *active)
+                    .and(value.get("generation").and_then(serde_json::Value::as_u64))
+            })
+            .unwrap_or(0);
+        self.as_mut().rust_mut().ai_sheet_generation = generation;
+        self.as_mut().set_ai_sheet(QString::from(sheet.as_str()));
+    }
+
+    fn set_ai_setting(mut self: Pin<&mut Self>, key: &QString, value: &QString) {
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::AiSetSetting {
+            key: key.to_string(),
+            value: value.to_string(),
+            queue,
+        });
+    }
+
+    fn test_ai_connection(mut self: Pin<&mut Self>) {
+        if self.rust().ai_test_state == "testing" {
+            return;
+        }
+        {
+            let mut rust = self.as_mut().rust_mut();
+            rust.ai_test_state = "testing".to_string();
+            rust.ai_test_message = "Testing connection…".to_string();
+        }
+        self.as_mut().rebuild_ai_state();
+        ai::probe_async(self.as_mut().qt_thread());
+    }
+
+    fn clear_ai_test(mut self: Pin<&mut Self>) {
+        {
+            let mut rust = self.as_mut().rust_mut();
+            rust.ai_test_state = "idle".to_string();
+            rust.ai_test_message.clear();
+        }
+        self.as_mut().rebuild_ai_state();
+    }
+
+    fn ai_tick(mut self: Pin<&mut Self>) {
+        if self.worker.is_none() {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::AiTick { queue });
+    }
+
+    fn review_ai_pending(mut self: Pin<&mut Self>, id: i64) {
+        let generation = self.rust().ai_sheet_generation.wrapping_add(1);
+        self.as_mut().rust_mut().ai_sheet_generation = generation;
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::AiReviewPending {
+            id,
+            generation,
+            queue,
+        });
+    }
+
+    fn reject_ai_pending(mut self: Pin<&mut Self>, generation: u64, id: i64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::AiRejectPending { id, queue });
+    }
+
+    fn accept_ai_pending(mut self: Pin<&mut Self>, generation: u64, id: i64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::AiRejectPending { id, queue });
+    }
+
+    fn ai_sheet_reject(mut self: Pin<&mut Self>, generation: u64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        self.as_mut().rust_mut().ai_sheet_generation = 0;
+        self.as_mut()
+            .set_ai_sheet(QString::from(ai::sheet_closed().as_str()));
+    }
+
+    fn ai_sheet_accept(mut self: Pin<&mut Self>, generation: u64, _accepted: &QString) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        self.as_mut().rust_mut().ai_sheet_generation = 0;
+        self.as_mut()
+            .set_ai_sheet(QString::from(ai::sheet_closed().as_str()));
+    }
+
+    #[cfg_attr(not(feature = "driver"), allow(unused_mut))]
+    fn ai_fixture_send(mut self: Pin<&mut Self>, generation: u64) {
+        #[cfg(feature = "driver")]
+        {
+            if self.rust().ai_sheet_generation != generation {
+                return;
+            }
+            let Ok(mut value) =
+                serde_json::from_str::<serde_json::Value>(&self.ai_sheet.to_string())
+            else {
+                return;
+            };
+            if value.get("mode").and_then(serde_json::Value::as_str) != Some("confirm") {
+                return;
+            }
+            if let Some(object) = value.as_object_mut() {
+                object.insert("mode".to_string(), serde_json::json!("busy"));
+            }
+            self.as_mut()
+                .set_ai_sheet(QString::from(value.to_string().as_str()));
+            let queue = self.as_mut().qt_thread();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                let _ = queue.queue(move |journal: Pin<&mut Journal>| {
+                    if journal.rust().ai_sheet_generation == generation {
+                        journal
+                            .set_ai_sheet(QString::from(ai::fixture_result(generation).as_str()));
+                    }
+                });
+            });
+        }
+        #[cfg(not(feature = "driver"))]
+        {
+            let _ = generation;
+        }
+    }
+
+    fn ai_fixture(mut self: Pin<&mut Self>, command: &QString) {
+        if !ai::include_fixture() {
+            return;
+        }
+        let command = command.to_string();
+        if command == "pending" {
+            let queue = self.as_mut().qt_thread();
+            self.send(Job::AiFixturePending { queue });
+            return;
+        }
+        #[cfg(feature = "driver")]
+        {
+            let provider = ai::provider_view();
+            let sheet = ai::fixture_sheet(&command, &provider);
+            let generation = self.rust().ai_sheet_generation.wrapping_add(1);
+            let patched = serde_json::from_str::<serde_json::Value>(&sheet)
+                .ok()
+                .and_then(|mut value| {
+                    value
+                        .as_object_mut()?
+                        .insert("generation".to_string(), serde_json::json!(generation));
+                    Some(value.to_string())
+                })
+                .unwrap_or(sheet);
+            self.as_mut().apply_ai_sheet(patched);
+        }
+        #[cfg(not(feature = "driver"))]
+        {
+            let _ = command;
         }
     }
 
@@ -2631,6 +2910,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 };
                 match opened {
                     Ok(mut opened) => {
+                        let _ = opened.expire_ai_pending(&ai::now_utc_string());
                         // A copy before any typing, at most once a day. Failing to write one must not stop
                         // the notes from opening.
                         if let Some(path) = DATABASE_PATH.get() {
@@ -2672,7 +2952,11 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 "A backup copy failed its check — Settings › Backups.".to_string(),
                             );
                         }
+                        let ai_data = ai::store_state(&opened);
                         store = Some(opened);
+                        let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
+                            journal.as_mut().apply_ai_store_data(ai_data);
+                        });
                         deliver(queue, outcome);
                     }
                     Err(error) => {
@@ -3081,6 +3365,85 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 };
                 deliver(queue, outcome);
             }
+            Job::AiSetSetting { key, value, queue } => {
+                if let Some(store) = store.as_mut() {
+                    let _ = lognotes_core::ai::settings::set_setting(store, &key, &value);
+                    let data = ai::store_state(store);
+                    let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+                        journal.as_mut().apply_ai_store_data(data);
+                    });
+                }
+            }
+            Job::AiReviewPending {
+                id,
+                generation,
+                queue,
+            } => {
+                let sheet = match store.as_ref() {
+                    Some(store) => ai::pending_sheet(store, id, generation),
+                    None => ai::sheet_closed(),
+                };
+                let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+                    journal.as_mut().apply_ai_sheet(sheet);
+                });
+            }
+            Job::AiRejectPending { id, queue } => {
+                if let Some(store) = store.as_mut() {
+                    let _ = store.discard_ai_pending_run(id);
+                    let data = ai::store_state(store);
+                    let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+                        journal.as_mut().apply_ai_store_data(data);
+                        journal.as_mut().apply_ai_sheet(ai::sheet_closed());
+                    });
+                }
+            }
+            Job::AiTick { queue } => {
+                if let Some(store) = store.as_mut() {
+                    let _ = store.expire_ai_pending(&ai::now_utc_string());
+                    let data = ai::store_state(store);
+                    let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+                        journal.as_mut().apply_ai_store_data(data);
+                    });
+                }
+            }
+            Job::AiFixturePending { queue } => {
+                if let Some(store) = store.as_mut() {
+                    let now = ai::now_utc_string();
+                    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                    if let Ok(run) = store.record_ai_run(&lognotes_core::NewRunLog {
+                        feature: "day_close",
+                        period: &today,
+                        schedule_period: Some(&today),
+                        subject_id: None,
+                        started_at: Some(&now),
+                        outcome: lognotes_core::RunOutcome::Success,
+                        billed: true,
+                        sentence: "Closed the day.",
+                        dropped: 0,
+                        capped_output: 0,
+                        truncated_input_blocks: 0,
+                        truncated_input_days: 0,
+                        source_hash: Some("fixture-source"),
+                        output_hash: Some("fixture-output"),
+                    }) && store
+                        .create_ai_pending_run(&lognotes_core::NewPendingRun {
+                            run_id: run,
+                            feature: "day_close",
+                            period: &today,
+                            subject_id: None,
+                            payload: "{}",
+                            created_at: Some(&now),
+                            expires_at: None,
+                        })
+                        .is_ok()
+                    {
+                        let data = ai::store_state(store);
+                        let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+                            journal.as_mut().apply_ai_store_data(data);
+                        });
+                    }
+                }
+            }
             Job::Flush { command, done } => {
                 current_remote_calendar_offset =
                     remote_calendar_offset_after(current_remote_calendar_offset, &command);
@@ -3361,6 +3724,7 @@ fn queue_settings(
 ) {
     let (backups, warning, usage) = settings_state(store);
     let (image_count, image_bytes, cache_bytes, backup_count, backup_bytes) = usage.qml_values();
+    let ai_data = store.map(ai::store_state);
     let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
         journal.as_mut().apply_settings(
             note,
@@ -3372,6 +3736,9 @@ fn queue_settings(
             backup_count,
             backup_bytes,
         );
+        if let Some(data) = ai_data {
+            journal.as_mut().apply_ai_store_data(data);
+        }
         if let Some((state, error)) = restore {
             journal.as_mut().apply_restore_check(state, error);
         }

@@ -1,15 +1,45 @@
-//! The model adapter behind Dump and sort: one request shape, one reply shape, and the validation
-//! between them. The transport stays private so nothing above this crate names `ureq`.
+//! The model adapter behind Dump and sort and the shared AI foundation: one request shape, one reply
+//! shape, one settings schema, one persistence layer and one set of scheduling rules. The transport
+//! stays private so nothing above this crate names `ureq`.
 
 mod client;
+pub mod composite;
 mod config;
 mod dump;
+pub mod persistence;
+pub mod registry;
+pub mod request;
+pub mod schedule;
+pub mod settings;
+pub mod validation;
 
 pub use client::{ChatRequest, FetchError, Message, Role, complete};
+pub use composite::{CompositeOp, CompositeOutcome, PageRef};
 pub use config::{Config, ConfigError, JsonMode, Session};
 pub use dump::{
     DumpProposal, Line, MAX_DEPTH, MAX_NODES, MAX_SOURCE_BYTES, ParseError, ParsedDump,
     SourceError, check_source, interpret, parse, request,
+};
+pub use persistence::{
+    DedupInput, DedupRecord, DedupState, NewPendingRun, NewProposal, NewRunLog, PendingRunRow,
+    ProposalRow, RunLogRow, RunOutcome, hash_text,
+};
+pub use registry::{
+    BadgeSource, Cadence, Feature, SettingKind, SettingSpec, bundled_prompt, canonical_features,
+    feature_by_id, fixture_feature,
+};
+pub use request::{Probe, build_request, feature_request, language_line, probe};
+pub use schedule::{
+    DayOfWeek, DueContext, DueDecision, NotDueReason, OtherReason, RunHistory, ScheduleConfig,
+    ScheduleMode, accepted_output_stands_in, backoff_delay, billed_attempts, due, has_accepted,
+    latest_accepted, period_satisfied, run_history, schedule_period, schedule_period_for_feature,
+    slot_consumed,
+};
+pub use settings::{AiSettings, FeatureSettings, Language, feature_active, feature_enabled};
+pub use validation::{
+    CitableBlock, CitableScope, CitationError, Citations, TrimmedContext, TruncatedInput,
+    Validation, apply_entry_cap, apply_output_cap, assemble_scope, context_omitted_sentence,
+    numbered, resolve_citations, trim_context,
 };
 
 pub(crate) const MAX_RAW_BYTES: usize = 8 * 1024;

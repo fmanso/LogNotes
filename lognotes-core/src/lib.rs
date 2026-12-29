@@ -21,8 +21,11 @@ mod store;
 mod text;
 
 pub use ai::{
-    ChatRequest, Config, ConfigError, DumpProposal, FetchError, JsonMode, Line, Message,
-    ParseError, ParsedDump, Role, Session, SourceError,
+    BadgeSource, Cadence, ChatRequest, CitableBlock, CitableScope, CitationError, Citations,
+    CompositeOp, CompositeOutcome, Config, ConfigError, DedupInput, DedupRecord, DedupState,
+    DumpProposal, FetchError, JsonMode, Line, Message, NewPendingRun, NewProposal, NewRunLog,
+    PageRef, ParseError, ParsedDump, PendingRunRow, Probe, ProposalRow, Role, RunLogRow,
+    RunOutcome, Session, SourceError, TruncatedInput, Validation,
 };
 pub use asset::{
     Asset, BlockImage, ImageInfo, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS,
