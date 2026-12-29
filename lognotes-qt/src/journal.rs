@@ -135,6 +135,8 @@ pub mod qobject {
         DayMode,
         /// Whether the row's journal day has a block with text — written, in the fact's sense.
         Written,
+        /// Whether a day heading or day page header has an `[ai] Day close` root.
+        Closed,
     }
 
     unsafe extern "RustQt" {
@@ -203,6 +205,8 @@ pub mod qobject {
         #[qproperty(QString, ai_state)]
         /// The shared AI review sheet state (pending results and the #101 livetest fixture).
         #[qproperty(QString, ai_sheet)]
+        /// A freshly computed standup copy, as `{"text","sentence","source","nonce"}`.
+        #[qproperty(QString, ai_copy)]
         #[qproperty(i32, focus_row)]
         /// What the settings page did last: "Copied to …", "Exported 3 pages…", or why it could not.
         #[qproperty(QString, note)]
@@ -438,6 +442,22 @@ pub mod qobject {
         /// Drive the #101 livetest fixture sheet and fixture pending run when enabled by env.
         #[qinvokable]
         fn ai_fixture(self: Pin<&mut Self>, command: &QString);
+
+        /// Start a manual Day close for the journal day `date` (ISO YYYY-MM-DD).
+        #[qinvokable]
+        fn day_close(self: Pin<&mut Self>, date: &QString);
+
+        /// Continue a Day close confirm sheet into the provider request.
+        #[qinvokable]
+        fn ai_sheet_send(self: Pin<&mut Self>, generation: u64);
+
+        /// Copy the standup draft from the open Day close sheet with the checked line indices.
+        #[qinvokable]
+        fn day_close_copy_standup(self: Pin<&mut Self>, generation: u64, accepted: &QString);
+
+        /// Copy the standup draft from a written `[ai] Day close` root block.
+        #[qinvokable]
+        fn day_close_copy_standup_root(self: Pin<&mut Self>, block_id: i64);
 
         /// Show the journal column again.
         #[qinvokable]
@@ -697,6 +717,7 @@ struct Row {
     children: u32,
     day_mode: Option<DayMode>,
     written: bool,
+    closed: bool,
 }
 
 impl Row {
@@ -794,6 +815,7 @@ pub struct JournalRust {
     dump_generation: u64,
     ai_state: QString,
     ai_sheet: QString,
+    ai_copy: QString,
     /// The store-derived half of `ai_state`; the bridge merges provider and probe state into it.
     ai_store_data: String,
     ai_test_state: String,
@@ -1093,6 +1115,44 @@ pub(crate) enum Job {
     AiFixturePending {
         queue: CxxQtThread<Journal>,
     },
+    DayCloseStart {
+        date: String,
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    DayCloseSend {
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    DayCloseFinish {
+        token: u64,
+        generation: u64,
+        call: DayCloseCall,
+        queue: CxxQtThread<Journal>,
+    },
+    DayCloseAccept {
+        generation: u64,
+        accepted: String,
+        queue: CxxQtThread<Journal>,
+    },
+    DayCloseCopySheet {
+        generation: u64,
+        accepted: String,
+        queue: CxxQtThread<Journal>,
+    },
+    DayCloseCopyRoot {
+        block_id: i64,
+        queue: CxxQtThread<Journal>,
+    },
+    DayCloseCancel {
+        generation: u64,
+    },
+}
+
+/// What the provider thread sends back for a Day close request.
+enum DayCloseCall {
+    Ok(String),
+    Fetch { sentence: String, raw: String },
 }
 
 /// The page in view, when the column is showing one instead of the journal.
@@ -1208,9 +1268,12 @@ fn role_default(role: Role) -> QVariant {
         Role::Depth | Role::Children => QVariant::from(&0i32),
         // A row that is gone is not an editable block; -1 is the placeholder's "no block" id.
         Role::BlockId => QVariant::from(&(-1i64)),
-        Role::Placeholder | Role::Overdue | Role::Collapsed | Role::Foldable | Role::Written => {
-            QVariant::from(&false)
-        }
+        Role::Placeholder
+        | Role::Overdue
+        | Role::Collapsed
+        | Role::Foldable
+        | Role::Written
+        | Role::Closed => QVariant::from(&false),
         _ => QVariant::from(&QString::from("")),
     }
 }
@@ -1266,6 +1329,7 @@ impl qobject::Journal {
                 row.day_mode.map(DayMode::label).unwrap_or(""),
             )),
             Role::Written => QVariant::from(&row.written),
+            Role::Closed => QVariant::from(&row.closed),
             _ => QVariant::default(),
         }
     }
@@ -1291,6 +1355,7 @@ impl qobject::Journal {
         hash.insert(Role::Children.repr, QByteArray::from("children"));
         hash.insert(Role::DayMode.repr, QByteArray::from("dayMode"));
         hash.insert(Role::Written.repr, QByteArray::from("written"));
+        hash.insert(Role::Closed.repr, QByteArray::from("closed"));
         hash
     }
 
@@ -1307,6 +1372,9 @@ impl qobject::Journal {
         self.as_mut().rust_mut().ai_sheet_generation = 0;
         self.as_mut()
             .set_ai_sheet(QString::from(ai::sheet_closed()));
+        self.as_mut().set_ai_copy(QString::from(
+            "{\"text\":\"\",\"sentence\":\"\",\"source\":\"\",\"nonce\":0}",
+        ));
         self.as_mut().rebuild_ai_state();
 
         if let Some(error) = STARTUP_ERROR.get() {
@@ -1360,7 +1428,8 @@ impl qobject::Journal {
 
         if self.worker.is_none() {
             let (tx, rx) = mpsc::channel();
-            thread::spawn(move || worker_loop(rx));
+            let worker_tx = tx.clone();
+            thread::spawn(move || worker_loop(rx, worker_tx));
             self.as_mut().rust_mut().worker = Some(tx);
         }
 
@@ -1479,6 +1548,9 @@ impl qobject::Journal {
     }
 
     fn load_more(mut self: Pin<&mut Self>) {
+        if !matches!(&self.mode, Mode::Journal) {
+            return;
+        }
         let Some(oldest) = self.dates.last().cloned() else {
             return;
         };
@@ -1947,6 +2019,26 @@ impl qobject::Journal {
         self.as_mut().set_ai_sheet(QString::from(sheet.as_str()));
     }
 
+    pub(crate) fn apply_ai_copy(
+        mut self: Pin<&mut Self>,
+        text: String,
+        sentence: String,
+        source: &str,
+        nonce: u64,
+    ) {
+        if source == "root" {
+            self.as_mut().set_note(QString::from(sentence.as_str()));
+        }
+        let payload = serde_json::json!({
+            "text": text,
+            "sentence": sentence,
+            "source": source,
+            "nonce": nonce,
+        })
+        .to_string();
+        self.as_mut().set_ai_copy(QString::from(payload.as_str()));
+    }
+
     fn set_ai_setting(mut self: Pin<&mut Self>, key: &QString, value: &QString) {
         let queue = self.as_mut().qt_thread();
         self.send(Job::AiSetSetting {
@@ -2010,13 +2102,41 @@ impl qobject::Journal {
         if self.rust().ai_sheet_generation != generation {
             return;
         }
+        let feature = serde_json::from_str::<serde_json::Value>(&self.ai_sheet.to_string())
+            .ok()
+            .and_then(|sheet| {
+                sheet
+                    .get("feature")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            });
+        if feature.as_deref() == Some("day_close") {
+            self.send(Job::DayCloseCancel { generation });
+        }
         self.as_mut().rust_mut().ai_sheet_generation = 0;
         self.as_mut()
             .set_ai_sheet(QString::from(ai::sheet_closed().as_str()));
     }
 
-    fn ai_sheet_accept(mut self: Pin<&mut Self>, generation: u64, _accepted: &QString) {
+    fn ai_sheet_accept(mut self: Pin<&mut Self>, generation: u64, accepted: &QString) {
         if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let feature = serde_json::from_str::<serde_json::Value>(&self.ai_sheet.to_string())
+            .ok()
+            .and_then(|sheet| {
+                sheet
+                    .get("feature")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            });
+        if feature.as_deref() == Some("day_close") {
+            let queue = self.as_mut().qt_thread();
+            self.send(Job::DayCloseAccept {
+                generation,
+                accepted: accepted.to_string(),
+                queue,
+            });
             return;
         }
         self.as_mut().rust_mut().ai_sheet_generation = 0;
@@ -2091,6 +2211,46 @@ impl qobject::Journal {
         {
             let _ = command;
         }
+    }
+
+    fn day_close(mut self: Pin<&mut Self>, date: &QString) {
+        let date = date.to_string();
+        if !lognotes_core::is_date_name(&date) {
+            return;
+        }
+        let generation = self.rust().ai_sheet_generation.wrapping_add(1);
+        self.as_mut().rust_mut().ai_sheet_generation = generation;
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::DayCloseStart {
+            date,
+            generation,
+            queue,
+        });
+    }
+
+    fn ai_sheet_send(mut self: Pin<&mut Self>, generation: u64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::DayCloseSend { generation, queue });
+    }
+
+    fn day_close_copy_standup(mut self: Pin<&mut Self>, generation: u64, accepted: &QString) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::DayCloseCopySheet {
+            generation,
+            accepted: accepted.to_string(),
+            queue,
+        });
+    }
+
+    fn day_close_copy_standup_root(mut self: Pin<&mut Self>, block_id: i64) {
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::DayCloseCopyRoot { block_id, queue });
     }
 
     fn show_journal(mut self: Pin<&mut Self>) {
@@ -2515,6 +2675,7 @@ impl qobject::Journal {
                 &outcome.images,
                 &active_theme,
                 day.mode,
+                has_close_root(&day.blocks),
             ));
             if index == 0 && !agenda.is_empty() {
                 rows.extend(agenda.iter().cloned());
@@ -2708,6 +2869,7 @@ impl qobject::Journal {
                     page.journal_date.as_deref(),
                     page.mode,
                     day_written(&page.blocks),
+                    has_close_root(&page.blocks),
                 ));
                 rows.extend(
                     day_rows(
@@ -2717,6 +2879,7 @@ impl qobject::Journal {
                         &outcome.images,
                         &active_theme,
                         page.mode,
+                        has_close_root(&page.blocks),
                     )
                     .into_iter()
                     .skip(1),
@@ -2774,6 +2937,7 @@ impl qobject::Journal {
                     &outcome.images,
                     &active_theme,
                     day.mode,
+                    has_close_root(&day.blocks),
                 ));
                 if index == 0 && !agenda.is_empty() {
                     // "Right under today's blocks": today is the newest day in the column.
@@ -2886,8 +3050,920 @@ fn remote_calendar_offset_after(current: i32, command: &Command) -> i32 {
     }
 }
 
-fn worker_loop(rx: mpsc::Receiver<Job>) {
+#[derive(Default)]
+struct DayCloseWorker {
+    next_token: u64,
+    runs: HashMap<u64, DayCloseRun>,
+    active: Option<u64>,
+    copy_nonce: u64,
+}
+
+impl DayCloseWorker {
+    fn token(&mut self) -> u64 {
+        self.next_token = self.next_token.wrapping_add(1).max(1);
+        self.next_token
+    }
+
+    fn next_copy_nonce(&mut self) -> u64 {
+        self.copy_nonce = self.copy_nonce.wrapping_add(1);
+        self.copy_nonce
+    }
+
+    fn can_start_manual(&self) -> bool {
+        self.active.is_none()
+    }
+
+    fn can_send(&self, generation: u64) -> bool {
+        let Some(active) = self.active else {
+            return false;
+        };
+        self.runs.get(&active).is_some_and(|run| {
+            run.generation == generation && !run.scheduled && !run.sent && run.proposal.is_none()
+        })
+    }
+}
+
+struct DayCloseRun {
+    token: u64,
+    generation: u64,
+    date: String,
+    scheduled: bool,
+    sent: bool,
+    scope: Option<lognotes_core::ai::day_close::DayCloseScope>,
+    settings: lognotes_core::ai::day_close::DayCloseSettings,
+    proposal: Option<lognotes_core::ai::day_close::DayCloseProposal>,
+    run_id: Option<i64>,
+    pending_id: Option<i64>,
+    old_root: Option<i64>,
+}
+
+fn queue_sheet(queue: &CxxQtThread<Journal>, sheet: String) {
+    let queue = queue.clone();
+    let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+        journal.as_mut().apply_ai_sheet(sheet);
+    });
+}
+
+fn queue_store_state(queue: &CxxQtThread<Journal>, data: String) {
+    let queue = queue.clone();
+    let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+        journal.as_mut().apply_ai_store_data(data);
+    });
+}
+
+fn day_close_confirm_line(
+    store: &Store,
+    scope: &lognotes_core::ai::day_close::DayCloseScope,
+) -> String {
+    let provider = ai::provider_view();
+    let model_override = lognotes_core::ai::settings::load(store)
+        .ok()
+        .and_then(|settings| {
+            settings
+                .features
+                .get(lognotes_core::ai::day_close::FEATURE_ID)
+                .map(|feature| feature.model.clone())
+        })
+        .unwrap_or_default();
+    let model = if model_override.trim().is_empty() {
+        provider.model
+    } else {
+        model_override.trim().to_string()
+    };
+    scope.confirm_line(&provider.host, &model)
+}
+
+fn empty_local_sentence(date: &str) -> String {
+    format!("Nothing to close on {date}: no blocks and no scheduled tasks.")
+}
+
+fn empty_billed_sentence(date: &str) -> String {
+    format!("Nothing to close on {date}: none of the drafted lines could be kept.")
+}
+
+fn success_sentence(date: &str) -> String {
+    format!("Drafted the close for {date}.")
+}
+
+fn duplicate_close_sentence() -> &'static str {
+    "This day has more than one [ai] Day close. Delete the extra ones, then close the day again; nothing was written."
+}
+
+fn log_day_close_row(
+    store: &mut Store,
+    date: &str,
+    outcome: lognotes_core::RunOutcome,
+    billed: bool,
+    sentence: &str,
+    source_hash: Option<&str>,
+    dropped: usize,
+    capped_output: usize,
+) -> lognotes_core::Result<i64> {
+    store.record_ai_run(&lognotes_core::NewRunLog {
+        feature: lognotes_core::ai::day_close::FEATURE_ID,
+        period: date,
+        schedule_period: Some(date),
+        subject_id: None,
+        started_at: None,
+        outcome,
+        billed,
+        sentence,
+        dropped,
+        capped_output,
+        truncated_input_blocks: 0,
+        truncated_input_days: 0,
+        source_hash,
+        output_hash: None,
+    })
+}
+
+fn day_close_sheet(
+    generation: u64,
+    date: &str,
+    mode: &str,
+    sentence: &str,
+    confirm_line: &str,
+    error: &str,
+    raw: &str,
+    hint: bool,
+    lines: &[lognotes_core::ai::day_close::DayCloseLine],
+    dropped: usize,
+    capped_output: usize,
+    all_sections_enabled: bool,
+    warning: Option<lognotes_core::ai::day_close::ReplaceWarning>,
+    standup: bool,
+    kind: &str,
+    pending_id: Option<i64>,
+) -> String {
+    ai::DayCloseSheetView {
+        kind,
+        generation,
+        date,
+        mode,
+        sentence,
+        confirm_line,
+        error,
+        raw,
+        hint,
+        lines,
+        dropped,
+        capped_output,
+        all_sections_enabled,
+        warning,
+        standup,
+        pending_id,
+        pending_meta: None,
+    }
+    .to_json()
+}
+
+fn spawn_day_close_provider(
+    store: &Store,
+    run: &DayCloseRun,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+    show_busy: bool,
+) -> bool {
+    let token = run.token;
+    let generation = run.generation;
+    let date = run.date.clone();
+    let Some(scope) = run.scope.as_ref() else {
+        return false;
+    };
+    if show_busy {
+        let sheet = day_close_sheet(
+            generation,
+            &date,
+            "busy",
+            "",
+            "",
+            "",
+            "",
+            false,
+            &[],
+            0,
+            0,
+            run.settings.all_sections_enabled(),
+            None,
+            run.settings.standup,
+            "day_close",
+            None,
+        );
+        queue_sheet(queue, sheet);
+    }
+    let config = match ai::config_path() {
+        Some(path) => match lognotes_core::ai::Config::load(&path) {
+            Ok(config) => config,
+            Err(error) => {
+                if show_busy {
+                    let message = error.to_string();
+                    let sheet = day_close_sheet(
+                        generation,
+                        &date,
+                        "error",
+                        "",
+                        "",
+                        &message,
+                        "",
+                        false,
+                        &[],
+                        0,
+                        0,
+                        run.settings.all_sections_enabled(),
+                        None,
+                        run.settings.standup,
+                        "day_close",
+                        None,
+                    );
+                    queue_sheet(queue, sheet);
+                }
+                return false;
+            }
+        },
+        None => {
+            if show_busy {
+                let sheet = day_close_sheet(
+                    generation,
+                    &date,
+                    "error",
+                    "",
+                    "",
+                    "no data folder is configured",
+                    "",
+                    false,
+                    &[],
+                    0,
+                    0,
+                    run.settings.all_sections_enabled(),
+                    None,
+                    run.settings.standup,
+                    "day_close",
+                    None,
+                );
+                queue_sheet(queue, sheet);
+            }
+            return false;
+        }
+    };
+    let feature_settings =
+        lognotes_core::ai::feature_by_id(lognotes_core::ai::day_close::FEATURE_ID)
+            .and_then(|feature| lognotes_core::ai::settings::load_feature(store, &feature).ok());
+    let config = config
+        .with_model(
+            feature_settings
+                .as_ref()
+                .map(|settings| settings.model.as_str()),
+        )
+        .with_feature_session(
+            feature_settings
+                .as_ref()
+                .map(|settings| settings.session_id.as_str()),
+        );
+    let language = lognotes_core::ai::settings::load(store)
+        .map(|settings| settings.language)
+        .unwrap_or(lognotes_core::ai::Language::Auto);
+    let scope_text = scope.scope_text();
+    let Some(request) = lognotes_core::ai::feature_request(
+        lognotes_core::ai::day_close::FEATURE_ID,
+        &config,
+        language,
+        &date,
+        &scope_text,
+    ) else {
+        return false;
+    };
+    let tx = tx.clone();
+    let queue = queue.clone();
+    std::thread::spawn(move || {
+        let call = match lognotes_core::ai::complete(&config, &request) {
+            Ok(reply) => DayCloseCall::Ok(reply),
+            Err(error) => DayCloseCall::Fetch {
+                sentence: error.note(),
+                raw: error.raw().to_string(),
+            },
+        };
+        let _ = tx.send(Job::DayCloseFinish {
+            token,
+            generation,
+            call,
+            queue,
+        });
+    });
+    true
+}
+
+fn start_day_close_manual(
+    store: &mut Store,
+    worker: &mut DayCloseWorker,
+    generation: u64,
+    date: &str,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+) {
+    let Some(feature) = lognotes_core::ai::feature_by_id(lognotes_core::ai::day_close::FEATURE_ID)
+    else {
+        return;
+    };
+    if !lognotes_core::ai::settings::feature_active(store, &feature).unwrap_or(false) {
+        return;
+    }
+    let settings =
+        lognotes_core::ai::day_close::DayCloseSettings::from_store(store).unwrap_or_default();
+    let roots = lognotes_core::ai::day_close::close_roots(store, date).unwrap_or_default();
+    if roots.len() > 1 {
+        let sentence = duplicate_close_sentence();
+        let _ = store.log_ai_refusal(
+            lognotes_core::ai::day_close::FEATURE_ID,
+            date,
+            Some(date),
+            None,
+            None,
+            sentence,
+            None,
+        );
+        let sheet = day_close_sheet(
+            generation,
+            date,
+            "error",
+            "",
+            "",
+            sentence,
+            "",
+            true,
+            &[],
+            0,
+            0,
+            settings.all_sections_enabled(),
+            None,
+            settings.standup,
+            "day_close",
+            None,
+        );
+        queue_sheet(queue, sheet);
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    let scope = match lognotes_core::ai::day_close::DayCloseScope::assemble(store, date) {
+        Ok(scope) => scope,
+        Err(error) => {
+            let message = error.to_string();
+            let sheet = day_close_sheet(
+                generation,
+                date,
+                "error",
+                "",
+                "",
+                &message,
+                "",
+                false,
+                &[],
+                0,
+                0,
+                settings.all_sections_enabled(),
+                None,
+                settings.standup,
+                "day_close",
+                None,
+            );
+            queue_sheet(queue, sheet);
+            return;
+        }
+    };
+    if scope.over_budget(settings.budget_kib) {
+        let sentence = scope.budget_sentence(settings.budget_kib);
+        let _ = store.log_ai_refusal(
+            lognotes_core::ai::day_close::FEATURE_ID,
+            date,
+            Some(date),
+            None,
+            None,
+            &sentence,
+            Some(&scope.source_hash),
+        );
+        let sheet = day_close_sheet(
+            generation,
+            date,
+            "error",
+            "",
+            "",
+            &sentence,
+            "",
+            true,
+            &[],
+            0,
+            0,
+            settings.all_sections_enabled(),
+            None,
+            settings.standup,
+            "day_close",
+            None,
+        );
+        queue_sheet(queue, sheet);
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    if scope.is_empty() {
+        let sentence = empty_local_sentence(date);
+        let _ = log_day_close_row(
+            store,
+            date,
+            lognotes_core::RunOutcome::Empty,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+        );
+        let sheet = day_close_sheet(
+            generation,
+            date,
+            "result",
+            &sentence,
+            "",
+            "",
+            "",
+            false,
+            &[],
+            0,
+            0,
+            settings.all_sections_enabled(),
+            None,
+            settings.standup,
+            "day_close",
+            None,
+        );
+        queue_sheet(queue, sheet);
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    let token = worker.token();
+    let run = DayCloseRun {
+        token,
+        generation,
+        date: date.to_string(),
+        scheduled: false,
+        sent: false,
+        scope: Some(scope),
+        settings,
+        proposal: None,
+        run_id: None,
+        pending_id: None,
+        old_root: roots.first().copied(),
+    };
+    worker.runs.insert(token, run);
+    let confirm_on = lognotes_core::ai::settings::read_bool(
+        store,
+        lognotes_core::ai::settings::CONFIRM_KEY,
+        true,
+    )
+    .unwrap_or(true);
+    worker.active = Some(token);
+    if confirm_on {
+        let confirm_line = worker
+            .runs
+            .get(&token)
+            .and_then(|run| run.scope.as_ref())
+            .map(|scope| day_close_confirm_line(store, scope))
+            .unwrap_or_default();
+        let sheet = day_close_sheet(
+            generation,
+            date,
+            "confirm",
+            "",
+            &confirm_line,
+            "",
+            "",
+            false,
+            &[],
+            0,
+            0,
+            settings.all_sections_enabled(),
+            None,
+            settings.standup,
+            "day_close",
+            None,
+        );
+        queue_sheet(queue, sheet);
+    } else if let Some(run) = worker.runs.get_mut(&token) {
+        run.sent = true;
+        let spawned = worker
+            .runs
+            .get(&token)
+            .is_some_and(|run| spawn_day_close_provider(store, run, queue, tx, true));
+        if !spawned {
+            worker.runs.remove(&token);
+            worker.active = None;
+        }
+    }
+}
+
+fn start_day_close_scheduled(
+    store: &mut Store,
+    worker: &mut DayCloseWorker,
+    date: &str,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+) -> bool {
+    let settings =
+        lognotes_core::ai::day_close::DayCloseSettings::from_store(store).unwrap_or_default();
+    let roots = lognotes_core::ai::day_close::close_roots(store, date).unwrap_or_default();
+    if roots.len() > 1 {
+        let sentence = duplicate_close_sentence();
+        let _ = store.log_ai_refusal(
+            lognotes_core::ai::day_close::FEATURE_ID,
+            date,
+            Some(date),
+            None,
+            None,
+            sentence,
+            None,
+        );
+        queue_store_state(queue, ai::store_state(store));
+        return true;
+    }
+    let scope = match lognotes_core::ai::day_close::DayCloseScope::assemble(store, date) {
+        Ok(scope) => scope,
+        Err(_) => return false,
+    };
+    if scope.over_budget(settings.budget_kib) {
+        let sentence = scope.budget_sentence(settings.budget_kib);
+        let _ = store.log_ai_refusal(
+            lognotes_core::ai::day_close::FEATURE_ID,
+            date,
+            Some(date),
+            None,
+            None,
+            &sentence,
+            Some(&scope.source_hash),
+        );
+        queue_store_state(queue, ai::store_state(store));
+        return true;
+    }
+    if scope.is_empty() {
+        let sentence = empty_local_sentence(date);
+        let _ = log_day_close_row(
+            store,
+            date,
+            lognotes_core::RunOutcome::Empty,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+        );
+        queue_store_state(queue, ai::store_state(store));
+        return true;
+    }
+    let token = worker.token();
+    let run = DayCloseRun {
+        token,
+        generation: 0,
+        date: date.to_string(),
+        scheduled: true,
+        sent: false,
+        scope: Some(scope),
+        settings,
+        proposal: None,
+        run_id: None,
+        pending_id: None,
+        old_root: roots.first().copied(),
+    };
+    worker.runs.insert(token, run);
+    if let Some(run) = worker.runs.get_mut(&token) {
+        run.sent = true;
+    }
+    let spawned = worker
+        .runs
+        .get(&token)
+        .is_some_and(|run| spawn_day_close_provider(store, run, queue, tx, false));
+    if !spawned {
+        worker.runs.remove(&token);
+    }
+    spawned
+}
+
+fn sweep_scheduled_day_close(
+    store: &mut Store,
+    worker: &mut DayCloseWorker,
+    tx: &Sender<Job>,
+    queue: &CxxQtThread<Journal>,
+) -> bool {
+    let Some(feature) = lognotes_core::ai::feature_by_id(lognotes_core::ai::day_close::FEATURE_ID)
+    else {
+        return false;
+    };
+    if !lognotes_core::ai::settings::feature_active(store, &feature).unwrap_or(false) {
+        return false;
+    }
+    let loaded = lognotes_core::ai::settings::load(store)
+        .unwrap_or_else(|_| lognotes_core::ai::settings::defaults());
+    let Some(feature_settings) = loaded
+        .features
+        .get(lognotes_core::ai::day_close::FEATURE_ID)
+    else {
+        return false;
+    };
+    let Some(schedule) = feature_settings.schedule.clone() else {
+        return false;
+    };
+    if schedule.mode != lognotes_core::ai::ScheduleMode::Daily {
+        return false;
+    }
+    if ai::provider_view().status != "valid" {
+        return false;
+    }
+    let local_now = chrono::Local::now().naive_local();
+    let Some(slot_date) = schedule.latest_slot_date(local_now) else {
+        return false;
+    };
+    let date = slot_date.format("%Y-%m-%d").to_string();
+    if worker
+        .runs
+        .values()
+        .any(|run| run.date == date && run.proposal.is_none())
+    {
+        return false;
+    }
+    let source_hash = lognotes_core::ai::day_close::DayCloseScope::assemble(store, &date)
+        .ok()
+        .map(|scope| scope.source_hash);
+    let rows = store.ai_run_log().unwrap_or_default();
+    let now_utc = chrono::Local::now().with_timezone(&chrono::Utc);
+    let now_text = ai::now_utc_string();
+    let live_pending = store
+        .ai_pending_runs_unexpired(&now_text)
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| {
+            pending.feature == lognotes_core::ai::day_close::FEATURE_ID
+                && pending.period == date
+                && pending.subject_id.is_none()
+        });
+    let decision = lognotes_core::ai::schedule::due(&lognotes_core::ai::DueContext {
+        feature_id: lognotes_core::ai::day_close::FEATURE_ID,
+        cadence: lognotes_core::ai::Cadence::Daily,
+        schedule: &schedule,
+        local_now,
+        utc_now: now_utc,
+        subject_id: None,
+        rows: &rows,
+        current_source_hash: source_hash.as_deref(),
+        live_pending_for_slot: live_pending,
+    });
+    if !decision.due {
+        return false;
+    }
+    start_day_close_scheduled(store, worker, &date, queue, tx)
+}
+
+fn finish_day_close(
+    store: &mut Store,
+    worker: &mut DayCloseWorker,
+    token: u64,
+    generation: u64,
+    call: DayCloseCall,
+    queue: &CxxQtThread<Journal>,
+) {
+    let Some(mut run) = worker.runs.remove(&token) else {
+        return;
+    };
+    if !run.scheduled && run.generation != generation {
+        worker.runs.insert(token, run);
+        return;
+    }
+    let Some(scope) = run.scope.take() else {
+        return;
+    };
+    let date = run.date.clone();
+    let scheduled = run.scheduled;
+    if scheduled {
+        let active = lognotes_core::ai::feature_by_id(lognotes_core::ai::day_close::FEATURE_ID)
+            .is_some_and(|feature| {
+                lognotes_core::ai::settings::feature_active(store, &feature).unwrap_or(false)
+            });
+        if !active {
+            return;
+        }
+    }
+    match call {
+        DayCloseCall::Ok(reply) => {
+            match lognotes_core::ai::day_close::validate_reply(&reply, &scope, &run.settings) {
+                Err(error) => {
+                    let raw = truncate_raw(&reply);
+                    let failure = lognotes_core::ai::FetchError::Malformed {
+                        detail: error.to_string(),
+                        raw: raw.clone(),
+                    };
+                    let sentence = failure.note();
+                    let _ = log_day_close_row(
+                        store,
+                        &date,
+                        lognotes_core::RunOutcome::Failure,
+                        true,
+                        &sentence,
+                        Some(&scope.source_hash),
+                        0,
+                        0,
+                    );
+                    if !scheduled {
+                        let sheet = day_close_sheet(
+                            generation,
+                            &date,
+                            "error",
+                            "",
+                            "",
+                            &sentence,
+                            &raw,
+                            false,
+                            &[],
+                            0,
+                            0,
+                            run.settings.all_sections_enabled(),
+                            None,
+                            run.settings.standup,
+                            "day_close",
+                            None,
+                        );
+                        queue_sheet(queue, sheet);
+                        worker.active = None;
+                    }
+                    queue_store_state(queue, ai::store_state(store));
+                }
+                Ok(proposal) => {
+                    if proposal.lines.is_empty() {
+                        let sentence = empty_billed_sentence(&date);
+                        let _ = log_day_close_row(
+                            store,
+                            &date,
+                            lognotes_core::RunOutcome::Empty,
+                            true,
+                            &sentence,
+                            Some(&scope.source_hash),
+                            proposal.dropped,
+                            proposal.capped_output,
+                        );
+                        if !scheduled {
+                            let sheet = day_close_sheet(
+                                generation,
+                                &date,
+                                "result",
+                                &sentence,
+                                "",
+                                "",
+                                "",
+                                false,
+                                &[],
+                                proposal.dropped,
+                                proposal.capped_output,
+                                proposal.all_sections_enabled,
+                                None,
+                                run.settings.standup,
+                                "day_close",
+                                None,
+                            );
+                            queue_sheet(queue, sheet);
+                            worker.active = None;
+                        }
+                        queue_store_state(queue, ai::store_state(store));
+                        return;
+                    }
+                    let sentence = success_sentence(&date);
+                    let run_id = match log_day_close_row(
+                        store,
+                        &date,
+                        lognotes_core::RunOutcome::Success,
+                        true,
+                        &sentence,
+                        Some(&scope.source_hash),
+                        proposal.dropped,
+                        proposal.capped_output,
+                    ) {
+                        Ok(id) => id,
+                        Err(_) => return,
+                    };
+                    if scheduled {
+                        let payload = proposal.pending_payload(&date);
+                        let created_at = ai::now_utc_string();
+                        let _ = store.create_ai_pending_run(&lognotes_core::NewPendingRun {
+                            run_id,
+                            feature: lognotes_core::ai::day_close::FEATURE_ID,
+                            period: &date,
+                            subject_id: None,
+                            payload: &payload,
+                            created_at: Some(&created_at),
+                            expires_at: None,
+                        });
+                        queue_store_state(queue, ai::store_state(store));
+                        return;
+                    }
+                    let roots =
+                        lognotes_core::ai::day_close::close_roots(store, &date).unwrap_or_default();
+                    let old_root = if roots.len() == 1 {
+                        roots.first().copied()
+                    } else {
+                        run.old_root
+                    };
+                    let warning = old_root.and_then(|root_id| {
+                        lognotes_core::ai::day_close::replacement_warning(store, &date, root_id)
+                            .ok()
+                            .flatten()
+                    });
+                    let all_sections_enabled = proposal.all_sections_enabled;
+                    let dropped = proposal.dropped;
+                    let capped_output = proposal.capped_output;
+                    let lines = proposal.lines.clone();
+                    run.proposal = Some(proposal);
+                    run.run_id = Some(run_id);
+                    run.old_root = old_root;
+                    worker.runs.insert(token, run);
+                    worker.active = Some(token);
+                    let standup = worker
+                        .runs
+                        .get(&token)
+                        .is_some_and(|run| run.settings.standup);
+                    let sheet = day_close_sheet(
+                        generation,
+                        &date,
+                        "result",
+                        &sentence,
+                        "",
+                        "",
+                        "",
+                        false,
+                        &lines,
+                        dropped,
+                        capped_output,
+                        all_sections_enabled,
+                        warning,
+                        standup,
+                        "day_close",
+                        None,
+                    );
+                    queue_sheet(queue, sheet);
+                    queue_store_state(queue, ai::store_state(store));
+                }
+            }
+        }
+        DayCloseCall::Fetch { sentence, raw } => {
+            let _ = log_day_close_row(
+                store,
+                &date,
+                lognotes_core::RunOutcome::Failure,
+                true,
+                &sentence,
+                Some(&scope.source_hash),
+                0,
+                0,
+            );
+            if !scheduled {
+                let sheet = day_close_sheet(
+                    generation,
+                    &date,
+                    "error",
+                    "",
+                    "",
+                    &sentence,
+                    &raw,
+                    false,
+                    &[],
+                    0,
+                    0,
+                    run.settings.all_sections_enabled(),
+                    None,
+                    run.settings.standup,
+                    "day_close",
+                    None,
+                );
+                queue_sheet(queue, sheet);
+                worker.active = None;
+            }
+            queue_store_state(queue, ai::store_state(store));
+        }
+    }
+}
+
+fn truncate_raw(text: &str) -> String {
+    const LIMIT: usize = 8 * 1024;
+    if text.len() <= LIMIT {
+        return text.to_string();
+    }
+    let mut end = LIMIT;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
+}
+
+fn parse_accepted_indices(raw: &str) -> std::collections::BTreeSet<usize> {
+    serde_json::from_str::<Vec<usize>>(raw)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
     let mut store: Option<Store> = None;
+    let mut day_close = DayCloseWorker::default();
     // Diagrams are drawn and images materialised here, off the GUI thread, remembered by hash.
     let mut diagrams = WorkerArt::default();
     // The latest view the app asked for. An agent write refreshes that view after it lands.
@@ -2956,6 +4032,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                                 "A backup copy failed its check — Settings › Backups.".to_string(),
                             );
                         }
+                        let _ = sweep_scheduled_day_close(&mut opened, &mut day_close, &tx, &queue);
                         let ai_data = ai::store_state(&opened);
                         store = Some(opened);
                         let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
@@ -3436,7 +4513,75 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 queue,
             } => {
                 let sheet = match store.as_ref() {
-                    Some(store) => ai::pending_sheet(store, id, generation),
+                    Some(store) => {
+                        let sheet = ai::pending_sheet(store, id, generation);
+                        let pending = store.ai_pending_run(id).ok().flatten();
+                        match pending {
+                            Some(pending)
+                                if pending.feature == lognotes_core::ai::day_close::FEATURE_ID =>
+                            {
+                                if let Some(payload) =
+                                    lognotes_core::ai::day_close::DayClosePayload::decode(
+                                        &pending.payload,
+                                    )
+                                {
+                                    let run_row = store.ai_run_log().ok().and_then(|rows| {
+                                        rows.into_iter().find(|row| row.id == pending.run_id)
+                                    });
+                                    let (dropped, capped) = run_row
+                                        .map(|row| (row.dropped, row.capped_output))
+                                        .unwrap_or((0, 0));
+                                    let proposal = lognotes_core::ai::day_close::DayCloseProposal {
+                                        lines: payload.lines.clone(),
+                                        dropped,
+                                        capped_output: capped,
+                                        truncated_input: Default::default(),
+                                        raw: String::new(),
+                                        all_sections_enabled: payload.all_sections_enabled,
+                                    };
+                                    let roots = lognotes_core::ai::day_close::close_roots(
+                                        store,
+                                        &payload.date,
+                                    )
+                                    .unwrap_or_default();
+                                    let old_root = if roots.len() == 1 {
+                                        roots.first().copied()
+                                    } else {
+                                        None
+                                    };
+                                    let token = day_close.token();
+                                    let settings =
+                                        lognotes_core::ai::day_close::DayCloseSettings::from_store(
+                                            store,
+                                        )
+                                        .unwrap_or_default();
+                                    day_close.runs.insert(
+                                        token,
+                                        DayCloseRun {
+                                            token,
+                                            generation,
+                                            date: payload.date,
+                                            scheduled: true,
+                                            sent: false,
+                                            scope: None,
+                                            settings,
+                                            proposal: Some(proposal),
+                                            run_id: Some(pending.run_id),
+                                            pending_id: Some(pending.id),
+                                            old_root,
+                                        },
+                                    );
+                                    day_close.active = Some(token);
+                                } else {
+                                    day_close.active = None;
+                                }
+                            }
+                            _ => {
+                                day_close.active = None;
+                            }
+                        }
+                        sheet
+                    }
                     None => ai::sheet_closed(),
                 };
                 let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
@@ -3446,6 +4591,15 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
             Job::AiRejectPending { id, queue } => {
                 if let Some(store) = store.as_mut() {
                     let _ = store.discard_ai_pending_run(id);
+                    if let Some(active) = day_close.active
+                        && day_close
+                            .runs
+                            .get(&active)
+                            .is_some_and(|run| run.pending_id == Some(id))
+                    {
+                        day_close.runs.remove(&active);
+                        day_close.active = None;
+                    }
                     let data = ai::store_state(store);
                     let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
                         journal.as_mut().apply_ai_store_data(data);
@@ -3456,10 +4610,230 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
             Job::AiTick { queue } => {
                 if let Some(store) = store.as_mut() {
                     let _ = store.expire_ai_pending(&ai::now_utc_string());
+                    let _ = sweep_scheduled_day_close(store, &mut day_close, &tx, &queue);
                     let data = ai::store_state(store);
                     let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
                         journal.as_mut().apply_ai_store_data(data);
                     });
+                }
+            }
+            Job::DayCloseStart {
+                date,
+                generation,
+                queue,
+            } => {
+                if !day_close.can_start_manual() {
+                    continue;
+                }
+                if let Some(store) = store.as_mut() {
+                    start_day_close_manual(store, &mut day_close, generation, &date, &queue, &tx);
+                }
+            }
+            Job::DayCloseSend { generation, queue } => {
+                let Some(store) = store.as_mut() else {
+                    continue;
+                };
+                if !day_close.can_send(generation) {
+                    continue;
+                }
+                let Some(active) = day_close.active else {
+                    continue;
+                };
+                if let Some(run) = day_close.runs.get_mut(&active) {
+                    run.sent = true;
+                }
+                let spawned = day_close
+                    .runs
+                    .get(&active)
+                    .is_some_and(|run| spawn_day_close_provider(store, run, &queue, &tx, true));
+                if !spawned {
+                    day_close.runs.remove(&active);
+                    day_close.active = None;
+                }
+            }
+            Job::DayCloseFinish {
+                token,
+                generation,
+                call,
+                queue,
+            } => {
+                if let Some(store) = store.as_mut() {
+                    finish_day_close(store, &mut day_close, token, generation, call, &queue);
+                }
+            }
+            Job::DayCloseAccept {
+                generation,
+                accepted,
+                queue,
+            } => {
+                let Some(store) = store.as_mut() else {
+                    continue;
+                };
+                let Some(active) = day_close.active else {
+                    continue;
+                };
+                let Some(run) = day_close.runs.get(&active) else {
+                    continue;
+                };
+                if run.generation != generation {
+                    continue;
+                }
+                let date = run.date.clone();
+                let pending_id = run.pending_id;
+                let run_id = run.run_id;
+                let Some(proposal) = run.proposal.clone() else {
+                    continue;
+                };
+                let accepted_set = parse_accepted_indices(&accepted);
+                let selected: Vec<&lognotes_core::ai::day_close::DayCloseLine> = proposal
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| accepted_set.contains(index))
+                    .map(|(_, line)| line)
+                    .collect();
+                if selected.is_empty() {
+                    continue;
+                }
+                let roots =
+                    lognotes_core::ai::day_close::close_roots(store, &date).unwrap_or_default();
+                if roots.len() > 1 {
+                    let sentence = duplicate_close_sentence();
+                    let _ = store.log_ai_refusal(
+                        lognotes_core::ai::day_close::FEATURE_ID,
+                        &date,
+                        Some(&date),
+                        None,
+                        None,
+                        sentence,
+                        None,
+                    );
+                    let sheet = day_close_sheet(
+                        generation,
+                        &date,
+                        "error",
+                        "",
+                        "",
+                        sentence,
+                        "",
+                        true,
+                        &[],
+                        0,
+                        0,
+                        proposal.all_sections_enabled,
+                        None,
+                        true,
+                        "day_close",
+                        pending_id,
+                    );
+                    queue_sheet(&queue, sheet);
+                    queue_store_state(&queue, ai::store_state(store));
+                    continue;
+                }
+                let old_root = roots.first().copied();
+                let written = match lognotes_core::ai::day_close::write_close(
+                    store, &date, old_root, &selected,
+                ) {
+                    Ok(written) => written,
+                    Err(_) => continue,
+                };
+                let complete = proposal.complete_when_accepting(selected.len());
+                let accepted_at = ai::now_utc_string();
+                if let Some(pending_id) = pending_id {
+                    let _ = store.accept_ai_pending_run(
+                        pending_id,
+                        &accepted_at,
+                        &written.output_hash,
+                        complete,
+                    );
+                } else if let Some(run_id) = run_id {
+                    let _ =
+                        store.accept_ai_run(run_id, &accepted_at, &written.output_hash, complete);
+                }
+                day_close.runs.remove(&active);
+                day_close.active = None;
+                let outcome = snapshot(
+                    store,
+                    &current_dates,
+                    &current_mode,
+                    &mut diagrams,
+                    current_remote_calendar_offset,
+                );
+                let data = ai::store_state(store);
+                let closed = ai::sheet_closed();
+                let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
+                    journal.as_mut().apply(outcome);
+                    journal.as_mut().apply_ai_store_data(data);
+                    journal.as_mut().apply_ai_sheet(closed);
+                });
+            }
+            Job::DayCloseCopySheet {
+                generation,
+                accepted,
+                queue,
+            } => {
+                let Some(store) = store.as_ref() else {
+                    continue;
+                };
+                let Some(active) = day_close.active else {
+                    continue;
+                };
+                let copied = {
+                    let Some(run) = day_close.runs.get(&active) else {
+                        continue;
+                    };
+                    if run.generation != generation {
+                        continue;
+                    }
+                    let Some(proposal) = run.proposal.as_ref() else {
+                        continue;
+                    };
+                    let indices = parse_accepted_indices(&accepted);
+                    lognotes_core::ai::day_close::standup_from_proposal(
+                        store, &run.date, proposal, &indices,
+                    )
+                    .ok()
+                };
+                if let Some(standup) = copied {
+                    let nonce = day_close.next_copy_nonce();
+                    let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
+                        journal.as_mut().apply_ai_copy(
+                            standup.text,
+                            standup.sentence,
+                            "sheet",
+                            nonce,
+                        );
+                    });
+                }
+            }
+            Job::DayCloseCopyRoot { block_id, queue } => {
+                let Some(store) = store.as_ref() else {
+                    continue;
+                };
+                let copied = lognotes_core::ai::day_close::standup_from_root(store, block_id)
+                    .ok()
+                    .flatten();
+                if let Some(standup) = copied {
+                    let nonce = day_close.next_copy_nonce();
+                    let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
+                        journal.as_mut().apply_ai_copy(
+                            standup.text,
+                            standup.sentence,
+                            "root",
+                            nonce,
+                        );
+                    });
+                }
+            }
+            Job::DayCloseCancel { generation } => {
+                if let Some(active) = day_close.active
+                    && day_close
+                        .runs
+                        .get(&active)
+                        .is_some_and(|run| run.generation == generation)
+                {
+                    day_close.runs.remove(&active);
+                    day_close.active = None;
                 }
             }
             Job::AiFixturePending { queue } => {
@@ -3527,6 +4901,9 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 let _ = queue.queue(move |journal: Pin<&mut Journal>| journal.apply_blocks(json));
             }
             Job::LoadMore { dates, mode, queue } => {
+                if !matches!(&mode, Mode::Journal) {
+                    continue;
+                }
                 current_dates = dates.clone();
                 current_mode = mode.clone();
                 let Some(store) = store.as_mut() else {
@@ -4166,6 +5543,7 @@ fn search_outcome(store: &Store, query: &str, calendar_offset: i32) -> Outcome {
                 children: 0,
                 day_mode: None,
                 written: false,
+                closed: false,
             });
         }
     }
@@ -4579,7 +5957,7 @@ fn drawn_for(
     drawn
 }
 
-fn heading(date: &str, mode: Option<DayMode>, written: bool) -> Row {
+fn heading(date: &str, mode: Option<DayMode>, written: bool, closed: bool) -> Row {
     Row {
         kind: Kind::Heading,
         date: date.to_string(),
@@ -4598,6 +5976,7 @@ fn heading(date: &str, mode: Option<DayMode>, written: bool) -> Row {
         children: 0,
         day_mode: mode,
         written,
+        closed,
     }
 }
 
@@ -4605,6 +5984,12 @@ fn heading(date: &str, mode: Option<DayMode>, written: bool) -> Row {
 /// needs it per row, and the column only holds some of a day's delegates on screen at once.
 fn day_written(blocks: &[BlockRow]) -> bool {
     blocks.iter().any(|block| !block.content.trim().is_empty())
+}
+
+fn has_close_root(blocks: &[BlockRow]) -> bool {
+    blocks.iter().any(|block| {
+        block.parent_id.is_none() && block.content.trim() == lognotes_core::ai::day_close::ROOT_TEXT
+    })
 }
 
 /// Whether a day at this position in the column is worth a heading. The newest day always is — that is
@@ -4628,10 +6013,11 @@ fn day_rows(
     images: &HashMap<i64, Vec<Picture>>,
     theme: &ResolvedTheme,
     mode: Option<DayMode>,
+    closed: bool,
 ) -> Vec<Row> {
     let colours = theme.ink();
     let written = day_written(blocks);
-    let mut rows = vec![heading(date, mode, written)];
+    let mut rows = vec![heading(date, mode, written, closed)];
 
     if blocks.is_empty() {
         // The empty block the cursor lands in. It is never persisted: the first keystroke
@@ -4642,7 +6028,7 @@ fn day_rows(
             scheduled: None,
             source: String::new(),
             overdue: false,
-            ..heading(date, mode, written)
+            ..heading(date, mode, written, closed)
         });
         return rows;
     }
@@ -4676,6 +6062,7 @@ fn day_rows(
             children: block.child_count as u32,
             day_mode: mode,
             written,
+            closed,
         }
     }));
     rows
@@ -4686,6 +6073,7 @@ fn page_header(
     journal_date: Option<&str>,
     mode: Option<DayMode>,
     written: bool,
+    closed: bool,
 ) -> Row {
     Row {
         kind: Kind::PageHeader,
@@ -4706,6 +6094,7 @@ fn page_header(
         children: 0,
         day_mode: mode,
         written,
+        closed,
     }
 }
 
@@ -4764,6 +6153,7 @@ fn section_row(kind: Kind, text: &str) -> Row {
         children: 0,
         day_mode: None,
         written: false,
+        closed: false,
     }
 }
 
@@ -4790,6 +6180,7 @@ fn reference_row(entry: &ReferenceRow, kind: Kind, theme: &ResolvedTheme) -> Row
         children: 0,
         day_mode: None,
         written: false,
+        closed: false,
     }
 }
 
@@ -5126,6 +6517,7 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &ResolvedTheme) -> Vec<Row> {
         children: 0,
         day_mode: None,
         written: false,
+        closed: false,
     }];
 
     rows.extend(agenda.iter().map(|entry| {
@@ -5150,6 +6542,7 @@ fn agenda_rows(agenda: &[AgendaRow], theme: &ResolvedTheme) -> Vec<Row> {
             children: 0,
             day_mode: None,
             written: false,
+            closed: false,
         }
     }));
     rows
@@ -5257,6 +6650,7 @@ mod tests {
             &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
             None,
+            false,
         );
 
         assert_eq!(rows.len(), 2);
@@ -5276,6 +6670,7 @@ mod tests {
             &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
             None,
+            false,
         );
 
         assert_eq!(rows.len(), 3);
@@ -5715,6 +7110,7 @@ mod tests {
             page.journal_date.as_deref(),
             page.mode,
             day_written(&page.blocks),
+            false,
         );
         assert_eq!(header.kind, Kind::PageHeader);
         assert_eq!(header.date, "2026-04-13");
@@ -5740,7 +7136,8 @@ mod tests {
                 &page.name,
                 page.journal_date.as_deref(),
                 page.mode,
-                day_written(&page.blocks)
+                day_written(&page.blocks),
+                false
             )
             .date,
             ""
@@ -6086,6 +7483,7 @@ mod tests {
             &HashMap::new(),
             &theme::active_from_json(&theme::builtins_json(), "light"),
             day.mode,
+            false,
         );
         assert_eq!(
             rows[0].day_mode,
@@ -6575,5 +7973,66 @@ mod tests {
             "the alt match is picked out inside the bracket: {html}"
         );
         assert!(!html.contains("asset:"), "no hash in the snippet: {html}");
+    }
+    #[test]
+    fn day_close_worker_guards_active_start_and_repeated_send() {
+        let run = |token: u64, generation: u64, scheduled: bool, sent: bool| DayCloseRun {
+            token,
+            generation,
+            date: "2026-12-29".to_string(),
+            scheduled,
+            sent,
+            scope: None,
+            settings: lognotes_core::ai::day_close::DayCloseSettings::default(),
+            proposal: None,
+            run_id: None,
+            pending_id: None,
+            old_root: None,
+        };
+        let mut worker = DayCloseWorker::default();
+        assert!(worker.can_start_manual());
+        assert!(!worker.can_send(1));
+        worker.runs.insert(1, run(1, 7, false, false));
+        worker.active = Some(1);
+        assert!(
+            !worker.can_start_manual(),
+            "a second start waits for the active run"
+        );
+        assert!(worker.can_send(7));
+        assert!(!worker.can_send(8), "a stale generation cannot send");
+        if let Some(active) = worker.runs.get_mut(&1) {
+            active.sent = true;
+        }
+        assert!(
+            !worker.can_send(7),
+            "a request in flight cannot be sent twice"
+        );
+        worker.runs.insert(2, run(2, 9, true, false));
+        worker.active = Some(2);
+        assert!(
+            !worker.can_send(9),
+            "a scheduled run is not sent from the sheet"
+        );
+        worker.runs.insert(3, run(3, 10, false, false));
+        worker.active = Some(3);
+        worker.runs.get_mut(&3).expect("run").proposal = Some(
+            lognotes_core::ai::day_close::validate_reply(
+                r#"{"moved":[],"blocked":[],"decisions":[],"tomorrow":[]}"#,
+                &lognotes_core::ai::day_close::DayCloseScope {
+                    date: "2026-12-29".to_string(),
+                    sources: Vec::new(),
+                    source_hash: lognotes_core::ai::day_close::source_hash(&[]),
+                    block_bytes: 0,
+                    agenda_bytes: 0,
+                    total_bytes: 0,
+                },
+                &lognotes_core::ai::day_close::DayCloseSettings::default(),
+            )
+            .expect("empty proposal"),
+        );
+        assert!(
+            !worker.can_send(10),
+            "a reviewed proposal has nothing left to send"
+        );
     }
 }

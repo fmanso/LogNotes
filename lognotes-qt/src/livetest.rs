@@ -198,6 +198,7 @@ pub fn run() -> ! {
     run_backup_export_import_and_restore(&root, &mut check, &shot);
     run_completion_code_and_dump(&root, &mut check, &shot, &dump_stub);
     run_ai_foundation(&root, &mut check, &shot);
+    run_day_close(&root, &mut check, &shot);
     run_board(&root, &mut check, &shot);
     let today = run_remote_work(&root, &mut check, &shot);
     run_completion_and_close(&root, &mut check, &shot, today);
@@ -3308,6 +3309,8 @@ fn run_images(
     driver::settle();
     driver::call_host(&QString::from("beginEdit"), &QString::from("[2, 0]"));
     driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
     let dialog_row = row_with("the dialog");
     wait_until(|| {
         driver::rendered_text(dialog_row)
@@ -3812,6 +3815,8 @@ fn run_settings_and_themes(
         driver::settle();
     };
 
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
     driver::click_named(&QString::from("newTheme"), 0);
     driver::settle();
     shot("30l-theme-editor");
@@ -4830,7 +4835,7 @@ fn run_backup_export_import_and_restore(
                 == "A backup copy failed its check"
             && driver::named_text(&QString::from("backupWarningBody"), 0)
                 .to_string()
-                .contains(&failed_name[8..18]),
+                .contains(&failed_name[9..19]),
         format!(
             "title={:?} body={:?}",
             driver::named_text(&QString::from("backupWarningTitle"), 0).to_string(),
@@ -5479,6 +5484,9 @@ fn run_ai_foundation(
     driver::settle();
     driver::click_named(&QString::from("aiFeatureSettings_day_close"), 0);
     driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiSessionField_day_close")));
     let session_field = driver::visible(&QString::from("aiSessionField_day_close"));
     let session_inert_off = !driver::visible(&QString::from("aiSessionInert_day_close"));
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
@@ -5494,6 +5502,9 @@ fn run_ai_foundation(
     driver::settle();
     driver::click_named(&QString::from("aiFeatureSettings_day_close"), 0);
     driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiSessionInert_day_close")));
     let inert_text = driver::named_text(&QString::from("aiSessionInert_day_close"), 0).to_string();
     let session_field_off = !driver::visible(&QString::from("aiSessionField_day_close"));
     check(
@@ -5543,7 +5554,9 @@ fn run_ai_foundation(
         "feature rows carry blurb, what leaves the machine and a labelled switch",
         day_close.get("title").and_then(Value::as_str) == Some("Day close")
             && privacy.contains("What leaves the machine:")
-            && privacy.contains("today's pages and blocks.")
+            && privacy.contains(
+                "the day's blocks, plus its open scheduled tasks (due or overdue on that day).",
+            )
             && switch_name == "Day close"
             && switch_checked == "false"
             && switch_role == "135",
@@ -6063,6 +6076,1885 @@ fn run_ai_foundation(
 
     // Restore the original config for the remaining scenarios.
     let _ = std::fs::rename(&saved_config, &config_path);
+}
+
+fn run_day_close(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
+    let config_path = root.join("lognotes-ai.json");
+    let saved_config = root.join("lognotes-ai.json.dayclose-saved");
+    let _ = std::fs::remove_file(&saved_config);
+    let _ = std::fs::rename(&config_path, &saved_config);
+    let stub = start_day_close_stub();
+    write_ai_config(root, stub.port, "day-close-model", true);
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today_date = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").expect("today parses");
+    let tomorrow = (today_date + chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let yesterday = (today_date - chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    if driver::visible(&QString::from("settingsPage")) {
+        driver::close_settings();
+        driver::settle();
+    }
+
+    // Open Settings so the provider state is read from the new config file, and make sure Day close
+    // starts off for the hidden-entry check.
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    wait_until(|| {
+        ai_state()
+            .pointer("/provider/status")
+            .and_then(Value::as_str)
+            == Some("valid")
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    if ai_feature("day_close")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+        wait_until(|| {
+            ai_feature("day_close")
+                .get("enabled")
+                .and_then(Value::as_bool)
+                == Some(false)
+        });
+    }
+    let provider_valid = ai_state()
+        .pointer("/provider/status")
+        .and_then(Value::as_str)
+        == Some("valid");
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    driver::close_settings();
+    driver::settle();
+
+    // Seed two agenda rows and a generated task for the standup dedupe/check.
+    let (review_block, first_source) = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open the day close store");
+        let planning = store
+            .ensure_page("Day Close Planning")
+            .expect("planning page");
+        let review = store
+            .insert_block(planning, None, "Review the archive PR")
+            .expect("review task");
+        store
+            .set_scheduled(review, Some(&yesterday))
+            .expect("schedule review");
+        let file = store
+            .insert_block(planning, None, "File the expense report")
+            .expect("file task");
+        store
+            .set_scheduled(file, Some(&tomorrow))
+            .expect("schedule file");
+        let journal = store.ensure_journal_page(&today).expect("today page");
+        let generated_root = store
+            .insert_block(journal, None, "[ai] Open threads")
+            .expect("generated root");
+        let generated = store
+            .insert_block(journal, None, "Generated agenda secret")
+            .expect("generated task");
+        store.indent(generated).expect("indent generated task");
+        store
+            .set_scheduled(generated, Some(&yesterday))
+            .expect("schedule generated task");
+        let _ = generated_root;
+        let scope = lognotes_core::ai::day_close::DayCloseScope::assemble(&store, &today)
+            .expect("day close scope");
+        let first = scope
+            .sources
+            .iter()
+            .position(|source| source.kind == lognotes_core::ai::day_close::SourceKind::DayBlock)
+            .map(|index| format!("b{}", index + 1))
+            .expect("a human block on today");
+        (review, first)
+    };
+    let scope = {
+        let store = Store::open(root.join("lognotes.db")).expect("open the day close store");
+        lognotes_core::ai::day_close::DayCloseScope::assemble(&store, &today)
+            .expect("day close scope")
+    };
+    let review_source = format!(
+        "b{}",
+        scope
+            .sources
+            .iter()
+            .position(|source| source.block_id == review_block)
+            .expect("review source")
+            + 1
+    );
+    let expected_confirm =
+        scope.confirm_line(&format!("127.0.0.1:{}", stub.port), "day-close-model");
+
+    // ---- feature off: no button, no /close in help -----------------------------------------
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| driver::row_count() > 1);
+    driver::settle();
+    let off_button_hidden = !driver::visible(&QString::from("dayCloseButton"))
+        && !driver::visible(&QString::from("dayCloseChip"));
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::SLASH, modifier::CTRL);
+    driver::wait_ms(500);
+    let off_help_has_close = shortcuts_has_close_line();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(400);
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from("/close"));
+    driver::settle();
+    let off_slash_menu = driver::visible(&QString::from("slashMenu"));
+    for _ in 0..6 {
+        driver::press_key(0x0100_0003, modifier::NONE);
+    }
+    driver::settle();
+    driver::wait_ms(400);
+    shot("ai-10-day-close-off");
+    check(
+        "with Day close off there is no heading button, no slash entry and no /close help line",
+        provider_valid && off_button_hidden && !off_help_has_close && !off_slash_menu,
+        format!(
+            "provider={provider_valid} button_hidden={off_button_hidden} help={off_help_has_close} slash={off_slash_menu}"
+        ),
+    );
+
+    // Enable Day close in Settings and confirm the entry points appear.
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+
+    // ---- Settings values, and the expanded Day close controls ------------------------------
+    let feature = ai_feature("day_close");
+    let setting = |key: &str| -> Value {
+        feature
+            .get("settings")
+            .and_then(Value::as_array)
+            .and_then(|settings| {
+                settings
+                    .iter()
+                    .find(|setting| setting.get("key").and_then(Value::as_str) == Some(key))
+                    .cloned()
+            })
+            .unwrap_or(Value::Null)
+    };
+    let budget = setting("budget_kib");
+    let schedule_value = setting("schedule");
+    let settings_shape_ok = feature.get("blurb").and_then(Value::as_str)
+        == Some(
+            "Closes a day into what moved, what is blocked, decisions and what tomorrow starts with.",
+        )
+        && feature.get("leaves_the_machine").and_then(Value::as_str)
+            == Some(
+                "the day's blocks, plus its open scheduled tasks (due or overdue on that day).",
+            )
+        && feature.get("default_model_hint").and_then(Value::as_str)
+            == Some("A quick model is enough for one day.")
+        && budget.get("label").and_then(Value::as_str) == Some("Input budget")
+        && budget.get("unit").and_then(Value::as_str) == Some("KiB")
+        && budget.get("value") == Some(&json!(24))
+        && budget.get("min").and_then(Value::as_f64) == Some(4.0)
+        && budget.get("max").and_then(Value::as_f64) == Some(128.0)
+        && budget.get("step").and_then(Value::as_f64) == Some(4.0)
+        && budget.get("description").and_then(Value::as_str)
+            == Some("Largest scope sent to the model. Above it the close stops and sends nothing.")
+        && setting("moved").get("value") == Some(&json!(true))
+        && setting("blocked").get("value") == Some(&json!(true))
+        && setting("decisions").get("value") == Some(&json!(true))
+        && setting("tomorrow").get("value") == Some(&json!(true))
+        && setting("max_items").get("label").and_then(Value::as_str) == Some("Items per section")
+        && setting("max_items").get("value") == Some(&json!(5))
+        && setting("max_items").get("min").and_then(Value::as_f64) == Some(1.0)
+        && setting("max_items").get("max").and_then(Value::as_f64) == Some(20.0)
+        && setting("max_items").get("step").and_then(Value::as_f64) == Some(1.0)
+        && setting("max_items")
+            .get("description")
+            .and_then(Value::as_str)
+            == Some("Most lines the model may return in each section.")
+        && setting("standup").get("label").and_then(Value::as_str) == Some("Copy standup button")
+        && setting("standup").get("value") == Some(&json!(true))
+        && setting("standup")
+            .get("description")
+            .and_then(Value::as_str)
+            == Some("Offer Copy standup in the sheet and on the written close.")
+        && schedule_value.get("value")
+            == Some(&json!({"mode": "manual", "day": "mon", "time": "18:30"}))
+        && feature.pointer("/schedule/summary").and_then(Value::as_str)
+            == Some("Runs only when you start it.");
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_day_close"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 650.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiSetting_day_close_budget_kib_inc")));
+    let expanded_controls = driver::visible(&QString::from("aiSetting_day_close_budget_kib_inc"))
+        && driver::visible(&QString::from("aiSetting_day_close_moved_control"))
+        && driver::visible(&QString::from("aiSetting_day_close_blocked_control"))
+        && driver::visible(&QString::from("aiSetting_day_close_decisions_control"))
+        && driver::visible(&QString::from("aiSetting_day_close_tomorrow_control"))
+        && driver::visible(&QString::from("aiSetting_day_close_max_items_inc"))
+        && driver::visible(&QString::from("aiSetting_day_close_standup_control"))
+        && driver::visible(&QString::from("aiScheduleTime_day_close"));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 650.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiSetting_day_close_budget_kib_inc"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .pointer("/settings")
+            .and_then(Value::as_array)
+            .and_then(|settings| {
+                settings
+                    .iter()
+                    .find(|s| s.get("key").and_then(Value::as_str) == Some("budget_kib"))
+                    .and_then(|s| s.get("value"))
+                    .and_then(Value::as_u64)
+            })
+            == Some(28)
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_day_close"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 650.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiSetting_day_close_budget_kib_inc")));
+    let budget_after_reopen = ai_feature("day_close")
+        .pointer("/settings")
+        .and_then(Value::as_array)
+        .and_then(|settings| {
+            settings
+                .iter()
+                .find(|s| s.get("key").and_then(Value::as_str) == Some("budget_kib"))
+                .and_then(|s| s.get("value"))
+                .and_then(Value::as_u64)
+        })
+        == Some(28);
+    driver::click_named(&QString::from("aiSetting_day_close_budget_kib_dec"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .pointer("/settings")
+            .and_then(Value::as_array)
+            .and_then(|settings| {
+                settings
+                    .iter()
+                    .find(|s| s.get("key").and_then(Value::as_str) == Some("budget_kib"))
+                    .and_then(|s| s.get("value"))
+                    .and_then(Value::as_u64)
+            })
+            == Some(24)
+    });
+    let budget_final = ai_feature("day_close")
+        .pointer("/settings")
+        .and_then(Value::as_array)
+        .and_then(|settings| {
+            settings
+                .iter()
+                .find(|s| s.get("key").and_then(Value::as_str) == Some("budget_kib"))
+                .and_then(|s| s.get("value"))
+                .and_then(Value::as_u64)
+        })
+        == Some(24);
+    shot("ai-11-day-close-settings");
+    check(
+        "the expanded Day close settings render every schema control and values persist",
+        settings_shape_ok && expanded_controls && budget_after_reopen && budget_final,
+        format!(
+            "shape={settings_shape_ok} controls={expanded_controls} reopened={budget_after_reopen} final={budget_final}"
+        ),
+    );
+
+    // ---- manual /close, confirm, result, partial notice, standup copy, accept, undo ------------
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    driver::close_settings();
+    driver::settle();
+    // ---- scheduled daily run: pending behind the strip, purge modal, accept from pending ----
+    // A time two minutes ahead makes the latest due period deterministic: normally yesterday;
+    // in the last two minutes of the day it is today.
+    let now_local = chrono::Local::now();
+    let schedule_time = (now_local + chrono::Duration::minutes(2))
+        .format("%H:%M")
+        .to_string();
+    let now_hm = now_local.format("%H:%M").to_string();
+    let scheduled_day = if schedule_time > now_hm {
+        yesterday.clone()
+    } else {
+        today.clone()
+    };
+    {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let _ = lognotes_core::ai::day_close::DayCloseScope::assemble(&store, &scheduled_day)
+            .expect("scheduled scope");
+    }
+    let scheduled_source = "b1".to_string();
+    let time_setting = format!(r#"["ai.feature.day_close.schedule.time","{schedule_time}"]"#);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(time_setting.as_str()),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .pointer("/settings")
+            .and_then(Value::as_array)
+            .is_some_and(|settings| {
+                settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("schedule")
+                        && setting.pointer("/value/time").and_then(Value::as_str)
+                            == Some(schedule_time.as_str())
+                })
+            })
+    });
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.schedule.mode","daily"]"#),
+    );
+    let expected_daily_summary = format!("Runs daily at {schedule_time} and sends without asking.");
+    wait_until(|| {
+        ai_feature("day_close")
+            .pointer("/schedule/summary")
+            .and_then(Value::as_str)
+            == Some(expected_daily_summary.as_str())
+    });
+    let daily_summary = ai_feature("day_close")
+        .pointer("/schedule/summary")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let scheduled_reply = format!(
+        r#"{{"moved":[{{"text":"Scheduled close line","citations":["{scheduled_source}"]}}],"blocked":[],"decisions":[],"tomorrow":[]}}"#
+    );
+    let _ = stub.request_count();
+
+    // A scheduled run whose provider request is in flight when the feature or the master switch
+    // turns off must discard its late result and leave no pending close behind.
+    stub.push(&scheduled_reply);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    let late_feature_seen = stub.wait_for_request(std::time::Duration::from_secs(5));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.enabled","false"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+    });
+    driver::wait_ms(900);
+    driver::settle();
+    let late_feature_requests = usize::from(late_feature_seen) + stub.request_count();
+    let late_feature_clean = ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+        && Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                let pending_clean = store
+                    .ai_pending_runs()
+                    .ok()?
+                    .iter()
+                    .all(|pending| pending.feature != "day_close");
+                let rows = store.ai_run_log().ok()?;
+                let rows_clean = rows.iter().all(|row| {
+                    !(row.feature == "day_close"
+                        && row.period == scheduled_day
+                        && row.accepted_at.is_none())
+                });
+                Some(pending_clean && rows_clean)
+            })
+            .unwrap_or(false);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.enabled","true"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    driver::settle();
+
+    stub.push(&scheduled_reply);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    let late_master_seen = stub.wait_for_request(std::time::Duration::from_secs(5));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.enabled","false"]"#),
+    );
+    wait_until(|| ai_state().get("enabled").and_then(Value::as_bool) == Some(false));
+    driver::wait_ms(900);
+    driver::settle();
+    let late_master_requests = usize::from(late_master_seen) + stub.request_count();
+    let late_master_clean = ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+        && Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                let rows = store.ai_run_log().ok()?;
+                Some(rows.iter().all(|row| {
+                    !(row.feature == "day_close"
+                        && row.period == scheduled_day
+                        && row.accepted_at.is_none())
+                }))
+            })
+            .unwrap_or(false);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.enabled","true"]"#),
+    );
+    wait_until(|| {
+        ai_state().get("enabled").and_then(Value::as_bool) == Some(true)
+            && ai_state()
+                .pointer("/provider/status")
+                .and_then(Value::as_str)
+                == Some("valid")
+    });
+    driver::settle();
+    check(
+        "a scheduled run finishing after feature or master off leaves no pending close",
+        late_feature_requests == 1
+            && late_master_requests == 1
+            && late_feature_clean
+            && late_master_clean,
+        format!(
+            "feature_req={late_feature_requests} feature_clean={late_feature_clean} master_req={late_master_requests} master_clean={late_master_clean}"
+        ),
+    );
+
+    stub.push(&scheduled_reply);
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    let pending_entry = ai_state()
+        .get("pending_runs")
+        .and_then(Value::as_array)
+        .and_then(|runs| runs.first())
+        .cloned()
+        .unwrap_or(Value::Null);
+    let pending_label = pending_entry
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let pending_badge = ai_feature("day_close")
+        .get("badge_count")
+        .and_then(Value::as_u64)
+        == Some(1);
+    let no_auto_sheet = !driver::visible(&QString::from("aiTreeList"))
+        && !driver::visible(&QString::from("aiConfirmLine"));
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    let strip_text = driver::named_text(&QString::from("aiPendingStripLabel"), 0).to_string();
+    // Turning Day close off with a pending close shows the shared purge modal; Cancel keeps it.
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    let purge_body = driver::named_text(&QString::from("aiPurgeBody"), 0).to_string();
+    driver::click_named(&QString::from("aiPurgeCancel"), 0);
+    driver::settle();
+    let kept_after_cancel = ai_feature("day_close")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(true);
+    // Confirm purge: pending deleted and feature off.
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    driver::click_named(&QString::from("aiPurgeConfirm"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    let purged_row = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "day_close" && row.outcome == lognotes_core::RunOutcome::Purged
+            })
+        })
+        .is_some();
+    let purged_hidden = !driver::visible(&QString::from("aiPendingStrip"));
+    // Re-enable Day close; the purged slot reopens and prepares a new pending close.
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    driver::close_settings();
+    driver::settle();
+    stub.push(&scheduled_reply);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    let no_auto_sheet_2 = !driver::visible(&QString::from("aiTreeList"));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    let pending_sheet_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(0));
+    driver::settle();
+    let scheduled_roots = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| lognotes_core::ai::day_close::close_roots(&store, &scheduled_day).ok())
+        .unwrap_or_default();
+    let scheduled_accepted = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "day_close"
+                    && row.period == scheduled_day
+                    && row.accepted_at.is_some()
+                    && row.complete == Some(true)
+            })
+        })
+        .is_some();
+    shot("ai-18-day-close-scheduled");
+    check(
+        "scheduled runs prepare a pending close behind the strip, purge with the modal, and accept on click",
+        pending_label == format!("Day close · {}", short_date_label(&scheduled_day))
+            && pending_badge
+            && no_auto_sheet
+            && strip_text == "AI · Day close is ready to review"
+            && purge_body
+                == "1 unreviewed result from Day close will be deleted. Your notes, accepted results and run history stay."
+            && kept_after_cancel
+            && purged_row
+            && purged_hidden
+            && daily_summary == format!("Runs daily at {schedule_time} and sends without asking.")
+            && no_auto_sheet_2
+            && pending_sheet_title == day_close_title(&scheduled_day)
+            && scheduled_roots.len() == 1
+            && scheduled_accepted,
+        format!(
+            "label={pending_label:?} badge={pending_badge} auto={no_auto_sheet} strip={strip_text:?} purge={purge_body:?} kept={kept_after_cancel} purged={purged_row} hidden={purged_hidden} summary={daily_summary:?} auto2={no_auto_sheet_2} title={pending_sheet_title:?} roots={scheduled_roots:?} accepted={scheduled_accepted}"
+        ),
+    );
+
+    // Copy standup from the written close root, using that root's own day (an older day than today).
+    let scheduled_date =
+        chrono::NaiveDate::parse_from_str(&scheduled_day, "%Y-%m-%d").expect("scheduled date");
+    let scheduled_morning = (scheduled_date + chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    driver::call_journal(&QString::from("open_page"), &QString::from(&scheduled_day));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == scheduled_day
+    });
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseCopyStandup")));
+    let root_copy_name = driver::accessible(
+        &QString::from("dayCloseCopyStandup"),
+        0,
+        &QString::from("name"),
+    )
+    .to_string();
+    driver::click_named(&QString::from("dayCloseCopyStandup"), 0);
+    let expected_root_note = format!(
+        "Copied standup for the morning of {scheduled_morning} (day closed: {scheduled_day})."
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("note")).to_string() == expected_root_note
+    });
+    let root_clipboard = driver::clipboard_text().to_string();
+    let root_note = driver::journal_property(&QString::from("note")).to_string();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.standup","false"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .pointer("/settings")
+            .and_then(Value::as_array)
+            .is_some_and(|settings| {
+                settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("standup")
+                        && setting.get("value").and_then(Value::as_bool) == Some(false)
+                })
+            })
+    });
+    driver::settle();
+    wait_until(|| !driver::visible(&QString::from("dayCloseCopyStandup")));
+    let root_hidden_without_standup = !driver::visible(&QString::from("dayCloseCopyStandup"));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.standup","true"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .pointer("/settings")
+            .and_then(Value::as_array)
+            .is_some_and(|settings| {
+                settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("standup")
+                        && setting.get("value").and_then(Value::as_bool) == Some(true)
+                })
+            })
+    });
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseCopyStandup")));
+    let root_shown_with_standup = driver::visible(&QString::from("dayCloseCopyStandup"));
+    shot("ai-18b-day-close-root-standup");
+    check(
+        "Copy standup on a written root uses that root's day and hides when the setting is off",
+        root_copy_name == format!("Copy standup for {scheduled_morning}")
+            && root_clipboard.starts_with("Yesterday: Scheduled close line\nToday: ")
+            && root_note == expected_root_note
+            && root_hidden_without_standup
+            && root_shown_with_standup,
+        format!(
+            "name={root_copy_name:?} clipboard={root_clipboard:?} note={root_note:?} expected={expected_root_note:?} hidden={root_hidden_without_standup} shown={root_shown_with_standup}"
+        ),
+    );
+    let _ = stub.request_count();
+    if scheduled_day == today {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        for root in lognotes_core::ai::day_close::close_roots(&store, &today).expect("today roots")
+        {
+            store.delete_block(root).expect("clear scheduled close");
+        }
+    }
+
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == today
+            && driver::row_count() > 1
+    });
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    let entry_point_visible = driver::visible(&QString::from("dayCloseButton"));
+
+    // Master switch off, and a provider config that goes missing, both hide the entry points.
+    let config_path = root.join("lognotes-ai.json");
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.enabled","false"]"#),
+    );
+    wait_until(|| ai_state().get("enabled").and_then(Value::as_bool) == Some(false));
+    driver::settle();
+    let master_off_hidden = !driver::visible(&QString::from("dayCloseButton"))
+        && !driver::visible(&QString::from("dayCloseChip"));
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::SLASH, modifier::CTRL);
+    driver::wait_ms(400);
+    let master_off_help_hidden = !shortcuts_has_close_line();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.enabled","true"]"#),
+    );
+    wait_until(|| {
+        ai_state().get("enabled").and_then(Value::as_bool) == Some(true)
+            && ai_state()
+                .pointer("/provider/status")
+                .and_then(Value::as_str)
+                == Some("valid")
+    });
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    driver::settle();
+    let master_restored = driver::visible(&QString::from("dayCloseButton"));
+    let hidden_config = root.join("lognotes-ai.json.provider-hidden");
+    std::fs::rename(&config_path, &hidden_config).expect("hide the provider config");
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.confirm_before_send","true"]"#),
+    );
+    wait_until(|| {
+        ai_state()
+            .pointer("/provider/status")
+            .and_then(Value::as_str)
+            == Some("missing")
+    });
+    driver::settle();
+    let provider_missing_hidden = !driver::visible(&QString::from("dayCloseButton"))
+        && !driver::visible(&QString::from("dayCloseChip"));
+    std::fs::rename(&hidden_config, &config_path).expect("restore the provider config");
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.confirm_before_send","true"]"#),
+    );
+    wait_until(|| {
+        ai_state()
+            .pointer("/provider/status")
+            .and_then(Value::as_str)
+            == Some("valid")
+    });
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    driver::settle();
+    let provider_restored = driver::visible(&QString::from("dayCloseButton"));
+    check(
+        "master off and a missing provider hide the button, chip and help line, then restore them",
+        entry_point_visible
+            && master_off_hidden
+            && master_off_help_hidden
+            && master_restored
+            && provider_missing_hidden
+            && provider_restored,
+        format!(
+            "before={entry_point_visible} master_off={master_off_hidden} master_help={master_off_help_hidden} master_back={master_restored} provider_missing={provider_missing_hidden} provider_back={provider_restored}"
+        ),
+    );
+
+    // The journal column's day heading is the other button entry point.
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    let journal_button = driver::visible(&QString::from("dayCloseButton"));
+    let journal_name =
+        driver::accessible(&QString::from("dayCloseButton"), 0, &QString::from("name")).to_string();
+    let journal_description = driver::accessible(
+        &QString::from("dayCloseButton"),
+        0,
+        &QString::from("description"),
+    )
+    .to_string();
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "dayCloseButton");
+    driver::settle();
+    let journal_heading_focus = driver::focus_name().to_string();
+    check(
+        "the journal column day heading offers Close the day and returns focus after Cancel",
+        journal_button
+            && journal_name == format!("Close the day for {}", long_date_label(&today))
+            && journal_description == "With AI. Drafts the day's close; same as /close."
+            && journal_heading_focus == "dayCloseButton",
+        format!(
+            "button={journal_button} name={journal_name:?} desc={journal_description:?} focus={journal_heading_focus:?}"
+        ),
+    );
+
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == today
+            && driver::row_count() > 1
+    });
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    let heading_button = driver::visible(&QString::from("dayCloseButton"));
+    let heading_name =
+        driver::accessible(&QString::from("dayCloseButton"), 0, &QString::from("name")).to_string();
+    let heading_description = driver::accessible(
+        &QString::from("dayCloseButton"),
+        0,
+        &QString::from("description"),
+    )
+    .to_string();
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::SLASH, modifier::CTRL);
+    driver::wait_ms(500);
+    let on_help_has_close = shortcuts_has_close_line();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(400);
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from("/close"));
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("slashMenu")));
+    let slash_name =
+        driver::accessible(&QString::from("slashRow"), 0, &QString::from("name")).to_string();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    let confirm_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let confirm_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    let confirm_focus = driver::focus_name().to_string();
+    let confirm_clean = !driver::journal_property(&QString::from("ai_state"))
+        .to_string()
+        .contains("livetest-secret");
+    shot("ai-12-day-close-confirm");
+    let rows_before_cancel = Store::open(root.join("lognotes.db"))
+        .expect("open store")
+        .ai_run_log()
+        .expect("run log")
+        .len();
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let rows_after_cancel = Store::open(root.join("lognotes.db"))
+        .expect("open store")
+        .ai_run_log()
+        .expect("run log")
+        .len();
+    let requests_after_cancel = stub.request_count();
+    check(
+        "with Day close on the button, /close, confirm line and Cancel before any request work",
+        heading_button
+            && heading_name == format!("Close the day for {}", long_date_label(&today))
+            && heading_description == "With AI. Drafts the day's close; same as /close."
+            && on_help_has_close
+            && slash_name == "Close the day"
+            && confirm_line == expected_confirm
+            && confirm_title == day_close_title(&today)
+            && confirm_focus == "aiConfirmCancel"
+            && confirm_clean
+            && rows_before_cancel == rows_after_cancel
+            && requests_after_cancel == 0,
+        format!(
+            "button={heading_button} name={heading_name:?} desc={heading_description:?} help={on_help_has_close} slash={slash_name:?} line={confirm_line:?} expected={expected_confirm:?} title={confirm_title:?} focus={confirm_focus:?} clean={confirm_clean} rows={rows_before_cancel}/{rows_after_cancel} req={requests_after_cancel}"
+        ),
+    );
+
+    let first_reply = format!(
+        r#"{{"moved":[{{"text":"Shipped the day close","citations":["{first_source}"]}}],"blocked":[{{"text":"Waiting on infra","citations":["{first_source}"]}}],"decisions":[{{"text":"Keep the standup local","citations":["{first_source}"]}}],"tomorrow":[{{"text":"Review the archive PR","citations":["{review_source}"]}}]}}"#
+    );
+    stub.push(&first_reply);
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from("/close"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiBusyText")));
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| {
+        matches!(
+            driver::focus_name().to_string().as_str(),
+            "aiTreeList" | "aiTreeRow"
+        )
+    });
+    let result_sentence = driver::named_text(&QString::from("aiSentence"), 0).to_string();
+    let badges: Vec<String> = (0..4)
+        .map(|index| driver::named_text(&QString::from("aiTreeBadgeText"), index).to_string())
+        .collect();
+    let first_citation = driver::named_text(&QString::from("aiTreeCitations"), 0).to_string();
+    let count_all = driver::named_text(&QString::from("aiCount"), 0).to_string();
+    let copy_label = driver::named_text(&QString::from("aiExtraAction"), 0).to_string();
+    let requests_after_double_send = stub.request_count();
+    shot("ai-13-day-close-result");
+    check(
+        "the manual result frame shows the four sections with badges, citations and Copy standup after one Send",
+        result_sentence == format!("Drafted the close for {today}.")
+            && badges == vec!["Moved", "Blocked", "Decisions", "Tomorrow"]
+            && first_citation == format!("[[{today}]]")
+            && count_all == "4 of 4 selected"
+            && copy_label == "Copy standup"
+            && requests_after_double_send == 1,
+        format!(
+            "sentence={result_sentence:?} badges={badges:?} citation={first_citation:?} count={count_all:?} copy={copy_label:?} requests={requests_after_double_send}"
+        ),
+    );
+
+    // Uncheck the first (Moved) line: partial notice appears.
+    driver::press_key(key::SPACE, modifier::NONE);
+    driver::settle();
+    let count_partial = driver::named_text(&QString::from("aiCount"), 0).to_string();
+    let notice = driver::named_text(&QString::from("aiNoticeText"), 0).to_string();
+    check(
+        "unchecking a line warns that the close will be partial",
+        count_partial == "3 of 4 selected"
+            && notice == lognotes_core::ai::day_close::PARTIAL_NOTICE,
+        format!("count={count_partial:?} notice={notice:?}"),
+    );
+
+    // Copy standup from the sheet: local, checked subset, deduped, generated excluded.
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiStatus")));
+    let status_text = driver::named_text(&QString::from("aiStatus"), 0).to_string();
+    let copied_label = driver::named_text(&QString::from("aiExtraAction"), 0).to_string();
+    let clipboard = driver::clipboard_text().to_string();
+    let expected_status =
+        format!("Copied standup for the morning of {tomorrow} (day closed: {today}).");
+    let requests_after_copy = stub.request_count();
+    shot("ai-14-day-close-standup");
+    driver::wait_ms(2200);
+    let copy_reset = driver::named_text(&QString::from("aiExtraAction"), 0).to_string();
+    check(
+        "Copy standup from the sheet copies the checked subset, dedupes the agenda and makes no request",
+        status_text == expected_status
+            && copied_label == "Copied"
+            && copy_reset == "Copy standup"
+            && clipboard.starts_with("Yesterday: none\nToday: ")
+            && clipboard.contains("Review the archive PR")
+            && clipboard.contains("File the expense report")
+            && clipboard.contains("\nBlockers: Waiting on infra")
+            && clipboard.matches("Review the archive PR").count() == 1
+            && !clipboard.contains("Generated agenda secret")
+            && requests_after_copy == 0,
+        format!(
+            "status={status_text:?} expected={expected_status:?} label={copied_label:?} reset={copy_reset:?} clipboard={clipboard:?} requests={requests_after_copy}"
+        ),
+    );
+
+    // Accept the subset: one undo step, partial close recorded, heading Closed/Close again.
+    let day_blocks_before_accept = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.journal_page(&today).expect("journal").expect("page");
+        store
+            .page_blocks_all(page.id)
+            .expect("blocks")
+            .into_iter()
+            .map(|block| {
+                (
+                    block.id,
+                    block.parent_id,
+                    block.content,
+                    block.marker,
+                    block.scheduled_date,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| {
+        driver::named_text(&QString::from("dayCloseButton"), 0).to_string() == "Close again"
+    });
+    let closed_chip = driver::visible(&QString::from("dayCloseChip"));
+    let closed_label = driver::named_text(&QString::from("dayCloseChipLabel"), 0).to_string();
+    let closed_name =
+        driver::accessible(&QString::from("dayCloseButton"), 0, &QString::from("name")).to_string();
+    let focus_after_accept = driver::focus_name().to_string();
+    let (roots_after_accept, section_labels, items, accepted_row) = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .journal_page(&today)
+            .expect("journal read")
+            .expect("page exists");
+        let blocks = store.page_blocks_all(page.id).expect("blocks");
+        let roots = lognotes_core::ai::day_close::close_roots(&store, &today).expect("roots");
+        let root = roots.first().copied().unwrap_or(-1);
+        let sections: Vec<String> = blocks
+            .iter()
+            .filter(|b| b.parent_id == Some(root))
+            .map(|b| b.content.clone())
+            .collect();
+        let section_ids: std::collections::HashSet<i64> = blocks
+            .iter()
+            .filter(|b| b.parent_id == Some(root))
+            .map(|b| b.id)
+            .collect();
+        let items: Vec<(String, String)> = blocks
+            .iter()
+            .filter(|b| {
+                b.parent_id
+                    .is_some_and(|parent| section_ids.contains(&parent))
+            })
+            .map(|b| {
+                (
+                    b.content.clone(),
+                    b.marker.map(Marker::label).unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        let rows = store.ai_run_log().expect("run log");
+        let accepted = rows
+            .iter()
+            .rev()
+            .find(|row| {
+                row.feature == "day_close" && row.period == today && row.accepted_at.is_some()
+            })
+            .cloned();
+        (roots, sections, items, accepted)
+    };
+    let mut waited = 0;
+    while focus_after_accept != "blockEditor" && waited < 40 {
+        driver::wait_ms(100);
+        waited += 1;
+        if driver::focus_name().to_string() == "blockEditor" {
+            break;
+        }
+    }
+    let focus_after_accept = driver::focus_name().to_string();
+    let accepted_row = accepted_row.expect("accepted run row");
+    let partial_stored = roots_after_accept.len() == 1
+        && section_labels == vec!["Blocked", "Decisions", "Tomorrow"]
+        && items.iter().all(|(_, marker)| marker.is_empty())
+        && items
+            .iter()
+            .any(|(text, _)| text == &format!("Waiting on infra [[{today}]]"))
+        && items
+            .iter()
+            .any(|(text, _)| text == "Review the archive PR [[Day Close Planning]]")
+        && accepted_row.complete == Some(false)
+        && accepted_row.source_hash.is_some()
+        && accepted_row.output_hash.is_some()
+        && accepted_row.billed
+        && accepted_row.outcome == lognotes_core::RunOutcome::Success;
+    shot("ai-15-day-close-written");
+    check(
+        "Accept writes the checked subset, records a partial close, and returns focus to the opener",
+        closed_chip
+            && closed_label == "Closed"
+            && closed_name == format!("Close the day again for {}", long_date_label(&today))
+            && focus_after_accept == "blockEditor"
+            && partial_stored,
+        format!(
+            "chip={closed_chip} label={closed_label:?} name={closed_name:?} focus={focus_after_accept:?} roots={roots_after_accept:?} sections={section_labels:?} items={items:?} accepted={accepted_row:?}"
+        ),
+    );
+
+    // One undo removes the close root; redo restores it; human block untouched.
+    driver::press_key(key::Z, modifier::CTRL);
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| lognotes_core::ai::day_close::close_roots(&store, &today).ok())
+            .is_some_and(|roots| roots.is_empty())
+    });
+    driver::settle();
+    let undone_button = driver::named_text(&QString::from("dayCloseButton"), 0).to_string();
+    let blocks_after_undo = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.journal_page(&today).ok().flatten()?;
+            Some(
+                store
+                    .page_blocks_all(page.id)
+                    .ok()?
+                    .into_iter()
+                    .map(|block| {
+                        (
+                            block.id,
+                            block.parent_id,
+                            block.content,
+                            block.marker,
+                            block.scheduled_date,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .unwrap_or_default();
+    let human_identical = blocks_after_undo == day_blocks_before_accept;
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| lognotes_core::ai::day_close::close_roots(&store, &today).ok())
+            .is_some_and(|roots| roots.len() == 1)
+    });
+    driver::settle();
+    check(
+        "one undo removes the accepted close, redo restores it, and the human blocks are byte-identical",
+        undone_button == "Close the day" && human_identical,
+        format!("button={undone_button:?} identical={human_identical}"),
+    );
+
+    // ---- hand-edited close warning and the two-step replace confirmation -------------------
+    let close_line_id = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.journal_page(&today).expect("journal").expect("page");
+        let blocks = store.page_blocks_all(page.id).expect("blocks");
+        blocks
+            .into_iter()
+            .find(|b| b.content.starts_with("Waiting on infra"))
+            .map(|b| b.id)
+    };
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let line = close_line_id.expect("close line");
+        store
+            .update_content(
+                line,
+                &format!("Waiting on infra (edited by hand) [[{today}]]"),
+            )
+            .expect("hand edit");
+    }
+    let second_reply = format!(
+        r#"{{"moved":[{{"text":"Replacement moved line","citations":["{first_source}"]}}],"blocked":[],"decisions":[],"tomorrow":[]}}"#
+    );
+    stub.push(&second_reply);
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from("/close"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    let warning = driver::named_text(&QString::from("aiWarningText"), 0).to_string();
+    let expected_warning = format!(
+        "The existing close on {today} was edited by hand; replacing it loses those edits."
+    );
+    wait_until(|| {
+        matches!(
+            driver::focus_name().to_string().as_str(),
+            "aiTreeList" | "aiTreeRow"
+        )
+    });
+    let roots_before_enter = lognotes_core::ai::day_close::close_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &today,
+    )
+    .expect("roots");
+    // Two rapid Enters must not bypass the warning: the first only enters the confirm state,
+    // moves focus to Cancel, and the second cancels the confirm rather than replacing.
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    driver::settle();
+    let still_after_enter = driver::visible(&QString::from("aiTreeList"));
+    let enter_label = driver::named_text(&QString::from("aiAccept"), 0).to_string();
+    let roots_after_enter = lognotes_core::ai::day_close::close_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &today,
+    )
+    .expect("roots");
+    let new_line_after_enter = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.journal_page(&today).ok().flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            Some(
+                blocks
+                    .iter()
+                    .any(|b| b.content.starts_with("Replacement moved line")),
+            )
+        })
+        .unwrap_or(false);
+    let repeated_enter_safe = still_after_enter
+        && enter_label == "Accept"
+        && roots_after_enter == roots_before_enter
+        && !new_line_after_enter;
+    driver::click_named(&QString::from("aiAccept"), 0);
+    driver::settle();
+    wait_until(|| driver::focus_name().to_string() == "aiCancel");
+    let replace_label = driver::named_text(&QString::from("aiAccept"), 0).to_string();
+    let replace_focus = driver::focus_name().to_string();
+    let replace_extra_hidden = !driver::visible(&QString::from("aiExtraAction"));
+    let cancel_label = driver::named_text(&QString::from("aiCancel"), 0).to_string();
+    let still_open = driver::visible(&QString::from("aiTreeList"));
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiAccept")));
+    let back_to_result = driver::visible(&QString::from("aiTreeList"))
+        && driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Accept"
+        && driver::visible(&QString::from("aiExtraAction"));
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Replace the close"
+    });
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let replaced_roots = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| lognotes_core::ai::day_close::close_roots(&store, &today).ok())
+        .unwrap_or_default();
+    let replaced_has_new = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.journal_page(&today).ok().flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            Some(
+                blocks
+                    .iter()
+                    .any(|b| b.content.starts_with("Replacement moved line")),
+            )
+        })
+        .unwrap_or(false);
+    let _ = stub.request_count();
+    shot("ai-16-day-close-replace");
+    check(
+        "a hand-edited close warns and needs the Replace the close confirmation",
+        warning == expected_warning
+            && repeated_enter_safe
+            && still_open
+            && replace_label == "Replace the close"
+            && replace_focus == "aiCancel"
+            && cancel_label == "Cancel"
+            && replace_extra_hidden
+            && back_to_result
+            && replaced_roots.len() == 1
+            && replaced_has_new,
+        format!(
+            "warning={warning:?} expected={expected_warning:?} repeated_enter={repeated_enter_safe} open={still_open} label={replace_label:?} focus={replace_focus:?} cancel={cancel_label:?} extra_hidden={replace_extra_hidden} back={back_to_result} roots={replaced_roots:?} new={replaced_has_new}"
+        ),
+    );
+
+    let read_page = |name: &str| -> Vec<lognotes_core::BlockRow> {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                let page = store.page_by_name(name).ok().flatten()?;
+                store.page_blocks_all(page.id).ok()
+            })
+            .unwrap_or_default()
+    };
+
+    // ---- named pages never offer /close and never rewrite the typed token ------------------
+    let named_page = "Close Named Page";
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.ensure_page(named_page).expect("named page");
+        store
+            .insert_block(page, None, "named page block")
+            .expect("named block");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from(named_page));
+    wait_until(|| driver::journal_property(&QString::from("page_name")).to_string() == named_page);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    driver::click_block(0);
+    wait_until(|| driver::focus_name().to_string() == "blockEditor");
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from("/"));
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("slashMenu")));
+    let named_slash_has_close = slash_menu_offers_close();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    driver::press_key(0x0100_0003, modifier::NONE);
+    driver::settle();
+    let named_after_slash = read_page(named_page);
+    driver::type_text(&QString::from("/close"));
+    driver::settle();
+    let named_close_menu = driver::visible(&QString::from("slashMenu"));
+    let named_close_offered = slash_menu_offers_close();
+    for _ in 0..6 {
+        driver::press_key(0x0100_0003, modifier::NONE);
+    }
+    driver::settle();
+    let named_after_close = read_page(named_page);
+    check(
+        "named pages neither offer Close the day nor strip /close from the block",
+        !named_slash_has_close
+            && named_after_slash.len() == 1
+            && named_after_slash[0].content == "named page block"
+            && !named_close_menu
+            && !named_close_offered
+            && named_after_close.len() == 1
+            && named_after_close[0].content == "named page block",
+        format!(
+            "slash_close={named_slash_has_close} after_slash={:?} menu={named_close_menu} offered={named_close_offered} after_close={:?}",
+            named_after_slash
+                .iter()
+                .map(|b| b.content.as_str())
+                .collect::<Vec<_>>(),
+            named_after_close
+                .iter()
+                .map(|b| b.content.as_str())
+                .collect::<Vec<_>>()
+        ),
+    );
+
+    // ---- provider failures leave the day unchanged; malformed raw is copyable ---------------
+    let failure_day = "2020-02-01";
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.ensure_journal_page(failure_day).expect("failure day");
+        store
+            .insert_block(page, None, "failure source")
+            .expect("failure block");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from(failure_day));
+    wait_until(|| driver::journal_property(&QString::from("page_name")).to_string() == failure_day);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    stub.push_http(401, r#"{"error":"bad key"}"#);
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let unauthorized_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let unauthorized_copy_hidden = !driver::visible(&QString::from("aiCopy"));
+    let unauthorized_requests = stub.request_count();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+
+    stub.push("not json");
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let malformed_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let malformed_raw = driver::named_text(&QString::from("aiRaw"), 0).to_string();
+    driver::click_named(&QString::from("aiCopy"), 0);
+    wait_until(|| driver::named_text(&QString::from("aiCopy"), 0).to_string() == "Copied");
+    let malformed_clipboard = driver::clipboard_text().to_string();
+    let malformed_requests = stub.request_count();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+
+    stub.push_close();
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let network_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let network_requests = stub.request_count();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    let failure_rows = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let rows = store.ai_run_log().ok()?;
+            Some(
+                rows.iter()
+                    .filter(|row| {
+                        row.feature == "day_close"
+                            && row.period == failure_day
+                            && row.outcome == lognotes_core::RunOutcome::Failure
+                            && row.billed
+                            && row.accepted_at.is_none()
+                            && row.source_hash.is_some()
+                    })
+                    .count(),
+            )
+        })
+        .unwrap_or(0);
+    check(
+        "401, malformed and dropped replies leave the day unchanged and log one failure row each",
+        unauthorized_text == "the model refused the credentials (401): bad key"
+            && unauthorized_copy_hidden
+            && unauthorized_requests == 1
+            && malformed_text.contains("something unreadable")
+            && malformed_raw == "not json"
+            && malformed_clipboard == "not json"
+            && malformed_requests == 1
+            && network_text.starts_with("could not reach the model")
+            && network_requests == 1
+            && failure_rows == 3,
+        format!(
+            "unauthorized={unauthorized_text:?} copy_hidden={unauthorized_copy_hidden} req={unauthorized_requests} malformed={malformed_text:?} raw={malformed_raw:?} clipboard={malformed_clipboard:?} malformed_req={malformed_requests} network={network_text:?} network_req={network_requests} failures={failure_rows}"
+        ),
+    );
+
+    // ---- non-empty reply with no citable lines is empty with billed = true -----------------
+    let quiet_day = "2020-02-02";
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.ensure_journal_page(quiet_day).expect("quiet day");
+        store
+            .insert_block(page, None, "quiet source")
+            .expect("quiet block");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from(quiet_day));
+    wait_until(|| driver::journal_property(&QString::from("page_name")).to_string() == quiet_day);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    stub.push(r#"{"moved":[{"text":"Ghost","citations":["b99"]}],"blocked":[],"decisions":[],"tomorrow":[]}"#);
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiSentence"), 0)
+            .to_string()
+            .starts_with("Nothing to close on 2020-02-02")
+    });
+    let quiet_sentence = driver::named_text(&QString::from("aiSentence"), 0).to_string();
+    let quiet_no_body = !driver::visible(&QString::from("aiTreeList"))
+        && !driver::visible(&QString::from("aiAccept"))
+        && driver::visible(&QString::from("aiResultClose"));
+    let quiet_requests = stub.request_count();
+    let quiet_row = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .rev()
+                .find(|row| row.feature == "day_close" && row.period == quiet_day)
+        });
+    let quiet_run = quiet_row.as_ref().is_some_and(|row| {
+        row.outcome == lognotes_core::RunOutcome::Empty
+            && row.billed
+            && row.source_hash.is_some()
+            && row.accepted_at.is_none()
+    });
+    driver::click_named(&QString::from("aiResultClose"), 0);
+    driver::settle();
+    check(
+        "a non-empty reply with no citable lines is empty and billed without writing",
+        quiet_sentence
+            == "Nothing to close on 2020-02-02: none of the drafted lines could be kept."
+            && quiet_no_body
+            && quiet_requests == 1
+            && quiet_run
+            && lognotes_core::ai::day_close::close_roots(
+                &Store::open(root.join("lognotes.db")).expect("open store"),
+                quiet_day,
+            )
+            .expect("roots")
+            .is_empty(),
+        format!(
+            "sentence={quiet_sentence:?} no_body={quiet_no_body} req={quiet_requests} row={quiet_row:?}"
+        ),
+    );
+
+    // ---- section off and standup off: partial acceptance and no Copy standup ---------------
+    let section_day = "2020-02-03";
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.ensure_journal_page(section_day).expect("section day");
+        store
+            .insert_block(page, None, "section source")
+            .expect("section block");
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.decisions","false"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.standup","false"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("settings")
+            .and_then(Value::as_array)
+            .is_some_and(|settings| {
+                let decisions_off = settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("decisions")
+                        && setting.get("value").and_then(Value::as_bool) == Some(false)
+                });
+                let standup_off = settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("standup")
+                        && setting.get("value").and_then(Value::as_bool) == Some(false)
+                });
+                decisions_off && standup_off
+            })
+    });
+    driver::call_journal(&QString::from("open_page"), &QString::from(section_day));
+    wait_until(|| driver::journal_property(&QString::from("page_name")).to_string() == section_day);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    stub.push(
+        r#"{"moved":[{"text":"Section moved","citations":["b1"]}],"blocked":[{"text":"Section blocked","citations":["b1"]}],"decisions":[{"text":"Section decision","citations":["b1"]}],"tomorrow":[]}"#,
+    );
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiNoticeText")));
+    let section_notice = driver::named_text(&QString::from("aiNoticeText"), 0).to_string();
+    let section_no_copy = !driver::visible(&QString::from("aiExtraAction"));
+    let section_requests = stub.request_count();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| lognotes_core::ai::day_close::close_roots(&store, section_day).ok())
+            .is_some_and(|roots| roots.len() == 1)
+    });
+    driver::settle();
+    let section_roots = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| lognotes_core::ai::day_close::close_roots(&store, section_day).ok())
+        .unwrap_or_default();
+    let section_blocks = read_page(section_day);
+    let section_root = section_roots.first().copied();
+    let section_labels: Vec<String> = section_blocks
+        .iter()
+        .filter(|block| block.parent_id == section_root)
+        .map(|block| block.content.clone())
+        .collect();
+    let section_row = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "day_close" && row.period == section_day && row.accepted_at.is_some()
+            })
+        });
+    let section_accepted = section_row.as_ref().is_some_and(|row| {
+        row.complete == Some(false)
+            && row.source_hash.is_some()
+            && row.output_hash.is_some()
+            && row.accepted_at.is_some()
+            && row.outcome == lognotes_core::RunOutcome::Success
+    });
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.decisions","true"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.standup","true"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("settings")
+            .and_then(Value::as_array)
+            .is_some_and(|settings| {
+                let decisions_on = settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("decisions")
+                        && setting.get("value").and_then(Value::as_bool) == Some(true)
+                });
+                let standup_on = settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("standup")
+                        && setting.get("value").and_then(Value::as_bool) == Some(true)
+                });
+                decisions_on && standup_on
+            })
+    });
+    check(
+        "a section-off accept records complete=false, warns partial, and standup-off hides Copy standup",
+        section_notice == lognotes_core::ai::day_close::PARTIAL_NOTICE
+            && section_no_copy
+            && section_requests == 1
+            && section_roots.len() == 1
+            && section_labels == vec!["Moved".to_string(), "Blocked".to_string()]
+            && section_accepted,
+        format!(
+            "notice={section_notice:?} no_copy={section_no_copy} req={section_requests} roots={section_roots:?} sections={section_labels:?} row={section_row:?}"
+        ),
+    );
+    let _ = stub.request_count();
+
+    // ---- empty day, over budget and duplicate roots ---------------------------------------
+    let empty_day = "2020-01-01";
+    driver::call_journal(&QString::from("open_page"), &QString::from(empty_day));
+    wait_until(|| driver::journal_property(&QString::from("page_name")).to_string() == empty_day);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiSentence"), 0)
+            .to_string()
+            .starts_with("Nothing to close on 2020-01-01")
+    });
+    let empty_sentence = driver::named_text(&QString::from("aiSentence"), 0).to_string();
+    let empty_no_body = !driver::visible(&QString::from("aiTreeList"));
+    let empty_close_only = driver::visible(&QString::from("aiResultClose"));
+    let empty_requests = stub.request_count();
+    driver::click_named(&QString::from("aiResultClose"), 0);
+    driver::settle();
+    wait_until(|| driver::focus_name().to_string() == "dayCloseButton");
+    let empty_focus = driver::focus_name().to_string();
+    let empty_row = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .rev()
+                .find(|row| row.period == empty_day)
+        });
+    let empty_run = empty_row.as_ref().is_some_and(|row| {
+        row.outcome == lognotes_core::RunOutcome::Empty
+            && !row.billed
+            && row.source_hash.is_some()
+            && row.schedule_period.as_deref() == Some(empty_day)
+    });
+    // Over-budget day: seed a block over 24 KiB.
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let over = store
+            .ensure_journal_page("2020-01-02")
+            .expect("over budget day");
+        store
+            .insert_block(over, None, &"x".repeat(25 * 1024))
+            .expect("large block");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("2020-01-02"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "2020-01-02"
+    });
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let budget_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let budget_no_body = !driver::visible(&QString::from("aiTreeList"));
+    let budget_requests = stub.request_count();
+    let budget_refused = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .rev()
+                .find(|row| row.period == "2020-01-02")
+        })
+        .is_some_and(|row| {
+            row.outcome == lognotes_core::RunOutcome::Refused
+                && !row.billed
+                && row.accepted_at.is_none()
+        });
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    // Duplicate close roots refuse before a provider call.
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let day = store
+            .ensure_journal_page("2020-01-03")
+            .expect("duplicate day");
+        store.insert_block(day, None, "human").expect("human");
+        store
+            .insert_block(day, None, "[ai] Day close")
+            .expect("first close");
+        store
+            .insert_block(day, None, "[ai] Day close")
+            .expect("second close");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("2020-01-03"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "2020-01-03"
+    });
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("dayCloseButton")));
+    driver::click_named(&QString::from("dayCloseButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let duplicate_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let duplicate_requests = stub.request_count();
+    let duplicate_roots = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| lognotes_core::ai::day_close::close_roots(&store, "2020-01-03").ok())
+        .unwrap_or_default()
+        .len();
+    let duplicate_refused = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .rev()
+                .find(|row| row.feature == "day_close" && row.period == "2020-01-03")
+        })
+        .is_some_and(|row| {
+            row.outcome == lognotes_core::RunOutcome::Refused
+                && !row.billed
+                && row.accepted_at.is_none()
+        });
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    shot("ai-17-day-close-refusals");
+    check(
+        "empty, over-budget and duplicate-root days resolve locally with the fixed sentences and no request",
+        empty_sentence == "Nothing to close on 2020-01-01: no blocks and no scheduled tasks."
+            && empty_no_body
+            && empty_close_only
+            && empty_requests == 0
+            && empty_focus == "dayCloseButton"
+            && empty_run
+            && budget_text.contains("2020-01-02 is ")
+            && budget_text.contains("of blocks")
+            && budget_text.contains("over the 24 KiB budget; nothing was sent")
+            && budget_text.contains("Raise “Input budget” under Day close in Settings › AI")
+            && budget_no_body
+            && budget_requests == 0
+            && budget_refused
+            && duplicate_text
+                == "This day has more than one [ai] Day close. Delete the extra ones, then close the day again; nothing was written."
+            && duplicate_requests == 0
+            && duplicate_roots == 2
+            && duplicate_refused,
+        format!(
+            "empty={empty_sentence:?} no_body={empty_no_body} close_only={empty_close_only} req={empty_requests} focus={empty_focus:?} run={empty_run} budget={budget_text:?} budget_no_body={budget_no_body} budget_req={budget_requests} refused={budget_refused} dup={duplicate_text:?} dup_req={duplicate_requests} roots={duplicate_roots} dup_refused={duplicate_refused}"
+        ),
+    );
+
+    // Turn Day close off at the end: the entry points disappear.
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 500.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    driver::close_settings();
+    driver::settle();
+    driver::call_journal(&QString::from("open_page"), &QString::from(&today));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == today
+            && driver::row_count() > 1
+    });
+    driver::settle();
+    let final_button_hidden = !driver::visible(&QString::from("dayCloseButton"))
+        && !driver::visible(&QString::from("dayCloseChip"));
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::SLASH, modifier::CTRL);
+    driver::wait_ms(500);
+    let final_help_hidden = !shortcuts_has_close_line();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::wait_ms(300);
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from("/close"));
+    driver::settle();
+    let final_slash_hidden =
+        !driver::visible(&QString::from("slashMenu")) && !slash_menu_offers_close();
+    for _ in 0..6 {
+        driver::press_key(0x0100_0003, modifier::NONE);
+    }
+    driver::settle();
+    check(
+        "turning Day close off removes the button, chip, slash entry and help line",
+        final_button_hidden && final_help_hidden && final_slash_hidden,
+        format!(
+            "button_hidden={final_button_hidden} help_hidden={final_help_hidden} slash_hidden={final_slash_hidden}"
+        ),
+    );
+
+    let _ = std::fs::remove_file(&config_path);
+    if saved_config.exists() {
+        let _ = std::fs::rename(&saved_config, &config_path);
+    }
+}
+
+fn long_date_label(date: &str) -> String {
+    use chrono::Datelike;
+    let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").expect("a date");
+    let weekday = match parsed.weekday() {
+        chrono::Weekday::Mon => "Monday",
+        chrono::Weekday::Tue => "Tuesday",
+        chrono::Weekday::Wed => "Wednesday",
+        chrono::Weekday::Thu => "Thursday",
+        chrono::Weekday::Fri => "Friday",
+        chrono::Weekday::Sat => "Saturday",
+        chrono::Weekday::Sun => "Sunday",
+    };
+    let months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    format!(
+        "{weekday}, {} {}, {}",
+        months[(parsed.month() - 1) as usize],
+        parsed.day(),
+        parsed.year()
+    )
+}
+
+fn short_date_label(date: &str) -> String {
+    use chrono::Datelike;
+    let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").expect("a date");
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!(
+        "{} {} {}",
+        parsed.day(),
+        months[(parsed.month() - 1) as usize],
+        parsed.year()
+    )
 }
 
 fn run_board(
@@ -9143,6 +11035,166 @@ fn scheduled(root: &std::path::Path) -> Vec<Option<String>> {
         .into_iter()
         .map(|block| block.scheduled_date)
         .collect()
+}
+
+enum DayCloseReply {
+    Chat(String),
+    Http { status: u16, body: String },
+    Close,
+}
+
+struct DayCloseStub {
+    port: u16,
+    seen: std::sync::mpsc::Receiver<String>,
+    replies: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<DayCloseReply>>>,
+}
+
+impl DayCloseStub {
+    fn push(&self, content: &str) {
+        self.replies
+            .lock()
+            .expect("stub replies")
+            .push_back(DayCloseReply::Chat(content.to_string()));
+    }
+
+    fn push_http(&self, status: u16, body: &str) {
+        self.replies
+            .lock()
+            .expect("stub replies")
+            .push_back(DayCloseReply::Http {
+                status,
+                body: body.to_string(),
+            });
+    }
+
+    fn push_close(&self) {
+        self.replies
+            .lock()
+            .expect("stub replies")
+            .push_back(DayCloseReply::Close);
+    }
+
+    fn request_count(&self) -> usize {
+        let mut count = 0;
+        while self.seen.try_recv().is_ok() {
+            count += 1;
+        }
+        count
+    }
+
+    fn wait_for_request(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if self.seen.try_recv().is_ok() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+fn start_day_close_stub() -> DayCloseStub {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind the day close stub");
+    let port = listener.local_addr().expect("the stub's address").port();
+    let (tx, seen) = std::sync::mpsc::channel();
+    let replies = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let replies_thread = std::sync::Arc::clone(&replies);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("the day close request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .expect("a read timeout");
+            let request = read_http_request(&mut stream);
+            // Record the request before waiting on the reply, so the test can assert exactly one call.
+            let _ = tx.send(request);
+            let reply = replies_thread
+                .lock()
+                .expect("stub replies")
+                .pop_front()
+                .unwrap_or_else(|| DayCloseReply::Chat("{}".to_string()));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            match reply {
+                DayCloseReply::Close => {
+                    drop(stream);
+                }
+                DayCloseReply::Http { status, body } => {
+                    let reason = match status {
+                        401 => "Unauthorized",
+                        _ => "Error",
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .expect("the day close reply");
+                    stream.flush().expect("flush");
+                }
+                DayCloseReply::Chat(content) => {
+                    let body = json!({"choices": [{"message": {"content": content}}]}).to_string();
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .expect("the day close reply");
+                    stream.flush().expect("flush");
+                }
+            }
+        }
+    });
+    DayCloseStub {
+        port,
+        seen,
+        replies,
+    }
+}
+
+fn day_close_title(date: &str) -> String {
+    use chrono::Datelike;
+    let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").expect("a day close date");
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!(
+        "Day close · {} {} {}",
+        parsed.day(),
+        months[(parsed.month() - 1) as usize],
+        parsed.year()
+    )
+}
+
+fn shortcuts_has_close_line() -> bool {
+    for index in 0..80 {
+        if driver::named_text(&QString::from("shortcutsText"), index)
+            .to_string()
+            .contains("Close the day of the block you are in")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn slash_menu_offers_close() -> bool {
+    if !driver::visible(&QString::from("slashMenu")) {
+        return false;
+    }
+    for index in 0..16 {
+        let name = driver::accessible(&QString::from("slashRow"), index, &QString::from("name"))
+            .to_string();
+        if name == "Close the day" {
+            return true;
+        }
+        if name.is_empty() || name == "<no item>" {
+            break;
+        }
+    }
+    false
 }
 
 struct DumpStub {

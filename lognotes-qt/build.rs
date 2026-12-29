@@ -37,6 +37,7 @@ fn main() {
         "qml/PageHeader.qml",
         "qml/RemoteStrip.qml",
         "qml/DayModeControl.qml",
+        "qml/DayCloseControl.qml",
         "qml/RemoteStatsPage.qml",
         "qml/RemoteCalendar.qml",
         "qml/BoardView.qml",

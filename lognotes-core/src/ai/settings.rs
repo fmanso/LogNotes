@@ -87,7 +87,7 @@ pub fn read_text(store: &Store, key: &str, default: &str) -> Result<String> {
 /// Read one schema value with its declared default when missing, malformed or out of range.
 pub fn read_spec_value(store: &Store, feature: &Feature, spec: &SettingSpec) -> Result<Value> {
     if spec.kind == SettingKind::Schedule {
-        let schedule = read_schedule(store, feature.id)?;
+        let schedule = read_schedule_for(store, feature.id, Some(feature))?;
         return Ok(schedule_to_json(schedule));
     }
     let key = feature_key(feature.id, &spec.key);
@@ -98,25 +98,80 @@ pub fn read_spec_value(store: &Store, feature: &Feature, spec: &SettingSpec) -> 
         .unwrap_or_else(|| spec.default.clone()))
 }
 
+/// The declared schedule default for a feature: the registry's schedule spec default, or off at
+/// 08:00 for an id outside the canonical registry (the fixture).
+pub fn schedule_default(feature: Option<&Feature>) -> ScheduleConfig {
+    let mut schedule = ScheduleConfig::default();
+    let Some(spec) = feature.and_then(|feature| {
+        feature
+            .settings
+            .iter()
+            .find(|spec| spec.kind == SettingKind::Schedule)
+    }) else {
+        return schedule;
+    };
+    if let Some(mode) = spec.default.get("mode").and_then(Value::as_str) {
+        schedule.mode = parse_schedule_mode(mode, schedule.mode);
+    }
+    if let Some(day) = spec.default.get("day").and_then(Value::as_str) {
+        schedule.day = parse_schedule_day(day, schedule.day);
+    }
+    if let Some(time) = spec.default.get("time").and_then(Value::as_str)
+        && valid_time(time)
+    {
+        schedule.time = time.to_string();
+    }
+    schedule
+}
+
+fn parse_schedule_mode(raw: &str, fallback: ScheduleMode) -> ScheduleMode {
+    match raw {
+        "off" => ScheduleMode::Off,
+        "manual" => ScheduleMode::Manual,
+        "daily" => ScheduleMode::Daily,
+        "weekly" => ScheduleMode::Weekly,
+        _ => fallback,
+    }
+}
+
+fn parse_schedule_day(raw: &str, fallback: DayOfWeek) -> DayOfWeek {
+    match raw {
+        "mon" => DayOfWeek::Monday,
+        "tue" => DayOfWeek::Tuesday,
+        "wed" => DayOfWeek::Wednesday,
+        "thu" => DayOfWeek::Thursday,
+        "fri" => DayOfWeek::Friday,
+        "sat" => DayOfWeek::Saturday,
+        "sun" => DayOfWeek::Sunday,
+        _ => fallback,
+    }
+}
+
 pub fn read_schedule(store: &Store, feature_id: &str) -> Result<ScheduleConfig> {
-    let mode = match store.setting(&schedule_key(feature_id, "mode"))?.as_deref() {
-        Some("daily") => ScheduleMode::Daily,
-        Some("weekly") => ScheduleMode::Weekly,
-        _ => ScheduleMode::Off,
-    };
-    let day = match store.setting(&schedule_key(feature_id, "day"))?.as_deref() {
-        Some("tue") => DayOfWeek::Tuesday,
-        Some("wed") => DayOfWeek::Wednesday,
-        Some("thu") => DayOfWeek::Thursday,
-        Some("fri") => DayOfWeek::Friday,
-        Some("sat") => DayOfWeek::Saturday,
-        Some("sun") => DayOfWeek::Sunday,
-        _ => DayOfWeek::Monday,
-    };
+    let feature = super::registry::feature_by_id(feature_id);
+    read_schedule_for(store, feature_id, feature.as_ref())
+}
+
+fn read_schedule_for(
+    store: &Store,
+    feature_id: &str,
+    feature: Option<&Feature>,
+) -> Result<ScheduleConfig> {
+    let defaults = schedule_default(feature);
+    let mode = store
+        .setting(&schedule_key(feature_id, "mode"))?
+        .as_deref()
+        .map(|raw| parse_schedule_mode(raw, defaults.mode))
+        .unwrap_or(defaults.mode);
+    let day = store
+        .setting(&schedule_key(feature_id, "day"))?
+        .as_deref()
+        .map(|raw| parse_schedule_day(raw, defaults.day))
+        .unwrap_or(defaults.day);
     let time = store
         .setting(&schedule_key(feature_id, "time"))?
         .filter(|value| valid_time(value))
-        .unwrap_or_else(|| DEFAULT_TIME.to_string());
+        .unwrap_or_else(|| defaults.time.clone());
     Ok(ScheduleConfig { mode, day, time })
 }
 
@@ -154,7 +209,9 @@ pub fn default_feature_settings(feature: &Feature) -> FeatureSettings {
         model: String::new(),
         session_id: String::new(),
         values,
-        schedule: feature.schedulable().then(ScheduleConfig::default),
+        schedule: feature
+            .schedulable()
+            .then(|| schedule_default(Some(feature))),
     }
 }
 
@@ -190,7 +247,7 @@ pub fn load_feature(store: &Store, feature: &Feature) -> Result<FeatureSettings>
     }
     let schedule = feature
         .schedulable()
-        .then(|| read_schedule(store, feature.id))
+        .then(|| read_schedule_for(store, feature.id, Some(feature)))
         .transpose()?;
     Ok(FeatureSettings {
         enabled,
@@ -397,7 +454,7 @@ pub fn set_setting(store: &mut Store, key: &str, raw: &str) -> std::result::Resu
                 if !feature.schedulable() {
                     return Err("This feature has no schedule.".to_string());
                 }
-                return set_schedule_part(store, key, part, raw);
+                return set_schedule_part(store, feature, key, part, raw);
             }
             let Some(spec) = feature.settings.iter().find(|spec| spec.key == suffix) else {
                 return Err("Unknown AI setting.".to_string());
@@ -415,13 +472,19 @@ pub fn set_setting(store: &mut Store, key: &str, raw: &str) -> std::result::Resu
 
 fn set_schedule_part(
     store: &mut Store,
+    feature: &Feature,
     key: &str,
     part: &str,
     raw: &str,
 ) -> std::result::Result<(), String> {
     match part {
         "mode" => {
-            if !matches!(raw, "off" | "daily" | "weekly") {
+            let allowed = feature
+                .settings
+                .iter()
+                .find(|spec| spec.kind == SettingKind::Schedule)
+                .is_some_and(|spec| spec.options.iter().any(|option| option.value == raw));
+            if !allowed {
                 return Err("Choose a schedule.".to_string());
             }
             store
@@ -537,7 +600,7 @@ mod tests {
                 .as_ref()
                 .expect("schedule")
                 .time,
-            DEFAULT_TIME
+            "18:30"
         );
 
         assert!(set_setting(&mut store, &schedule_key("day_close", "time"), "7:3").is_err());

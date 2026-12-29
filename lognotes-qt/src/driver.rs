@@ -137,6 +137,8 @@ mod ffi {
         fn lognotes_set_clipboard_image(width: i32, height: i32) -> bool;
         #[rust_name = "set_clipboard_text"]
         fn lognotes_set_clipboard_text(text: &QString) -> bool;
+        #[rust_name = "clipboard_text"]
+        fn lognotes_clipboard_text() -> QString;
         #[rust_name = "set_clipboard_image_and_text"]
         fn lognotes_set_clipboard_image_and_text(text: &QString) -> bool;
         #[rust_name = "call_host"]

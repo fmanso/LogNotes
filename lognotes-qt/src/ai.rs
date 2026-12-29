@@ -312,6 +312,120 @@ fn month_label(month: u32) -> &'static str {
     }
 }
 
+pub(crate) fn day_close_title(date: &str) -> String {
+    format!("Day close · {}", format_period_label("day_close", date))
+}
+
+pub(crate) struct PendingSheetMeta {
+    pub created_at: String,
+    pub expires_at: String,
+    pub ready_label: String,
+    pub expires_label: String,
+}
+
+pub(crate) struct DayCloseSheetView<'a> {
+    pub kind: &'a str,
+    pub generation: u64,
+    pub date: &'a str,
+    pub mode: &'a str,
+    pub sentence: &'a str,
+    pub confirm_line: &'a str,
+    pub error: &'a str,
+    pub raw: &'a str,
+    pub hint: bool,
+    pub lines: &'a [lognotes_core::ai::day_close::DayCloseLine],
+    pub dropped: usize,
+    pub capped_output: usize,
+    pub all_sections_enabled: bool,
+    pub warning: Option<lognotes_core::ai::day_close::ReplaceWarning>,
+    pub standup: bool,
+    pub pending_id: Option<i64>,
+    pub pending_meta: Option<PendingSheetMeta>,
+}
+
+impl DayCloseSheetView<'_> {
+    pub fn to_json(&self) -> String {
+        let lines: Vec<Value> = self
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                json!({
+                    "index": index,
+                    "depth": 0,
+                    "text": line.text,
+                    "marker": "",
+                    "scheduled": "",
+                    "badge": line.section.label(),
+                    "citations": line.destinations,
+                })
+            })
+            .collect();
+        let has_lines = !self.lines.is_empty();
+        let body = if self.mode == "result" && has_lines {
+            "tree"
+        } else {
+            ""
+        };
+        let partial_always =
+            !self.all_sections_enabled || self.dropped > 0 || self.capped_output > 0;
+        let warning_text = self
+            .warning
+            .map(|warning| warning.sentence(self.date))
+            .unwrap_or_default();
+        let accept_confirm_label = if self.warning.is_some() {
+            lognotes_core::ai::day_close::REPLACE_CONFIRM_LABEL
+        } else {
+            ""
+        };
+        let partial_notice = if body == "tree" {
+            lognotes_core::ai::day_close::PARTIAL_NOTICE
+        } else {
+            ""
+        };
+        let mut value = json!({
+            "active": true,
+            "kind": self.kind,
+            "generation": self.generation,
+            "mode": self.mode,
+            "title": day_close_title(self.date),
+            "sentence": self.sentence,
+            "confirm_line": self.confirm_line,
+            "error": self.error,
+            "raw": self.raw,
+            "hint": self.hint,
+            "counters": {
+                "dropped": self.dropped,
+                "capped_output": self.capped_output,
+                "truncated_blocks": 0,
+                "truncated_days": 0,
+            },
+            "body": body,
+            "body_kind": if self.kind == "pending" { "pending" } else { "" },
+            "fixture_text": "",
+            "lines": lines,
+            "selected_count": self.lines.len(),
+            "total_count": self.lines.len(),
+            "accept_label": "Accept",
+            "cancel_label": "Cancel",
+            "pending_id": self.pending_id,
+            "feature": "day_close",
+            "warning_text": warning_text,
+            "accept_confirm_label": accept_confirm_label,
+            "partial_notice": partial_notice,
+            "partial_always": partial_always,
+            "standup": self.standup,
+        });
+        if let (Some(object), Some(meta)) = (value.as_object_mut(), &self.pending_meta) {
+            object.insert("created_at".to_string(), json!(meta.created_at));
+            object.insert("expires_at".to_string(), json!(meta.expires_at));
+            object.insert("ready_label".to_string(), json!(meta.ready_label));
+            object.insert("expires_label".to_string(), json!(meta.expires_label));
+        }
+        value.to_string()
+    }
+}
+
 fn parse_time(text: &str) -> Option<DateTime<Local>> {
     DateTime::parse_from_rfc3339(text)
         .ok()
@@ -388,7 +502,9 @@ fn schedule_json(feature: &Feature, feature_settings: &settings::FeatureSettings
     let _ = feature;
     let schedule = feature_settings.schedule.as_ref()?;
     let summary = match schedule.mode {
-        lognotes_core::ai::ScheduleMode::Off => "Runs only when you start it.".to_string(),
+        lognotes_core::ai::ScheduleMode::Off | lognotes_core::ai::ScheduleMode::Manual => {
+            "Runs only when you start it.".to_string()
+        }
         lognotes_core::ai::ScheduleMode::Daily => {
             format!("Runs daily at {} and sends without asking.", schedule.time)
         }
@@ -607,6 +723,49 @@ pub(crate) fn pending_sheet(store: &Store, id: i64, generation: u64) -> String {
     let capped = run.map(|row| row.capped_output).unwrap_or(0);
     let truncated_blocks = run.map(|row| row.truncated_input_blocks).unwrap_or(0);
     let truncated_days = run.map(|row| row.truncated_input_days).unwrap_or(0);
+    if pending.feature == "day_close"
+        && let Some(payload) =
+            lognotes_core::ai::day_close::DayClosePayload::decode(&pending.payload)
+    {
+        let roots =
+            lognotes_core::ai::day_close::close_roots(store, &payload.date).unwrap_or_default();
+        let warning = if roots.len() == 1 {
+            lognotes_core::ai::day_close::replacement_warning(store, &payload.date, roots[0])
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let standup = lognotes_core::ai::day_close::DayCloseSettings::from_store(store)
+            .map(|settings| settings.standup)
+            .unwrap_or(true);
+        let meta = PendingSheetMeta {
+            created_at: pending.created_at.clone(),
+            expires_at: pending.expires_at.clone(),
+            ready_label: format!("Ready {}", relative_past(&pending.created_at, now)),
+            expires_label: expires_phrase(&pending.expires_at, now),
+        };
+        return DayCloseSheetView {
+            kind: "pending",
+            generation,
+            date: &payload.date,
+            mode: "result",
+            sentence: &sentence,
+            confirm_line: "",
+            error: "",
+            raw: "",
+            hint: false,
+            lines: &payload.lines,
+            dropped,
+            capped_output: capped,
+            all_sections_enabled: payload.all_sections_enabled,
+            warning,
+            standup,
+            pending_id: Some(pending.id),
+            pending_meta: Some(meta),
+        }
+        .to_json();
+    }
     json!({
         "active": true,
         "kind": "pending",

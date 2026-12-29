@@ -201,6 +201,7 @@ bool lognotes_set_clipboard_image(int width, int height);
 
 // A plain-text clipboard.
 bool lognotes_set_clipboard_text(const QString& text);
+QString lognotes_clipboard_text();
 
 // An image with plain text beside it, as copying from a browser leaves.
 bool lognotes_set_clipboard_image_and_text(const QString& text);

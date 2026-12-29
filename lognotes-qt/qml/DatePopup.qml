@@ -79,6 +79,7 @@ Popup {
         host.rebuilding = true
         if (pending !== null) {
             const link = purpose === "insert" ? "[[" + iso + "]]" : ""
+            host.dropUnsavedRow(pending.row)
             host.editingRow = pending.row
             host.focusRow = pending.row
             host.focusCursor = pending.start + link.length
@@ -272,6 +273,7 @@ Popup {
                     host.slashPending = null
                     host.rebuilding = true
                     if (pending !== null) {
+                        host.dropUnsavedRow(pending.row)
                         journal.set_scheduled_with_content(pending.row, "", text)
                     } else {
                         journal.set_scheduled(datePopup.row, "")

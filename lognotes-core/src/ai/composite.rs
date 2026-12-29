@@ -2,7 +2,7 @@
 //! inserts, deletes, content updates, and marker/schedule changes. It covers note content only;
 //! inbox, dedup and run-log state live outside app undo.
 
-use crate::model::Marker;
+use crate::model::{Marker, NewBlock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageRef {
@@ -26,6 +26,15 @@ pub enum CompositeOp {
         content: String,
         marker: Option<Marker>,
         scheduled_date: Option<String>,
+    },
+    /// Insert a whole tree rooted at `roots[0]` in the same composite transaction. The root is placed
+    /// like `Insert`; each node's children are appended under it in order. `outcome.inserted` lists the
+    /// new block ids in pre-order.
+    InsertTree {
+        page: PageRef,
+        parent_id: Option<i64>,
+        after: Option<i64>,
+        roots: Vec<NewBlock>,
     },
     DeleteBlock {
         block_id: i64,

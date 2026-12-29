@@ -14,6 +14,7 @@ pub const BACKOFF_CAP_MINUTES: i64 = 6 * 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduleMode {
     Off,
+    Manual,
     Daily,
     Weekly,
 }
@@ -22,6 +23,7 @@ impl ScheduleMode {
     pub fn as_str(self) -> &'static str {
         match self {
             ScheduleMode::Off => "off",
+            ScheduleMode::Manual => "manual",
             ScheduleMode::Daily => "daily",
             ScheduleMode::Weekly => "weekly",
         }
@@ -116,7 +118,7 @@ impl ScheduleConfig {
     pub fn latest_slot_date(&self, now: NaiveDateTime) -> Option<NaiveDate> {
         let time = self.time_of_day();
         match self.mode {
-            ScheduleMode::Off => None,
+            ScheduleMode::Off | ScheduleMode::Manual => None,
             ScheduleMode::Daily => {
                 let today = now.date();
                 if now.time() >= time {

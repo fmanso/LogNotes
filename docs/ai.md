@@ -337,3 +337,102 @@ deletes, content updates (`Action::SetContent` under `Action::Composite`) and ma
 one transaction and one undo group. One undo restores prior content byte-identical and removes/reverts
 the whole group; redo reapplies it. It covers note content only: undoing an accepted proposal does not
 restore inbox/proposal rows, remove `ai_dedup` records or clear the run log's `accepted_at`.
+
+## Day close and standup draft
+
+**Day close** turns one journal day into a short record and a standup draft. It is off by default and
+opens from **Close the day** on a journal day heading or a day page header, from `/close` in any block
+of that day, or from a daily schedule.
+
+### What is sent
+
+The scope is D's human blocks read through `page_blocks_all` on D's journal page (folded descendants
+included), excluding generated roots and sections (`[ai]`, `[agent]` and the three AI-owned headings)
+so a previous `[ai] Day close` is never a source. D's blocks are followed by the **explicit extra
+sources** from `Store::agenda_sources(D, 0)`: open scheduled tasks due on D or overdue as of D, with
+generated-subtree rows excluded by the same predicates and rows already among D's blocks deduped by
+block id. The confirm line counts what is actually sent: blocks, agenda rows and the oldest agenda due
+date.
+
+Each source is numbered (`b1`, `b2`, …) and citable. A citation renders its home page: a journal day
+row as `[[YYYY-MM-DD]]`, a named-page row as `[[Page name]]`; the scheduled date is never a citation
+target. The source hash used by the run log is a versioned, length-prefixed serialisation of the exact
+sent scope (day blocks in tree order, then agenda rows in agenda order) with kind, block id, parent id,
+depth, marker, scheduled date, home page and content. Editing a block of D or a sent agenda row (or
+completing or rescheduling it) changes the hash.
+
+The input budget is `ai.feature.day_close.budget_kib`, default 24 KiB (4–128, step 4). It counts all
+variable source text sent, blocks plus agenda rows, not the bundled prompt. Over budget stops before
+sending — zero provider calls, no truncation, no partial close — with an `ai_run_log` row outcome
+`refused` and `billed = false` (backoff moves; period, slot and the 5-billed-attempt cap are untouched).
+`truncated_input` is always `{blocks: 0, days: 0}` for this feature.
+
+An empty scope (no blocks and no agenda sources after exclusion and dedupe) resolves locally: zero
+provider calls, nothing written, an `empty` row with `billed = false` and the empty scope's
+`source_hash`, satisfying period and slot D for that chunk hash until material is added. A non-empty
+scope whose validated reply has no citable lines is `empty` with `billed = true`.
+
+### Reply, review and writing
+
+The reply is validated JSON:
+
+```json
+{"moved":[{"text":"…","citations":["b1"]}],
+ "blocked":[…],"decisions":[…],"tomorrow":[…]}
+```
+
+An item with no citation or citing an id that was not sent is dropped and counted in `dropped`; items
+over `ai.feature.day_close.max_items` (default 5) per section are counted in `capped_output`. The code
+validates only those rules; "`tomorrow` restates open tasks" and "`decisions` only states explicit
+decisions" are prompt and review discipline. `decisions` never writes to `## Decisions (auto-generated)`.
+
+The review sheet is the shared `AiReviewDialog` frame with `TreeLineBody` lines in fixed section order
+`Moved`, `Blocked`, `Decisions`, `Tomorrow`; every line is plain text with no marker or scheduled date
+and shows one link per distinct destination. Unchecking a line shows the partial-close notice. On
+accept, D gets one `[ai] Day close` root at the end of the day, with section headings and cited plain
+lines (`tomorrow` is never a task and never enters the agenda). Accepting replaces an existing single
+`[ai] Day close` root in one composite undo step (delete + insert). More than one existing
+`[ai] Day close` root on D refuses before any provider call, writes nothing, and logs a `refused` row.
+If the existing close no longer hashes to the last accepted run's `output_hash` (edited by hand), or
+there is no recorded hash, the sheet warns and requires a second **Replace the close** confirmation.
+
+Accepted runs update their own `ai_run_log` row: `accepted_at`, `output_hash` (hash of the written
+close subtree), and `complete` — true only when every validated line was accepted, `dropped = 0`,
+`capped_output = 0`, and all four sections were on. A partial close records `source_hash` and
+`output_hash` with `complete = false`; the source hash is never cleared to mark partiality. Freshness
+is the latest accepted row for `(day_close, D, null)`.
+
+### Standup copy
+
+**Copy standup** is local (no provider call). It copies three plain lines:
+
+```text
+Yesterday: D's moved lines
+Today: D's tomorrow lines plus the open agenda for D+1
+Blockers: D's blocked lines
+```
+
+Lines are joined with `; `, groups with no lines print `none`, and citation links, task markers and
+leading list markers are stripped. The agenda for D+1 comes from `agenda_sources(D+1, 0)` so generated
+rows never appear; overdue rows carry ` (overdue YYYY-MM-DD)`. A `tomorrow` line already covering an
+agenda row is not repeated: exact by cited block id when copied from the sheet, normalised text (links,
+markers, case and whitespace stripped; equal or one containing the other) from a written root. The
+sheet's button copies the currently checked lines without accepting anything. A `[ai] Day close` root
+also shows **Copy standup** under it; it uses that root's journal day as D, even when older, and the
+confirmation names both dates: `Copied standup for the morning of D+1 (day closed: D).`
+
+### Schedule, pending runs and Settings
+
+`ai.feature.day_close.schedule.mode` is `manual` (default) or `daily` at
+`ai.feature.day_close.schedule.time` (default `18:30`). A due daily run closes the latest due period D
+(not the launch day and never a backlog) and stores a prepared sheet in `ai_pending_run` behind the
+shared pending strip/chooser; it never opens a dialog on launch or focus and never writes without
+review. `refused` and `failure` rows back off in the same slot without consuming it; an accepted close
+or a live pending result avoids a duplicate. `badge_source = pending_run`; expiry is 7 days and turning
+the master switch or Day close off purges pending closes with the shared purge warning while keeping
+the run log and dedup records.
+
+Settings rows, rendered from the registry schema: `Input budget` (24 KiB), `Moved`, `Blocked`,
+`Decisions`, `Tomorrow`, `Items per section` (5), `Copy standup button`, schedule (`Manual`/`Daily`,
+time `18:30`) and the model override. The schedule summary reads `Runs daily at 18:30 and sends without
+asking.` in daily mode and `Runs only when you start it.` in manual mode.

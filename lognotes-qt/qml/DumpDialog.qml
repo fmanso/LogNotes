@@ -60,8 +60,7 @@ AiReviewDialog {
         errorIsHint = state.error === "" && !state.ready
         rawText = state.raw || ""
 
-        if (state.pending || message !== ""
-                || (!state.ready && host.dumpRow >= 0)) {
+        if (state.pending || (message !== "" && host.dumpRow >= 0)) {
             if (!dumpDialog.opened) {
                 dumpDialog.open()
             }
@@ -74,7 +73,7 @@ AiReviewDialog {
         }
     }
 
-    onAcceptRequested: {
+    onAcceptRequested: function(generation) {
         const indices = treeBody.acceptedIndices()
         if (indices.length === 0) {
             return
