@@ -11,6 +11,7 @@ Column {
     property Theme theme
     property bool controlsEnabled: true
     property var localList: []
+    property int focusListIndex: -1
     property string timeError: ""
 
     component QuietButton: QuietButtonBase {
@@ -67,7 +68,11 @@ Column {
         const next = localList.slice()
         next.push("")
         localList = next
+        const index = next.length - 1
+        focusListIndex = -1
+        Qt.callLater(function () { control.focusListIndex = index })
     }
+
 
     function removeListItem(index) {
         const next = localList.slice()
@@ -427,7 +432,24 @@ Column {
                 width: parent.width
                 spacing: theme.dvalue(6)
 
+                Component.onCompleted: {
+                    if (control.focusListIndex === index) {
+                        listField.forceActiveFocus()
+                        control.focusListIndex = -1
+                    }
+                }
+                Connections {
+                    target: control
+                    function onFocusListIndexChanged() {
+                        if (control.focusListIndex === index) {
+                            listField.forceActiveFocus()
+                            control.focusListIndex = -1
+                        }
+                    }
+                }
+
                 QuietField {
+                    id: listField
                     objectName: "aiListField_" + (control.feature ? control.feature.id : "")
                                  + "_" + (control.spec ? control.spec.key : "")
                     width: parent.width - removeButton.width - theme.dvalue(6)

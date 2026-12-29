@@ -90,11 +90,18 @@ pub struct CitableBlock {
 }
 
 impl CitableBlock {
+    /// The bytes this block contributes to `CitableScope::text()`, excluding the two-byte
+    /// separator before a following block.
     pub fn byte_len(&self) -> usize {
-        self.source_id.len()
-            + self.day.as_ref().map_or(0, String::len)
-            + self.page.as_ref().map_or(0, String::len)
-            + self.content.len()
+        let mut bytes = 1 + self.source_id.len() + 1; // [id]
+        if let Some(day) = &self.day {
+            bytes += 1 + day.len(); // " day"
+        }
+        if let Some(page) = &self.page {
+            bytes += " · ".len() + page.len();
+        }
+        bytes += 1; // newline
+        bytes + self.content.len()
     }
 }
 
@@ -146,15 +153,8 @@ pub fn assemble_scope(blocks: Vec<CitableBlock>, max_bytes: usize) -> CitableSco
     let mut omitted_blocks = 0usize;
     let mut omitted_days = BTreeSet::new();
     for block in blocks {
-        let size = block.byte_len();
-        if kept.is_empty() && size > max_bytes {
-            // The budget can never fit this block; it is omitted rather than sent over budget.
-            omitted_blocks += 1;
-            if let Some(day) = block.day {
-                omitted_days.insert(day);
-            }
-            continue;
-        }
+        let separator = if kept.is_empty() { 0 } else { 2 };
+        let size = separator + block.byte_len();
         if used + size > max_bytes {
             omitted_blocks += 1;
             if let Some(day) = block.day {
@@ -332,17 +332,20 @@ mod tests {
 
     #[test]
     fn truncated_input_counts_only_citable_blocks_and_days() {
-        // Each numbered block is 2 (id) + 10 (day) + 10 (content) = 22 bytes.
-        let scope = assemble_scope(numbered(blocks()), 44);
+        // Each numbered block encoded is "[b1] 2026-12-27\n" (16) + 10 content = 26 bytes,
+        // and blocks after the first add a two-byte separator: 26, 28, 28.
+        let full = assemble_scope(numbered(blocks()), 82);
+        assert_eq!(full.truncated_input, TruncatedInput::default());
+        assert_eq!(full.text().len(), 82);
+        let scope = assemble_scope(numbered(blocks()), 54);
         // Keep the first two blocks; the third is omitted from 2026-12-28.
         assert_eq!(scope.truncated_input, TruncatedInput { blocks: 1, days: 1 });
         assert_eq!(scope.blocks.len(), 2);
-        let scope = assemble_scope(numbered(blocks()), 66);
-        assert_eq!(scope.truncated_input, TruncatedInput::default());
+        assert_eq!(scope.text().len(), 54);
         // Two omitted blocks from two days count one each.
         let mut widened = blocks();
         widened[1].day = Some("2026-12-26".to_string());
-        let scope = assemble_scope(numbered(widened), 22);
+        let scope = assemble_scope(numbered(widened), 26);
         assert_eq!(scope.truncated_input, TruncatedInput { blocks: 2, days: 2 });
         let scope = assemble_scope(numbered(blocks()), 1);
         assert_eq!(scope.truncated_input, TruncatedInput { blocks: 3, days: 2 });

@@ -110,15 +110,20 @@ pub(crate) fn fetch(
     generation: u64,
     source: String,
     pages: Vec<String>,
+    language: settings::Language,
 ) {
     std::thread::spawn(move || {
-        let result = interpret(&source, &pages);
+        let result = interpret_with_language(&source, &pages, language);
         let _ =
             queue.queue(move |journal: Pin<&mut Journal>| journal.apply_dump(generation, result));
     });
 }
 
-pub(crate) fn interpret(source: &str, pages: &[String]) -> Result<DumpProposal, DumpFailure> {
+pub(crate) fn interpret_with_language(
+    source: &str,
+    pages: &[String],
+    language: settings::Language,
+) -> Result<DumpProposal, DumpFailure> {
     let Some(path) = config_path() else {
         return Err(DumpFailure {
             message: "no data folder is configured".to_string(),
@@ -130,12 +135,12 @@ pub(crate) fn interpret(source: &str, pages: &[String]) -> Result<DumpProposal, 
         raw: String::new(),
     })?;
     let today = Local::now().format("%Y-%m-%d").to_string();
-    let parsed = lognotes_core::ai::interpret(&config, source, pages, &today).map_err(|error| {
-        DumpFailure {
-            message: error.note(),
-            raw: error.raw().to_string(),
-        }
-    })?;
+    let parsed =
+        lognotes_core::ai::interpret_with_language(&config, language, source, pages, &today)
+            .map_err(|error| DumpFailure {
+                message: error.note(),
+                raw: error.raw().to_string(),
+            })?;
     Ok(DumpProposal::new(source.to_string(), parsed))
 }
 
@@ -771,8 +776,28 @@ pub(crate) fn fixture_sheet(command: &str, provider: &ProviderView) -> String {
             "body": "fixture",
             "fixture_text": "Editable rows, pickers and greyed duplicates belong to feature-owned bodies.",
             "lines": [],
-            "selected_count": 1,
+            "selected_count": 0,
             "total_count": 1,
+            "accept_label": "Accept",
+            "cancel_label": "Cancel",
+            "pending_id": null,
+        }).to_string(),
+        "empty" => json!({
+            "active": true,
+            "kind": "fixture",
+            "generation": generation,
+            "mode": "result",
+            "title": "Day close · 22 Dec 2026",
+            "sentence": "Nothing to close on this day.",
+            "confirm_line": "",
+            "error": "",
+            "raw": "",
+            "counters": {"dropped": 0, "capped_output": 0, "truncated_blocks": 0, "truncated_days": 0},
+            "body": "",
+            "fixture_text": "",
+            "lines": [],
+            "selected_count": 0,
+            "total_count": 0,
             "accept_label": "Accept",
             "cancel_label": "Cancel",
             "pending_id": null,

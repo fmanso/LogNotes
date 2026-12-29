@@ -233,7 +233,37 @@ fn feature_session_headers_are_shared_by_default_and_inert_without_a_session_blo
         "no session header name is invented"
     );
 
+    let dump_feature = ai::feature_by_id("dump").expect("dump feature");
+    let auto = ai::request_with_language(&cfg, "source", &[], "2026-12-29", Language::Auto);
+    let original = ai::request(&cfg, "source", &[], "2026-12-29");
+    assert_eq!(auto, original, "Auto keeps the dump request byte-identical");
+    let spanish = ai::request_with_language(&cfg, "source", &[], "2026-12-29", Language::Spanish);
+    assert!(
+        spanish.messages[0]
+            .content
+            .contains("Write your answer in Spanish.")
+    );
+    assert!(!original.messages[0].content.contains("Write your answer"));
+
     let mut store = Store::open_in_memory().expect("a store");
+    assert!(settings::feature_active(&store, &dump_feature).expect("active"));
+    settings::set_setting(
+        &mut store,
+        &settings::feature_key("dump", "enabled"),
+        "false",
+    )
+    .expect("dump off");
+    assert!(!settings::feature_active(&store, &dump_feature).expect("off"));
+    settings::set_setting(
+        &mut store,
+        &settings::feature_key("dump", "enabled"),
+        "true",
+    )
+    .expect("dump on");
+    assert!(settings::feature_active(&store, &dump_feature).expect("active again"));
+    settings::set_setting(&mut store, settings::ENABLED_KEY, "false").expect("master off");
+    assert!(!settings::feature_active(&store, &dump_feature).expect("master gates dump"));
+    settings::set_setting(&mut store, settings::ENABLED_KEY, "true").expect("master on");
     settings::set_setting(&mut store, settings::LANGUAGE_KEY, "en").expect("language");
     settings::set_setting(
         &mut store,
@@ -300,6 +330,64 @@ fn shared_validation_result_reports_units_and_drops_invented_citations() {
         resolve_citations(&["b1".to_string(), "b9".to_string()], &sources),
         Err(CitationError::Unknown)
     );
+    // The citation validation path goes through a fake provider: request -> reply -> parse ->
+    // resolve citations, dropping the claim that cites an id that was never sent.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("address").port();
+    let scope_text = scope.text();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = accept(&listener, Duration::from_secs(5));
+        let raw = read_request(&mut stream);
+        let body: serde_json::Value = serde_json::from_str(
+            raw.split_once("\r\n\r\n")
+                .map(|(_, body)| body)
+                .unwrap_or(""),
+        )
+        .expect("a JSON body");
+        let system = body["messages"][0]["content"].as_str().unwrap_or("");
+        assert!(system.contains("Write your answer in Spanish."));
+        let content = serde_json::json!({
+            "claims": [
+                {"text": "kept", "citations": ["b1"]},
+                {"text": "invented", "citations": ["b1", "b9"]}
+            ]
+        })
+        .to_string();
+        let reply = serde_json::json!({"choices": [{"message": {"content": content}}]}).to_string();
+        respond(&mut stream, "200 OK", &reply);
+    });
+    let request = ai::feature_request(
+        "day_close",
+        &config(port),
+        Language::Spanish,
+        "2026-12-29",
+        &scope_text,
+    )
+    .expect("a feature request");
+    let reply = ai::complete(&config(port), &request).expect("a reply");
+    server.join().expect("server thread");
+    let parsed: serde_json::Value = serde_json::from_str(&reply).expect("reply JSON");
+    let mut kept = 0;
+    let mut cited_unknown = 0;
+    for claim in parsed["claims"].as_array().expect("claims array") {
+        let ids: Vec<String> = claim["citations"]
+            .as_array()
+            .expect("citations array")
+            .iter()
+            .filter_map(|id| id.as_str().map(str::to_string))
+            .collect();
+        match resolve_citations(&ids, &sources) {
+            Ok(citations) => {
+                assert_eq!(citations.rendered(), "[[2026-12-28]]");
+                kept += 1;
+            }
+            Err(CitationError::Unknown) => cited_unknown += 1,
+            Err(other) => panic!("unexpected citation error: {other:?}"),
+        }
+    }
+    assert_eq!(kept, 1);
+    assert_eq!(cited_unknown, 1);
+
     let result = Validation::new(
         output,
         "kept 3",
@@ -498,7 +586,8 @@ fn provenance_excludes_generated_roots_and_sections_from_sources_and_search() {
     );
 
     // Duplicate AI-owned headings refuse the write/replace check before any provider call.
-    let duplicate = add_root(&mut store, day_page, DECISIONS_HEADING);
+    // Whitespace beyond SQLite's space-trim (tabs/CRLF) must still be recognised as the heading.
+    let duplicate = add_root(&mut store, day_page, " \t## Decisions (auto-generated)\r\n");
     let error = store
         .unique_generated_section(day_page, DECISIONS_HEADING)
         .expect_err("duplicate headings refuse");
@@ -517,22 +606,15 @@ fn provenance_excludes_generated_roots_and_sections_from_sources_and_search() {
 
     // A refused scheduled run leaves a row, billed = false, and does not count toward the cap.
     store
-        .record_ai_run(&NewRunLog {
-            feature: "decisions",
-            period: "2026-12-27",
-            schedule_period: Some("2026-12-27"),
-            subject_id: None,
-            started_at: Some("2026-12-27T08:00:00Z"),
-            outcome: ai::RunOutcome::Refused,
-            billed: false,
-            sentence: &message,
-            dropped: 0,
-            capped_output: 0,
-            truncated_input_blocks: 0,
-            truncated_input_days: 0,
-            source_hash: None,
-            output_hash: None,
-        })
+        .log_ai_refusal(
+            "decisions",
+            "2026-12-27",
+            Some("2026-12-27"),
+            None,
+            Some("2026-12-27T08:00:00Z"),
+            &message,
+            None,
+        )
         .expect("refused row");
     let rows = store.ai_run_log().expect("run log");
     assert_eq!(rows.len(), 1);
@@ -1048,6 +1130,52 @@ fn run_log_acceptance_freshness_and_rerun_are_recorded_in_place() {
         None,
         None
     ));
+
+    // Acceptance with drops or capped output can never be complete, even if the caller says so.
+    for (period, dropped, capped, started_at) in [
+        ("2026-12-23", 1, 0, "2026-12-22T21:30:00Z"),
+        ("2026-12-24", 0, 1, "2026-12-22T21:45:00Z"),
+    ] {
+        let run = store
+            .record_ai_run(&NewRunLog {
+                feature: "day_close",
+                period,
+                schedule_period: Some(period),
+                subject_id: None,
+                started_at: Some(started_at),
+                outcome: ai::RunOutcome::Success,
+                billed: true,
+                sentence: "Partial",
+                dropped,
+                capped_output: capped,
+                truncated_input_blocks: 0,
+                truncated_input_days: 0,
+                source_hash: Some("partial-source"),
+                output_hash: Some("partial-output"),
+            })
+            .expect("partial run");
+        let pending = store
+            .create_ai_pending_run(&NewPendingRun {
+                run_id: run,
+                feature: "day_close",
+                period,
+                subject_id: None,
+                payload: "payload",
+                created_at: Some(started_at),
+                expires_at: Some("2027-01-01T00:00:00Z"),
+            })
+            .expect("partial pending");
+        store
+            .accept_ai_pending_run(pending, started_at, "partial-edited", true)
+            .expect("accept partial");
+        let rows = store.ai_run_log().expect("rows");
+        let row = rows.iter().find(|row| row.id == run).expect("partial row");
+        assert_eq!(
+            row.complete,
+            Some(false),
+            "drops={dropped} capped={capped} can never be complete"
+        );
+    }
 
     // History derives from the run log, not settings.
     let history = ai::run_history(&rows, "day_close", None);

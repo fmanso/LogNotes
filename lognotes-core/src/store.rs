@@ -2955,13 +2955,21 @@ impl Store {
     pub fn unique_generated_section(&self, page_id: i64, heading: &str) -> Result<Option<i64>> {
         let page = page_record(&self.conn, page_id)?;
         let mut stmt = self.conn.prepare(
-            "SELECT id FROM block
-             WHERE page_id = ?1 AND parent_id IS NULL AND trim(content) = ?2
+            "SELECT id, content FROM block
+             WHERE page_id = ?1 AND parent_id IS NULL
              ORDER BY order_key",
         )?;
-        let ids = stmt
-            .query_map(params![page_id, heading], |row| row.get::<_, i64>(0))?
+        let rows = stmt
+            .query_map([page_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut ids = Vec::new();
+        for (id, content) in rows {
+            if project::is_generated_section(&content) && content.trim() == heading {
+                ids.push(id);
+            }
+        }
         if ids.len() > 1 {
             return Err(Error::InvalidConsolidation(format!(
                 "the page «{}» has more than one {} section",
@@ -3025,6 +3033,37 @@ impl Store {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Record a pre-send refusal: zero provider calls, not billed, no output and no counters. Used
+    /// after the pre-provider checks (duplicate AI-owned heading, over-budget scope, invalid scope).
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_ai_refusal(
+        &mut self,
+        feature: &str,
+        period: &str,
+        schedule_period: Option<&str>,
+        subject_id: Option<i64>,
+        started_at: Option<&str>,
+        sentence: &str,
+        source_hash: Option<&str>,
+    ) -> Result<i64> {
+        self.record_ai_run(&NewRunLog {
+            feature,
+            period,
+            schedule_period,
+            subject_id,
+            started_at,
+            outcome: RunOutcome::Refused,
+            billed: false,
+            sentence,
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash,
+            output_hash: None,
+        })
     }
 
     pub fn ai_run_log(&self) -> Result<Vec<RunLogRow>> {
@@ -3277,6 +3316,15 @@ impl Store {
     ) -> Result<()> {
         let pending = self.ai_pending_run(id)?.ok_or(Error::NotFound(id))?;
         let tx = self.conn.transaction()?;
+        let (dropped, capped): (i64, i64) = tx
+            .query_row(
+                "SELECT dropped, capped_output FROM ai_run_log WHERE id = ?1",
+                [pending.run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound(pending.run_id))?;
+        let complete = complete && dropped == 0 && capped == 0;
         tx.execute(
             "UPDATE ai_run_log
              SET accepted_at = ?2, output_hash = ?3, complete = ?4

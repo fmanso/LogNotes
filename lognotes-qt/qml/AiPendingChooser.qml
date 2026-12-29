@@ -44,9 +44,8 @@ ThemedDialogBase {
                     Accessible.name: qsTr("Review %1").arg(modelData.label)
                     onClicked: {
                         const id = modelData.id
-                        const label = modelData.title
                         chooser.close()
-                        chooser.host.openAiPending(id, label)
+                        chooser.host.openAiPendingFromChooser(id)
                     }
                 }
             }

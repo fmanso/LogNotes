@@ -5353,7 +5353,21 @@ fn run_ai_foundation(
             driver::focus_name()
         ),
     );
-    // Toggles remain configurable even without a provider; nothing is sent.
+    // Toggles remain configurable and nothing is sent: point the config at the fake listener's
+    // port, then flip a feature switch and assert the listener saw zero connections.
+    let quiet_port = no_provider_listener
+        .local_addr()
+        .expect("quiet address")
+        .port();
+    write_ai_config(root, quiet_port, "quiet-model", true);
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 420.0);
     driver::settle();
     driver::click_named(&QString::from("aiFeatureSwitch_day_close"), 0);
@@ -5375,7 +5389,7 @@ fn run_ai_foundation(
     driver::settle();
     wait_until(|| driver::focus_name().to_string() == "aiFeaturesButton");
     check(
-        "without a provider toggles stay configurable and no request is made",
+        "toggles stay configurable and make no request to the configured listener",
         toggled_on
             && toggled_off
             && no_connection
@@ -5532,7 +5546,7 @@ fn run_ai_foundation(
             && privacy.contains("today's pages and blocks.")
             && switch_name == "Day close"
             && switch_checked == "false"
-            && switch_role != "<no item>",
+            && switch_role == "135",
         format!(
             "privacy={privacy:?} role={switch_role} name={switch_name:?} checked={switch_checked}"
         ),
@@ -5625,9 +5639,10 @@ fn run_ai_foundation(
         .to_string();
     driver::click_named(&QString::from("aiListAdd_dummy_preview_tags"), 0);
     driver::settle();
+    wait_until(|| driver::focus_name().to_string() == "aiListField_dummy_preview_tags");
+    let list_focus = driver::focus_name().to_string();
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
     driver::settle();
-    driver::click_named(&QString::from("aiListField_dummy_preview_tags"), 2);
     driver::type_text(&QString::from("extra"));
     driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| {
@@ -5646,9 +5661,10 @@ fn run_ai_foundation(
             && ai_setting("dummy_preview", "limit") == json!(6)
             && ai_setting("dummy_preview", "style") == json!("full")
             && old_time == "07:30"
-            && list_saved,
+            && list_saved
+            && list_focus == "aiListField_dummy_preview_tags",
         format!(
-            "time={old_time:?} list={list_saved} label={:?}",
+            "time={old_time:?} list={list_saved} focus={list_focus:?} label={:?}",
             ai_setting("dummy_preview", "label")
         ),
     );
@@ -6003,19 +6019,46 @@ fn run_ai_foundation(
         ),
     );
 
-    // Feature-owned body fixture in the same frame.
+    // Feature-owned body fixture in the same frame: visible while open, with zero selection
+    // leaving Accept disabled and explaining why.
     driver::call_journal(&QString::from("ai_fixture"), &QString::from("body"));
     wait_until(|| driver::visible(&QString::from("aiFixtureBody")));
+    let body_visible = driver::visible(&QString::from("aiFixtureBody"));
     let body_text = driver::named_text(&QString::from("aiFixtureBodyText"), 0).to_string();
     let accept_disabled =
         driver::accessible(&QString::from("aiAccept"), 0, &QString::from("disabled")).to_string();
+    let accept_description =
+        driver::accessible(&QString::from("aiAccept"), 0, &QString::from("description"))
+            .to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    let body_closed = !driver::visible(&QString::from("aiFixtureBody"));
+    check(
+        "the shared frame hosts a feature-owned body fixture and disables empty Accept",
+        body_visible
+            && body_text.contains("Editable rows")
+            && body_closed
+            && accept_disabled == "true"
+            && accept_description == "Nothing is selected.",
+        format!(
+            "visible={body_visible} text={body_text:?} closed={body_closed} disabled={accept_disabled} description={accept_description:?}"
+        ),
+    );
+
+    // Empty result has no body and reduces its actions to Close, focused first.
+    driver::call_journal(&QString::from("ai_fixture"), &QString::from("empty"));
+    wait_until(|| driver::visible(&QString::from("aiResultClose")));
+    wait_until(|| driver::focus_name().to_string() == "aiResultClose");
+    let empty_close = driver::visible(&QString::from("aiResultClose"));
+    let empty_focus = driver::focus_name().to_string();
+    let empty_no_body = !driver::visible(&QString::from("aiFixtureBody"))
+        && !driver::visible(&QString::from("aiAccept"));
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::settle();
     check(
-        "the shared frame hosts a feature-owned body fixture",
-        body_text.contains("Editable rows")
-            && driver::visible(&QString::from("aiFixtureBody")) == false,
-        format!("text={body_text:?} accept_disabled={accept_disabled}"),
+        "an empty result shows Close as its only action and focuses it",
+        empty_close && empty_focus == "aiResultClose" && empty_no_body,
+        format!("close={empty_close} focus={empty_focus:?} no_body={empty_no_body}"),
     );
 
     // Restore the original config for the remaining scenarios.

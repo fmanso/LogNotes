@@ -153,6 +153,9 @@ impl Config {
         if let Some(session_id) = session_id.map(str::trim).filter(|id| !id.is_empty())
             && let Some(session) = &mut next.session
         {
+            let header = session.header.clone();
+            next.headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case(&header));
             session.id = session_id.to_string();
         }
         next
@@ -470,6 +473,27 @@ mod tests {
         });
         let headers = config.request_headers();
         assert!(headers.contains(&("x-opencode-session".to_string(), "abc".to_string())));
+    }
+
+    #[test]
+    fn a_feature_session_override_replaces_a_repeated_configured_header() {
+        let mut config = config();
+        config
+            .headers
+            .push(("X-OpenCode-Session".to_string(), "old".to_string()));
+        config.session = Some(Session {
+            header: "x-opencode-session".to_string(),
+            id: "abc".to_string(),
+        });
+        let headers = config
+            .with_feature_session(Some("feature-7"))
+            .request_headers();
+        let session_headers: Vec<&String> = headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("x-opencode-session"))
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(session_headers, vec!["feature-7"]);
     }
 
     #[test]

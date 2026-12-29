@@ -33,7 +33,6 @@ ThemedDialogBase {
     property string cancelText: qsTr("Cancel")
     property string acceptDisabledReason: qsTr("Nothing is selected.")
     property Item bodyFocusTarget: null
-    property var bodyExtra: null
     property bool copied: false
     readonly property bool fieldFocused: rawEdit.activeFocus
     readonly property bool canAccept: selectedCount > 0
@@ -65,10 +64,13 @@ ThemedDialogBase {
         if (busyVisible) {
             return busyCancellable ? busyCancel : null
         }
+        if (resultVisible && !bodyVisible) {
+            return resultCloseButton
+        }
         if (resultVisible && bodyVisible && bodyFocusTarget !== null) {
             return bodyFocusTarget
         }
-        if (resultVisible) {
+        if (resultVisible && bodyVisible) {
             return canAccept ? acceptButton : cancelButton
         }
         return null
@@ -261,7 +263,7 @@ ThemedDialogBase {
                     visible: aiDialog.busyCancellable
                     objectName: aiDialog.idPrefix + "CancelPending"
                     text: qsTr("Cancel")
-                    onClicked: aiDialog.rejected(aiDialog.generation)
+                    onClicked: aiDialog.cancelRequested(aiDialog.generation)
                 }
             }
         }
@@ -325,6 +327,21 @@ ThemedDialogBase {
                         Accessible.description: enabled ? "" : aiDialog.acceptDisabledReason
                         onClicked: aiDialog.accept()
                     }
+                }
+            }
+
+            Item {
+                width: parent.width
+                height: theme.dvalue(32)
+                visible: !aiDialog.bodyVisible
+
+                QuietButton {
+                    id: resultCloseButton
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    objectName: aiDialog.idPrefix + "ResultClose"
+                    text: qsTr("Close")
+                    onClicked: aiDialog.cancelAction()
                 }
             }
         }

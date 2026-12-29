@@ -1528,9 +1528,8 @@ ApplicationWindow {
                 const returnItem = root.aiSheetReturnItem
                 root.aiSheetReturnItem = null
                 Qt.callLater(function () {
-                    try {
+                    if (returnItem && typeof returnItem.forceActiveFocus === "function") {
                         returnItem.forceActiveFocus()
-                    } catch (error) {
                     }
                 })
             }
@@ -1538,8 +1537,17 @@ ApplicationWindow {
     }
 
     function openAiPending(id, opener) {
-        root.aiSheetReturnItem = (opener !== undefined && opener !== null)
+        const candidate = (opener !== undefined && opener !== null)
                 ? opener : root.activeFocusItem
+        root.aiSheetReturnItem = (candidate && typeof candidate.forceActiveFocus === "function")
+                ? candidate : null
+        journal.review_ai_pending(id)
+    }
+
+    function openAiPendingFromChooser(id) {
+        if (root.aiSheetReturnItem === null) {
+            root.aiSheetReturnItem = aiPendingStrip
+        }
         journal.review_ai_pending(id)
     }
 
@@ -1563,15 +1571,6 @@ ApplicationWindow {
 
     function aiSheetReject(generation) {
         journal.ai_sheet_reject(generation)
-    }
-
-    function aiTreeSelectionChanged() {
-        if (root.aiSheet && root.aiSheet.body === "tree") {
-            root.aiSheet.selected_count = aiFixtureTree.selectedCount
-            root.aiSheet.total_count = aiFixtureTree.lineCount
-            aiReviewDialog.selectedCount = aiFixtureTree.selectedCount
-            aiReviewDialog.totalCount = aiFixtureTree.lineCount
-        }
     }
 
     Timer {
@@ -1628,6 +1627,29 @@ ApplicationWindow {
         { name: "Outdent block", description: qsTr("Outdent this block"), match: "outdent unindent", action: "outdent" }
     ]
 
+    function aiFeatureEnabled(id) {
+        const features = root.aiState && root.aiState.features ? root.aiState.features : []
+        for (let i = 0; i < features.length; i++) {
+            if (features[i].id === id) {
+                return features[i].enabled === true
+            }
+        }
+        return false
+    }
+
+    function aiFeatureActive(id) {
+        return root.aiState && root.aiState.enabled === true && root.aiFeatureEnabled(id)
+    }
+
+    function availableBlockCommands() {
+        if (root.aiFeatureActive("dump")) {
+            return root.blockCommands
+        }
+        return root.blockCommands.filter(function (command) {
+            return command.action !== "dump"
+        })
+    }
+
     // A run of non-whitespace text that begins with "/" is a command token, so "/" at the start of a
     // block or after a space opens the menu — and "and/or" or a URL never does.
     function slashTokenAt(text, caret) {
@@ -1646,8 +1668,9 @@ ApplicationWindow {
     function slashMatches(query) {
         const needle = query.toLowerCase()
         let found = []
-        for (let i = 0; i < root.blockCommands.length; i++) {
-            const command = root.blockCommands[i]
+        const commands = root.availableBlockCommands()
+        for (let i = 0; i < commands.length; i++) {
+            const command = commands[i]
             const words = (command.name + " " + command.match).toLowerCase().split(" ")
             for (let w = 0; w < words.length; w++) {
                 if (words[w].startsWith(needle)) {
@@ -2175,6 +2198,10 @@ ApplicationWindow {
             caret = start + stamp.length
         }
 
+        if (action === "dump" && !root.aiFeatureActive("dump")) {
+            return
+        }
+
         // This block's text is about to come back from the store, so the copy held for the close-time
         // flush is dropped rather than written again on the way out.
         root.dropUnsavedRow(row)
@@ -2437,6 +2464,7 @@ ApplicationWindow {
                        && root.aiSheet.mode === "result"
         bodyVisible: root.aiSheet && root.aiSheet.active === true
                      && root.aiSheet.mode === "result"
+                     && root.aiSheet.body !== undefined && root.aiSheet.body !== ""
         dropped: root.aiSheet && root.aiSheet.counters ? (root.aiSheet.counters.dropped || 0) : 0
         cappedOutput: root.aiSheet && root.aiSheet.counters
                       ? (root.aiSheet.counters.capped_output || 0) : 0
@@ -2461,12 +2489,10 @@ ApplicationWindow {
             if (!root.aiSheet || root.aiSheet.active !== true) {
                 return
             }
-            const generation = root.aiSheet.generation || 0
             if (root.aiSheet.kind === "pending") {
-                journal.accept_ai_pending(generation, root.aiSheet.pending_id || 0)
-            } else {
-                root.aiSheetAccept(generation)
+                return
             }
+            root.aiSheetAccept(root.aiSheet.generation || 0)
         }
         onCancelRequested: {
             if (!root.aiSheet || root.aiSheet.active !== true) {
@@ -2493,7 +2519,6 @@ ApplicationWindow {
             listObjectName: "aiTreeList"
             checkObjectName: "aiTreeCheck"
             hitObjectName: "aiTreeCheckHit"
-            onSelectionChanged: root.aiTreeSelectionChanged()
             onAcceptRequested: aiReviewDialog.accept()
             onRejectRequested: aiReviewDialog.cancelAction()
         }
@@ -2502,7 +2527,8 @@ ApplicationWindow {
             id: aiFixtureBody
             width: parent.width
             theme: aiReviewDialog.theme
-            visible: root.aiSheet && root.aiSheet.body !== "tree"
+            visible: root.aiSheet && root.aiSheet.body !== undefined
+                     && root.aiSheet.body !== "" && root.aiSheet.body !== "tree"
             text: root.aiSheet && root.aiSheet.fixture_text ? root.aiSheet.fixture_text : ""
             bodyKind: root.aiSheet && root.aiSheet.body_kind ? root.aiSheet.body_kind : ""
             onAcceptRequested: aiReviewDialog.accept()

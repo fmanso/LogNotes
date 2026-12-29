@@ -13,7 +13,7 @@ Item {
     property string rowObjectName: "aiTreeRow"
     property var checked: ({})
     readonly property int lineCount: treeModel.count
-    readonly property int selectedCount: selectionCount()
+    property int selectedCount: 0
     signal selectionChanged()
     signal acceptRequested()
     signal rejectRequested()
@@ -41,18 +41,23 @@ Item {
             next[i] = true
         }
         checked = next
+        selectedCount = treeModel.count
         treeList.currentIndex = treeModel.count > 0 ? 0 : -1
         selectionChanged()
     }
 
-    function selectionCount() {
+    function countChecked(map) {
         let count = 0
         for (let i = 0; i < treeModel.count; i++) {
-            if (checked[i]) {
+            if (map[i]) {
                 count += 1
             }
         }
         return count
+    }
+
+    function selectionCount() {
+        return countChecked(checked)
     }
 
     function toggle(index) {
@@ -72,6 +77,7 @@ Item {
             }
         }
         checked = next
+        selectedCount = countChecked(next)
         selectionChanged()
     }
 

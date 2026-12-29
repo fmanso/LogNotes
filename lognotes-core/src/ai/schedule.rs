@@ -253,7 +253,11 @@ pub fn slot_consumed(
             && row.schedule_period.as_deref() == Some(schedule_period)
             && match row.outcome {
                 RunOutcome::Success => true,
-                RunOutcome::Empty => row.source_hash.as_deref() == current_source_hash,
+                RunOutcome::Empty => row
+                    .source_hash
+                    .as_deref()
+                    .zip(current_source_hash)
+                    .is_some_and(|(recorded, current)| recorded == current),
                 RunOutcome::Failure
                 | RunOutcome::Refused
                 | RunOutcome::Expired
@@ -276,7 +280,11 @@ pub fn period_satisfied(
             && row.period == period
             && match row.outcome {
                 RunOutcome::Success => true,
-                RunOutcome::Empty => row.source_hash.as_deref() == current_source_hash,
+                RunOutcome::Empty => row
+                    .source_hash
+                    .as_deref()
+                    .zip(current_source_hash)
+                    .is_some_and(|(recorded, current)| recorded == current),
                 RunOutcome::Failure
                 | RunOutcome::Refused
                 | RunOutcome::Expired
@@ -625,6 +633,19 @@ mod tests {
             due(&context(&schedule, now, &rows, Some("changed"))).due,
             "a changed chunk reopens the empty slot"
         );
+        let mut no_hash = rows.clone();
+        no_hash[0].source_hash = None;
+        assert!(
+            due(&context(&schedule, now, &no_hash, None)).due,
+            "an empty row with no recorded hash never matches an absent hash"
+        );
+        assert!(!slot_consumed(
+            &no_hash,
+            "day_close",
+            "2026-12-29",
+            None,
+            None
+        ));
 
         let rows = vec![row(
             1,
@@ -649,7 +670,70 @@ mod tests {
             day: DayOfWeek::Monday,
             time: "08:00".to_string(),
         };
-        let rows = vec![
+        let single = vec![row(
+            1,
+            "2026-12-29T08:05:00Z",
+            RunOutcome::Failure,
+            true,
+            Some("2026-12-29"),
+        )];
+        assert!(
+            !due(&context(
+                &schedule,
+                datetime(date("2026-12-29"), 8, 15),
+                &single,
+                Some("chunk"),
+            ))
+            .due,
+            "one failure backs off for 15 minutes"
+        );
+        assert!(
+            due(&context(
+                &schedule,
+                datetime(date("2026-12-29"), 8, 21),
+                &single,
+                Some("chunk"),
+            ))
+            .due,
+            "after 15 minutes a single failure retries"
+        );
+        let doubled = vec![
+            row(
+                1,
+                "2026-12-29T08:05:00Z",
+                RunOutcome::Failure,
+                true,
+                Some("2026-12-29"),
+            ),
+            row(
+                2,
+                "2026-12-29T08:20:00Z",
+                RunOutcome::Failure,
+                true,
+                Some("2026-12-29"),
+            ),
+        ];
+        assert!(
+            !due(&context(
+                &schedule,
+                datetime(date("2026-12-29"), 8, 45),
+                &doubled,
+                Some("chunk"),
+            ))
+            .due,
+            "two failures back off for 30 minutes, not 15"
+        );
+        assert!(
+            due(&context(
+                &schedule,
+                datetime(date("2026-12-29"), 8, 50),
+                &doubled,
+                Some("chunk"),
+            ))
+            .due,
+            "after 30 minutes the doubled backoff has elapsed"
+        );
+        let reset = vec![
             row(
                 1,
                 "2026-12-29T08:05:00Z",
@@ -669,11 +753,11 @@ mod tests {
             !due(&context(
                 &schedule,
                 datetime(date("2026-12-29"), 9, 0),
-                &rows,
+                &reset,
                 Some("chunk"),
             ))
             .due,
-            "a success satisfies the slot"
+            "a success satisfies the slot and resets backoff"
         );
     }
 

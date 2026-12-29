@@ -759,6 +759,9 @@ QString accessible_fact(QQuickItem* item, const QString& what) {
     if (what == QLatin1String("name")) {
         return iface->text(QAccessible::Name);
     }
+    if (what == QLatin1String("description")) {
+        return iface->text(QAccessible::Description);
+    }
     if (what == QLatin1String("role")) {
         return QString::number(static_cast<int>(iface->role()));
     }

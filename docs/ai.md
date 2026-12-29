@@ -132,7 +132,9 @@ The provider section reads only from `lognotes-ai.json`:
 
 All AI settings live in the existing `setting` table as TEXT:
 
-- `ai.enabled` — master switch, default on (inert without a provider file).
+- `ai.enabled` — master switch, default on (inert without a provider file). When off, every AI
+  entry point is hidden or inert: the `/dump` slash command disappears, `dump_block` refuses before
+  the provider request, Test connection sends nothing, and no pending payload can be sent.
 - `ai.language` — `auto` (default), `es`, `en`. One language instruction line is appended to every
   feature's system prompt.
 - `ai.confirm_before_send` — default on. Manual runs of new features show a pre-send line with
@@ -253,7 +255,7 @@ at rest; everything else holds hashes and metadata.
   and payload immediately and writes an `ai_dedup` record.
 - `ai_dedup` — one hash-only record per decided item, unique per `(feature, fingerprint)`:
   `{ feature, state (accepted|rejected|judged_leave), fingerprint, source_hash, title_hash,
-  target_page_id?, created_at }`. Normality/titles are stored only as hashes, never in clear. There is
+  target_page_id?, created_at }`. Normalised titles are stored only as hashes, never in clear. There is
   no payload and no `expires_at`: `ai_dedup` never expires and sits outside badge counts and every
   purge (master-off and feature-off keep it).
 - `ai_run_log` — one row per run, billed or not: `{ feature, period, schedule_period, subject_id,

@@ -456,6 +456,11 @@ pub fn valid_time(raw: &str) -> bool {
     if hours.len() != 2 || minutes.len() != 2 {
         return false;
     }
+    if !hours.bytes().all(|byte| byte.is_ascii_digit())
+        || !minutes.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return false;
+    }
     let (Ok(hours), Ok(minutes)) = (hours.parse::<u32>(), minutes.parse::<u32>()) else {
         return false;
     };
@@ -536,6 +541,7 @@ mod tests {
         );
 
         assert!(set_setting(&mut store, &schedule_key("day_close", "time"), "7:3").is_err());
+        assert!(set_setting(&mut store, &schedule_key("day_close", "time"), "+1:+3").is_err());
         assert_eq!(
             store
                 .setting(&schedule_key("day_close", "time"))

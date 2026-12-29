@@ -518,8 +518,8 @@ mod tests {
         assert!(
             bundled_prompt("dump")
                 .expect("dump prompt")
-                .contains("/dump")
-                || true
+                .to_lowercase()
+                .contains("dump")
         );
         assert_eq!(bundled_prompt("missing"), None);
     }

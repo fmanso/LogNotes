@@ -18,7 +18,8 @@ pub use composite::{CompositeOp, CompositeOutcome, PageRef};
 pub use config::{Config, ConfigError, JsonMode, Session};
 pub use dump::{
     DumpProposal, Line, MAX_DEPTH, MAX_NODES, MAX_SOURCE_BYTES, ParseError, ParsedDump,
-    SourceError, check_source, interpret, parse, request,
+    SourceError, check_source, interpret, interpret_with_language, parse, request,
+    request_with_language,
 };
 pub use persistence::{
     DedupInput, DedupRecord, DedupState, NewPendingRun, NewProposal, NewRunLog, PendingRunRow,

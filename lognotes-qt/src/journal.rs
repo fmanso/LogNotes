@@ -423,10 +423,6 @@ pub mod qobject {
         #[qinvokable]
         fn reject_ai_pending(self: Pin<&mut Self>, generation: u64, id: i64);
 
-        /// Accept a pending result from the shared frame (fixture path in #101).
-        #[qinvokable]
-        fn accept_ai_pending(self: Pin<&mut Self>, generation: u64, id: i64);
-
         /// Close the generic AI sheet without a write (fixture cancel / close).
         #[qinvokable]
         fn ai_sheet_reject(self: Pin<&mut Self>, generation: u64);
@@ -1071,6 +1067,15 @@ pub(crate) enum Job {
     AiSetSetting {
         key: String,
         value: String,
+        queue: CxxQtThread<Journal>,
+    },
+    AiProbe {
+        queue: CxxQtThread<Journal>,
+    },
+    DumpPreflight {
+        generation: u64,
+        source: String,
+        pages: Vec<String>,
         queue: CxxQtThread<Journal>,
     },
     AiReviewPending {
@@ -1809,7 +1814,13 @@ impl qobject::Journal {
             .set_dump_state(QString::from(ai::state_pending().as_str()));
 
         let pages = page_names_list(&self.page_names.to_string());
-        ai::fetch(self.as_mut().qt_thread(), generation, source, pages);
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::DumpPreflight {
+            generation,
+            source,
+            pages,
+            queue,
+        });
     }
 
     fn accept_dump(mut self: Pin<&mut Self>, generation: u64, accepted: &QString) {
@@ -1955,7 +1966,8 @@ impl qobject::Journal {
             rust.ai_test_message = "Testing connection…".to_string();
         }
         self.as_mut().rebuild_ai_state();
-        ai::probe_async(self.as_mut().qt_thread());
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::AiProbe { queue });
     }
 
     fn clear_ai_test(mut self: Pin<&mut Self>) {
@@ -1987,14 +1999,6 @@ impl qobject::Journal {
     }
 
     fn reject_ai_pending(mut self: Pin<&mut Self>, generation: u64, id: i64) {
-        if self.rust().ai_sheet_generation != generation {
-            return;
-        }
-        let queue = self.as_mut().qt_thread();
-        self.send(Job::AiRejectPending { id, queue });
-    }
-
-    fn accept_ai_pending(mut self: Pin<&mut Self>, generation: u64, id: i64) {
         if self.rust().ai_sheet_generation != generation {
             return;
         }
@@ -3371,6 +3375,58 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                     let data = ai::store_state(store);
                     let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
                         journal.as_mut().apply_ai_store_data(data);
+                    });
+                }
+            }
+            Job::AiProbe { queue } => {
+                let enabled = store
+                    .as_ref()
+                    .map(|store| {
+                        lognotes_core::ai::settings::read_bool(
+                            store,
+                            lognotes_core::ai::settings::ENABLED_KEY,
+                            true,
+                        )
+                        .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if enabled {
+                    ai::probe_async(queue);
+                } else {
+                    let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
+                        journal.as_mut().apply_ai_probe("idle", "");
+                    });
+                }
+            }
+            Job::DumpPreflight {
+                generation,
+                source,
+                pages,
+                queue,
+            } => {
+                let (active, language) = match store.as_ref() {
+                    Some(store) => {
+                        let active = lognotes_core::ai::feature_by_id("dump")
+                            .map(|feature| {
+                                lognotes_core::ai::feature_active(store, &feature).unwrap_or(false)
+                            })
+                            .unwrap_or(false);
+                        let language = lognotes_core::ai::settings::load(store)
+                            .map(|settings| settings.language)
+                            .unwrap_or(lognotes_core::ai::Language::Auto);
+                        (active, language)
+                    }
+                    None => (false, lognotes_core::ai::Language::Auto),
+                };
+                if active {
+                    ai::fetch(queue, generation, source, pages, language);
+                } else {
+                    let failure = ai::DumpFailure {
+                        message: "AI features are turned off.".to_string(),
+                        raw: String::new(),
+                    };
+                    let _ = queue.queue(move |journal: Pin<&mut Journal>| {
+                        journal.apply_dump(generation, Err(failure));
                     });
                 }
             }

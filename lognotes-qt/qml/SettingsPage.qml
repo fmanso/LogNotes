@@ -269,30 +269,47 @@ Rectangle {
         setFeatureSetting(feature, "enabled", "false")
     }
 
+    function focusFeatureSwitch(featureId) {
+        aiFocusFeatureId = featureId
+        Qt.callLater(function () {
+            if (settingsPage.aiFocusFeatureId === featureId) {
+                settingsPage.aiFocusFeatureId = ""
+            }
+        })
+    }
+
     function cancelAiPurge() {
+        const returnFeature = aiPurgeReturnFeature
+        aiPurgeReturnFeature = ""
         aiPurgeDialog.close()
         if (aiPurgeKind === "master") {
-            aiMasterSwitch.forceActiveFocus()
-        } else if (aiPurgeReturnFeature !== "") {
-            aiFocusFeatureId = aiPurgeReturnFeature
+            aiFocusFeatureId = ""
+            Qt.callLater(function () { aiMasterSwitch.forceActiveFocus() })
+        } else if (returnFeature !== "") {
+            focusFeatureSwitch(returnFeature)
         }
+        aiPurgeKind = ""
     }
 
     function confirmAiPurge() {
         const kind = aiPurgeKind
         const featureId = aiPurgeFeature
         const count = aiPurgeCount
+        aiPurgeReturnFeature = ""
+        aiPurgeKind = ""
         aiPurgeDialog.close()
         if (kind === "master") {
             setAiSetting("ai.enabled", "false")
             aiStatusTarget = "master"
+            aiFocusFeatureId = ""
+            Qt.callLater(function () { aiMasterSwitch.forceActiveFocus() })
         } else {
             const feature = aiFeatureById(featureId)
             if (feature) {
                 setFeatureSetting(feature, "enabled", "false")
             }
             aiStatusTarget = featureId
-            aiFocusFeatureId = featureId
+            focusFeatureSwitch(featureId)
         }
         aiStatusMessage = qsTr("Off. %1 unreviewed %2 deleted.")
                           .arg(count).arg(resultWord(count))
@@ -1366,7 +1383,9 @@ function saveEditor() {
                             anchors.verticalCenter: parent.verticalCenter
                             text: host.aiState.test && host.aiState.test.state === "testing"
                                   ? qsTr("Testing…") : qsTr("Test connection")
-                            enabled: !(host.aiState.test && host.aiState.test.state === "testing")
+                            enabled: host.aiState && host.aiState.enabled === true
+                                     && !(host.aiState.test
+                                          && host.aiState.test.state === "testing")
                             Accessible.name: text
                             onClicked: journal.test_ai_connection()
                         }
