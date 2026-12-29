@@ -411,7 +411,7 @@ ThemedDialogBase {
                     QuietButton {
                         id: extraActionButton
                         objectName: aiDialog.idPrefix + "ExtraAction"
-                        visible: aiDialog.extraActionText !== ""
+                        visible: aiDialog.extraActionText !== "" && !aiDialog.confirmingAccept
                         text: aiDialog.extraActionText
                         enabled: aiDialog.extraActionEnabled
                         onClicked: aiDialog.extraActionRequested()

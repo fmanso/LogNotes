@@ -2662,6 +2662,7 @@ ApplicationWindow {
         extraActionText: {
             const sheet = root.aiSheet
             if (!sheet || sheet.standup !== true || !root.dayCloseStandupEnabled()) return ""
+            if (aiReviewDialog.confirmingAccept) return ""
             return root.aiSheetCopied ? qsTr("Copied") : qsTr("Copy standup")
         }
         statusText: root.aiSheetStatusText

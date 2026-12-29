@@ -3736,6 +3736,15 @@ fn finish_day_close(
     };
     let date = run.date.clone();
     let scheduled = run.scheduled;
+    if scheduled {
+        let active = lognotes_core::ai::feature_by_id(lognotes_core::ai::day_close::FEATURE_ID)
+            .is_some_and(|feature| {
+                lognotes_core::ai::settings::feature_active(store, &feature).unwrap_or(false)
+            });
+        if !active {
+            return;
+        }
+    }
     match call {
         DayCloseCall::Ok(reply) => {
             match lognotes_core::ai::day_close::validate_reply(&reply, &scope, &run.settings) {

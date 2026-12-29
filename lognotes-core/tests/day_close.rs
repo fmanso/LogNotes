@@ -1182,6 +1182,108 @@ fn scheduled_due_day_close_refusals_backoff_cap_and_slot_rules() {
     );
 }
 
+#[test]
+fn latest_slot_examples_hold_thursday_to_saturday_and_friday_to_monday() {
+    use chrono::{Datelike, NaiveDate, Weekday};
+
+    let day =
+        |month: u32, date: u32| NaiveDate::from_ymd_opt(2026, month, date).expect("a 2026 date");
+    let schedule = ScheduleConfig {
+        mode: ScheduleMode::Daily,
+        day: DayOfWeek::Monday,
+        time: "18:30".to_string(),
+    };
+    assert_eq!(day(12, 24).weekday(), Weekday::Thu);
+    assert_eq!(day(12, 25).weekday(), Weekday::Fri);
+    assert_eq!(day(12, 26).weekday(), Weekday::Sat);
+    assert_eq!(day(12, 27).weekday(), Weekday::Sun);
+    assert_eq!(day(12, 28).weekday(), Weekday::Mon);
+
+    // Closed Thursday afternoon, opened Saturday morning: Friday is the latest due slot.
+    let saturday_morning = day(12, 26).and_hms_opt(9, 0, 0).expect("time");
+    assert_eq!(
+        schedule.latest_slot_date(saturday_morning),
+        Some(day(12, 25))
+    );
+
+    // Closed Friday afternoon, opened Monday morning: Sunday is the latest due slot, never Monday.
+    let monday_morning = day(12, 28).and_hms_opt(9, 0, 0).expect("time");
+    assert_eq!(schedule.latest_slot_date(monday_morning), Some(day(12, 27)));
+
+    // An empty Sunday resolves locally as empty and consumes its slot for that chunk hash.
+    let mut empty_store = Store::open_in_memory().expect("empty store");
+    let sunday = "2026-12-27";
+    let empty_scope = DayCloseScope::assemble(&empty_store, sunday).expect("empty scope");
+    assert!(empty_scope.is_empty());
+    empty_store
+        .record_ai_run(&NewRunLog {
+            feature: day_close::FEATURE_ID,
+            period: sunday,
+            schedule_period: Some(sunday),
+            subject_id: None,
+            started_at: Some("2026-12-27T19:00:00Z"),
+            outcome: RunOutcome::Empty,
+            billed: false,
+            sentence: "Nothing to close on 2026-12-27: no blocks and no scheduled tasks.",
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash: Some(&empty_scope.source_hash),
+            output_hash: None,
+        })
+        .expect("empty row");
+    let empty_rows = empty_store.ai_run_log().expect("rows");
+    let consumed = ai::due(&DueContext {
+        feature_id: day_close::FEATURE_ID,
+        cadence: ai::Cadence::Daily,
+        schedule: &schedule,
+        local_now: monday_morning,
+        utc_now: monday_morning.and_utc(),
+        subject_id: None,
+        rows: &empty_rows,
+        current_source_hash: Some(&empty_scope.source_hash),
+        live_pending_for_slot: false,
+    });
+    assert!(!consumed.due);
+    assert_eq!(
+        consumed.reason,
+        OtherReason::NotDue(NotDueReason::SlotConsumed)
+    );
+    assert_eq!(consumed.slot.as_deref(), Some(sunday));
+    assert!(
+        empty_rows.iter().all(|row| row.period != "2026-12-28"),
+        "Monday before 18:30 is never prepared, and no backlog is queued"
+    );
+
+    // A Sunday with notes prepares Sunday's close, still not Monday.
+    let mut noted_store = Store::open_in_memory().expect("noted store");
+    let sunday_page = noted_store
+        .ensure_journal_page(sunday)
+        .expect("sunday page");
+    add(&mut noted_store, sunday_page, None, "Sunday note");
+    let noted_scope = DayCloseScope::assemble(&noted_store, sunday).expect("noted scope");
+    assert!(!noted_scope.is_empty());
+    let noted_rows = noted_store.ai_run_log().expect("rows");
+    let decision = ai::due(&DueContext {
+        feature_id: day_close::FEATURE_ID,
+        cadence: ai::Cadence::Daily,
+        schedule: &schedule,
+        local_now: monday_morning,
+        utc_now: monday_morning.and_utc(),
+        subject_id: None,
+        rows: &noted_rows,
+        current_source_hash: Some(&noted_scope.source_hash),
+        live_pending_for_slot: false,
+    });
+    assert!(decision.due);
+    assert_eq!(decision.slot.as_deref(), Some(sunday));
+
+    // Monday evening is the newest slot; the missed days are not a backlog.
+    let monday_evening = day(12, 28).and_hms_opt(19, 0, 0).expect("time");
+    assert_eq!(schedule.latest_slot_date(monday_evening), Some(day(12, 28)));
+}
+
 fn accept(listener: &TcpListener, limit: Duration) -> (TcpStream, SocketAddr) {
     listener.set_nonblocking(true).expect("nonblocking");
     let deadline = Instant::now() + limit;

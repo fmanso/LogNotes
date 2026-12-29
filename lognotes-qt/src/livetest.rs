@@ -6463,6 +6463,102 @@ fn run_day_close(
     let scheduled_reply = format!(
         r#"{{"moved":[{{"text":"Scheduled close line","citations":["{scheduled_source}"]}}],"blocked":[],"decisions":[],"tomorrow":[]}}"#
     );
+    let _ = stub.request_count();
+
+    // A scheduled run whose provider request is in flight when the feature or the master switch
+    // turns off must discard its late result and leave no pending close behind.
+    stub.push(&scheduled_reply);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    let late_feature_seen = stub.wait_for_request(std::time::Duration::from_secs(5));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.enabled","false"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+    });
+    driver::wait_ms(900);
+    driver::settle();
+    let late_feature_requests = usize::from(late_feature_seen) + stub.request_count();
+    let late_feature_clean = ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+        && Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                let pending_clean = store
+                    .ai_pending_runs()
+                    .ok()?
+                    .iter()
+                    .all(|pending| pending.feature != "day_close");
+                let rows = store.ai_run_log().ok()?;
+                let rows_clean = rows.iter().all(|row| {
+                    !(row.feature == "day_close"
+                        && row.period == scheduled_day
+                        && row.accepted_at.is_none())
+                });
+                Some(pending_clean && rows_clean)
+            })
+            .unwrap_or(false);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.day_close.enabled","true"]"#),
+    );
+    wait_until(|| {
+        ai_feature("day_close")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    driver::settle();
+
+    stub.push(&scheduled_reply);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    let late_master_seen = stub.wait_for_request(std::time::Duration::from_secs(5));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.enabled","false"]"#),
+    );
+    wait_until(|| ai_state().get("enabled").and_then(Value::as_bool) == Some(false));
+    driver::wait_ms(900);
+    driver::settle();
+    let late_master_requests = usize::from(late_master_seen) + stub.request_count();
+    let late_master_clean = ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+        && Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                let rows = store.ai_run_log().ok()?;
+                Some(rows.iter().all(|row| {
+                    !(row.feature == "day_close"
+                        && row.period == scheduled_day
+                        && row.accepted_at.is_none())
+                }))
+            })
+            .unwrap_or(false);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.enabled","true"]"#),
+    );
+    wait_until(|| {
+        ai_state().get("enabled").and_then(Value::as_bool) == Some(true)
+            && ai_state()
+                .pointer("/provider/status")
+                .and_then(Value::as_str)
+                == Some("valid")
+    });
+    driver::settle();
+    check(
+        "a scheduled run finishing after feature or master off leaves no pending close",
+        late_feature_requests == 1
+            && late_master_requests == 1
+            && late_feature_clean
+            && late_master_clean,
+        format!(
+            "feature_req={late_feature_requests} feature_clean={late_feature_clean} master_req={late_master_requests} master_clean={late_master_clean}"
+        ),
+    );
+
     stub.push(&scheduled_reply);
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
     driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
@@ -7210,12 +7306,15 @@ fn run_day_close(
     wait_until(|| driver::focus_name().to_string() == "aiCancel");
     let replace_label = driver::named_text(&QString::from("aiAccept"), 0).to_string();
     let replace_focus = driver::focus_name().to_string();
+    let replace_extra_hidden = !driver::visible(&QString::from("aiExtraAction"));
+    let cancel_label = driver::named_text(&QString::from("aiCancel"), 0).to_string();
     let still_open = driver::visible(&QString::from("aiTreeList"));
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::settle();
     wait_until(|| driver::visible(&QString::from("aiAccept")));
     let back_to_result = driver::visible(&QString::from("aiTreeList"))
-        && driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Accept";
+        && driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Accept"
+        && driver::visible(&QString::from("aiExtraAction"));
     driver::click_named(&QString::from("aiAccept"), 0);
     wait_until(|| {
         driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Replace the close"
@@ -7248,11 +7347,13 @@ fn run_day_close(
             && still_open
             && replace_label == "Replace the close"
             && replace_focus == "aiCancel"
+            && cancel_label == "Cancel"
+            && replace_extra_hidden
             && back_to_result
             && replaced_roots.len() == 1
             && replaced_has_new,
         format!(
-            "warning={warning:?} expected={expected_warning:?} repeated_enter={repeated_enter_safe} open={still_open} label={replace_label:?} focus={replace_focus:?} back={back_to_result} roots={replaced_roots:?} new={replaced_has_new}"
+            "warning={warning:?} expected={expected_warning:?} repeated_enter={repeated_enter_safe} open={still_open} label={replace_label:?} focus={replace_focus:?} cancel={cancel_label:?} extra_hidden={replace_extra_hidden} back={back_to_result} roots={replaced_roots:?} new={replaced_has_new}"
         ),
     );
 
@@ -10979,6 +11080,19 @@ impl DayCloseStub {
             count += 1;
         }
         count
+    }
+
+    fn wait_for_request(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if self.seen.try_recv().is_ok() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }
 
