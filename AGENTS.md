@@ -39,6 +39,8 @@ Run the cheapest gate that can catch the mistake, and the full set once before a
   run the full scenarios against an active window (CI drives them under Xvfb with
   `QT_QPA_PLATFORM=xcb`).
 
+Shared build cache across worktrees/agents: `docs/dev-cache.md`.
+
 State exactly which gates ran and which did not, and why. A gate that did not run is not green.
 
 ## Conventions
