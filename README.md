@@ -226,10 +226,10 @@ Three crates, and the edges between them are the rule:
 - **`lognotes-mcp`** — the stdio MCP adapter. It speaks the agent's protocol, reads the app's control file,
   and forwards requests over loopback. It never links Qt and never opens the database.
 
-The behavior contracts live in [`openspec/specs/`](openspec/specs/); the design rationale lives in
+The behaviour invariants live in [`architecture.md`](architecture.md); the design rationale lives in
 [`goal-and-requirements.md`](goal-and-requirements.md), [`architecture.md`](architecture.md),
-[`lognotes-core/SPEC.md`](lognotes-core/SPEC.md) and [`lognotes-qt/SPEC.md`](lognotes-qt/SPEC.md). The two
-are kept consistent: a module document may explain why, but it may not claim behavior the specs deny.
+[`lognotes-core/SPEC.md`](lognotes-core/SPEC.md) and [`lognotes-qt/SPEC.md`](lognotes-qt/SPEC.md). They are kept
+consistent: a module document may explain why, but it may not claim behaviour the invariants deny.
 
 ## Licence
 

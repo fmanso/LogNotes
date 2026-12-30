@@ -140,8 +140,6 @@ fn content_edits_undo_and_redo_symmetrically() {
     assert_eq!(contents(&store, page), ["hello world"]);
 }
 
-// Scenario: block-arrangement / Slash delete removes a block and its subtree / Delete a subtree in one undo step
-// Scenario: block-arrangement / Slash delete removes a block and its subtree / First block delete undoes cleanly
 #[test]
 fn deleting_a_subtree_is_one_undo_step() {
     let mut store = store();
@@ -210,7 +208,6 @@ fn a_marker_and_the_text_it_replaced_undo_as_one_step() {
     assert_eq!(row.marker, Some(Marker::Todo));
 }
 
-// Scenario: block-tasks / A block is a task by its task state / Scheduling makes a task
 #[test]
 fn a_scheduled_date_and_its_text_undo_as_one_step() {
     let mut store = store();
@@ -240,7 +237,6 @@ fn a_scheduled_date_and_its_text_undo_as_one_step() {
     assert_eq!(row.marker, None);
 }
 
-// Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash indent
 #[test]
 fn an_indent_and_the_text_it_replaced_undo_as_one_step() {
     let mut store = store();
@@ -277,7 +273,6 @@ fn an_indent_and_the_text_it_replaced_undo_as_one_step() {
     assert_eq!(contents(&store, page), ["first", "second"]);
 }
 
-// Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash outdent
 #[test]
 fn an_outdent_and_the_text_it_replaced_undo_as_one_step() {
     let mut store = store();
@@ -314,8 +309,6 @@ fn an_outdent_and_the_text_it_replaced_undo_as_one_step() {
     );
 }
 
-// Scenario: block-tasks / A block is a task by its task state / A task keeps its state without a date
-// Scenario: block-tasks / A block is a task by its task state / Clearing a date leaves the task
 #[test]
 fn clearing_a_date_with_its_text_is_one_step_too() {
     let mut store = store();
@@ -551,9 +544,6 @@ fn quarter_at(store: &Store, year: i32, quarter: u8, today: &str) -> Option<Remo
         .find(|entry| entry.year == year && entry.quarter == quarter)
 }
 
-// Scenario: remote-work / A journal day carries a day mode / Mark a day remote
-// Scenario: remote-work / A journal day carries a day mode / Turn a day back to office
-// Scenario: remote-work / A journal day carries a day mode / Toggle a day
 #[test]
 fn marking_a_day_stays_outside_undo_and_writes_no_page() {
     let mut store = store();
@@ -604,9 +594,6 @@ fn marking_a_day_stays_outside_undo_and_writes_no_page() {
     assert!(store.day_mode("2026-4-3").is_err());
 }
 
-// Scenario: remote-work / The mode is set from the journal and the day page / An empty day can be marked
-// Scenario: remote-work / Only written days count / An empty day does not count
-// Scenario: remote-work / The statistics page shows the quarter picture / A quarter with no data is omitted
 #[test]
 fn an_empty_marked_day_counts_in_no_quarter() {
     let mut store = store();
@@ -627,7 +614,6 @@ fn an_empty_marked_day_counts_in_no_quarter() {
     );
 }
 
-// Scenario: remote-work / Only written days count / A whitespace block does not count
 #[test]
 fn a_whitespace_or_empty_day_is_not_written() {
     let mut store = store();
@@ -645,7 +631,6 @@ fn a_whitespace_or_empty_day_is_not_written() {
     );
 }
 
-// Scenario: remote-work / The remote share is per calendar quarter / Quarter boundaries
 #[test]
 fn quarters_follow_the_calendar() {
     assert_eq!(quarter_of("2026-03-31").expect("a date"), (2026, 1));
@@ -655,8 +640,6 @@ fn quarters_follow_the_calendar() {
     assert!(quarter_of("2026-4-1").is_err());
 }
 
-// Scenario: remote-work / Only written days count / A written day counts
-// Scenario: remote-work / The remote share is per calendar quarter / Two decimals
 #[test]
 fn two_remote_days_of_three_round_to_two_decimals() {
     let mut store = store();
@@ -675,7 +658,6 @@ fn two_remote_days_of_three_round_to_two_decimals() {
     assert_eq!(q1.percent().as_deref(), Some("66.67"));
 }
 
-// Scenario: remote-work / The remote share is per calendar quarter / Written days without a mode are not remote
 #[test]
 fn written_days_without_a_mode_count_as_office_not_remote() {
     let mut store = store();
@@ -691,7 +673,6 @@ fn written_days_without_a_mode_count_as_office_not_remote() {
     assert_eq!(q2.percent().as_deref(), Some("33.33"));
 }
 
-// Scenario: remote-work / The remote share is per calendar quarter / No written days
 #[test]
 fn a_quarter_with_no_written_days_has_no_percentage() {
     let q = RemoteQuarter {
@@ -705,8 +686,6 @@ fn a_quarter_with_no_written_days_has_no_percentage() {
     assert_eq!(q.percent(), None);
 }
 
-// Scenario: remote-work / The statistics page shows the quarter picture / Quarters are newest first
-// Scenario: remote-work / The statistics page shows the quarter picture / A quarter with no data is omitted
 #[test]
 fn quarters_with_written_days_come_newest_first() {
     let mut store = store();
@@ -728,7 +707,6 @@ fn quarters_with_written_days_come_newest_first() {
     assert_eq!(history[0].percent().as_deref(), Some("100.00"));
 }
 
-// Scenario: remote-work / Only written days count / Written days without a mode count as office
 #[test]
 fn a_quarter_splits_its_written_days_by_mode() {
     let mut store = store();
@@ -756,9 +734,6 @@ fn a_quarter_splits_its_written_days_by_mode() {
     assert_eq!(q2.percent().as_deref(), Some("33.33"));
 }
 
-// Scenario: remote-work / Only written days count / A future written day is not in the fact yet
-// Scenario: remote-work / A journal day carries a day mode / The date interprets the mode
-// Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / A planned day counts as done on its date
 #[test]
 fn a_future_written_day_enters_the_fact_on_its_date() {
     let mut store = store();
@@ -785,9 +760,6 @@ fn a_future_written_day_enters_the_fact_on_its_date() {
     );
 }
 
-// Scenario: remote-work / The current quarter has a forecast / A written-ahead future day is counted once
-// Scenario: remote-work / The current quarter has a forecast / Today is not counted twice
-// Scenario: remote-work / The current quarter has a forecast / Forecast percent is over known days
 #[test]
 fn the_forecast_counts_each_known_day_once() {
     let mut store = store();
@@ -837,8 +809,6 @@ fn the_forecast_counts_each_known_day_once() {
     );
 }
 
-// Scenario: remote-work / The current quarter has a forecast / Forecast percent is over known days
-// Scenario: remote-work / The current quarter has a forecast / A future day without a mode is office by default but unmarked
 #[test]
 fn written_days_without_a_mode_are_effective_office_in_the_forecast() {
     let mut store = store();
@@ -877,7 +847,6 @@ fn written_days_without_a_mode_are_effective_office_in_the_forecast() {
     assert_eq!(forecast.percent().as_deref(), Some("60.00"));
 }
 
-// Scenario: remote-work / The current quarter has a forecast / Remaining unmarked days are calendar days
 #[test]
 fn remaining_unmarked_days_are_the_calendar_left_in_the_quarter() {
     let mut store = store();
@@ -949,7 +918,6 @@ fn calendar_store() -> Store {
     store
 }
 
-// Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
 #[test]
 fn the_calendar_echoes_today_and_crosses_the_year_both_ways() {
     let store = store();
@@ -999,7 +967,6 @@ fn the_calendar_echoes_today_and_crosses_the_year_both_ways() {
     assert!(store.remote_calendar("2026-2-29", 0).is_err());
 }
 
-// Scenario: remote-work / The quarter calendar data is one core query / Every day carries its saved, effective and written state
 #[test]
 fn every_calendar_day_carries_saved_effective_and_written() {
     let store = calendar_store();
@@ -1063,7 +1030,6 @@ fn every_calendar_day_carries_saved_effective_and_written() {
     );
 }
 
-// Scenario: remote-work / The quarter calendar data is one core query / Counts in the current quarter follow the date
 #[test]
 fn the_current_quarter_counts_follow_each_date_against_today() {
     let store = calendar_store();
@@ -1104,8 +1070,6 @@ fn the_current_quarter_counts_follow_each_date_against_today() {
     );
 }
 
-// Scenario: remote-work / The quarter calendar data is one core query / Counts in a past quarter have no planned days
-// Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / An unwritten remote day is not in the written counts
 #[test]
 fn a_past_quarter_has_no_planned_or_unmarked_days() {
     let mut store = store();
@@ -1142,7 +1106,6 @@ fn a_past_quarter_has_no_planned_or_unmarked_days() {
     );
 }
 
-// Scenario: remote-work / The quarter calendar data is one core query / Counts in a future quarter have no written days
 #[test]
 fn a_future_quarter_has_no_written_days() {
     let mut store = store();
@@ -1182,7 +1145,6 @@ fn a_future_quarter_has_no_written_days() {
     );
 }
 
-// Scenario: remote-work / The quarter calendar data is one core query / An offset beyond the bound still gives a whole quarter
 #[test]
 fn an_offset_beyond_the_bound_clamps_to_a_whole_quarter() {
     let store = store();

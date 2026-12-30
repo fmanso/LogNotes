@@ -57,7 +57,7 @@ QML_DIAGNOSTICS_SCENARIO = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUI
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH = $(shell uname -m)
 
-.PHONY: build release test lint hooks livetest qml-diagnostics qml-diagnostics-full qml-diagnostics-navigation run dist web spec-coverage
+.PHONY: build release test lint hooks livetest qml-diagnostics qml-diagnostics-full qml-diagnostics-navigation run dist web
 
 ## Build the app (debug).
 build:
@@ -84,17 +84,12 @@ else
 endif
 
 ## Formatting, then clippy over every target with the rules of [workspace.lints]; the driver feature adds the window harness.
-## The spec check runs first: it is the one that says whether the tests still answer the contract.
-lint: spec-coverage
+lint:
 ifeq ($(OS),Windows_NT)
 	$(PATH_PREFIX) cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver
 else
 	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver'
 endif
-
-## Every scenario in openspec/specs is cited by a test or listed in the shrinking baseline.
-spec-coverage:
-	$(PY) scripts/spec-coverage.py
 
 ## Run the tracked pre-commit hook in this clone; once per clone.
 hooks:

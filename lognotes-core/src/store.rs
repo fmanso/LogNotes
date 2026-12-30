@@ -5768,7 +5768,6 @@ mod tests {
 
     #[test]
     fn the_note_size_setting_round_trips_and_stays_in_range() {
-        // Scenario: accessibility / Note text scales / The size is remembered
         let mut store = Store::open_in_memory().expect("a store");
         let missing = store.setting("note_size").expect("read the setting");
         assert_eq!(
@@ -5801,7 +5800,6 @@ mod tests {
         );
     }
 
-    // Scenario: markdown-portability / Import is one atomic action / A write fails
     #[test]
     fn an_import_that_fails_while_writing_leaves_the_graph_unchanged() {
         let mut store = Store::open_in_memory().expect("a store");

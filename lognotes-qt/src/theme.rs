@@ -1115,7 +1115,6 @@ mod tests {
         store
     }
 
-    // Scenario: custom-themes / The palette has one source in the bridge / Built-in colours unchanged
     #[test]
     fn the_built_ins_keep_the_colours_they_had() {
         let light = ResolvedTheme::builtin("light");
@@ -1208,7 +1207,6 @@ mod tests {
         assert_eq!(ink.highlight, "#4a3f28");
     }
 
-    // Scenario: custom-themes / A theme is data with a base and inherited tokens / A custom theme inherits untouched tokens
     #[test]
     fn untouched_tokens_inherit_from_the_base() {
         let store = store_with(
@@ -1223,7 +1221,6 @@ mod tests {
         assert!(bundle.notice.is_none());
     }
 
-    // Scenario: custom-themes / A theme is data with a base and inherited tokens / Built-ins are fixed
     #[test]
     fn the_built_ins_cannot_be_saved_over_or_deleted() {
         let mut store = store_with(None, None);
@@ -1242,7 +1239,6 @@ mod tests {
         assert!(bundle.themes.iter().all(|theme| theme.builtin));
     }
 
-    // Scenario: custom-themes / Themes persist without a schema change / Active custom theme is remembered
     #[test]
     fn a_custom_active_id_resolves_on_reopen() {
         let mut store = store_with(
@@ -1260,7 +1256,6 @@ mod tests {
         assert_eq!(bundle.active.tokens.accent, "#123456");
     }
 
-    // Scenario: custom-themes / The palette has one source in the bridge / isDark follows the page
     #[test]
     fn is_dark_reads_the_page_luminance() {
         assert!(!ResolvedTheme::builtin("light").is_dark());
@@ -1279,7 +1274,6 @@ mod tests {
         );
     }
 
-    // Scenario: custom-themes / Density is part of a theme / Changing density
     #[test]
     fn density_presets_have_factors_and_comfortable_is_today() {
         assert_eq!(density_factor("compact"), 0.85);
@@ -1289,8 +1283,6 @@ mod tests {
         assert_eq!(ResolvedTheme::builtin("light").density_factor(), 1.0);
     }
 
-    // Scenario: custom-themes / The note font can live inside a theme / Theme font wins over legacy
-    // Scenario: custom-themes / The note font can live inside a theme / No theme font uses legacy
     #[test]
     fn the_theme_token_wins_and_absence_uses_legacy() {
         let mut store = store_with(
@@ -1315,7 +1307,6 @@ mod tests {
         );
     }
 
-    // Scenario: custom-themes / The note font can live inside a theme / Font picker follows the active kind
     #[test]
     fn a_font_choice_writes_where_the_active_theme_says() {
         let mut store = store_with(
@@ -1341,7 +1332,6 @@ mod tests {
         );
     }
 
-    // Scenario: custom-themes / Weak contrast warns and very weak contrast blocks saving / Contrast blocking a save
     #[test]
     fn saving_refuses_text_that_disappears_on_its_surfaces() {
         let mut store = store_with(None, None);
@@ -1362,7 +1352,6 @@ mod tests {
         save_custom(&mut store, weak).expect("a weak but readable theme saves");
     }
 
-    // Scenario: custom-themes / A broken theme setting falls back to Light / Unknown active id
     #[test]
     fn an_unknown_active_id_falls_back_to_light_and_keeps_the_stored_id() {
         let store = store_with(Some("no-such-theme"), None);
@@ -1380,7 +1369,6 @@ mod tests {
         );
     }
 
-    // Scenario: custom-themes / A broken theme setting falls back to Light / Corrupt JSON fallback
     #[test]
     fn corrupt_custom_json_falls_back_to_light_and_keeps_what_is_stored() {
         let store = store_with(Some("mine"), Some("{not json"));
@@ -1398,7 +1386,6 @@ mod tests {
         assert_eq!(again.themes.len(), 10);
     }
 
-    // Scenario: custom-themes / The palette has one source in the bridge / Fancy built-ins are complete and readable
     #[test]
     fn fancy_palettes_are_complete_and_readable() {
         let fancy: [(&str, bool); 8] = [
@@ -1438,7 +1425,6 @@ mod tests {
         assert_eq!(builtin_tokens("nord"), nord_tokens());
     }
 
-    // Scenario: custom-themes / The note font can live inside a theme / Activating Tokyo Night writes its preset font
     #[test]
     fn activating_a_fancy_theme_writes_only_its_preset_font() {
         let presets: [(&str, &str); 8] = [
@@ -1485,9 +1471,6 @@ mod tests {
         }
     }
 
-    // Scenario: custom-themes / The note font can live inside a theme / Activating Tokyo Night writes its preset font
-    // Scenario: custom-themes / The note font can live inside a theme / The font picker can change a fancy theme's font after activation
-    // Scenario: custom-themes / The note font can live inside a theme / Activating Light does not erase the written font
     #[test]
     fn tokyo_night_activation_picker_change_and_light() {
         let mut store = store_with(None, None);
@@ -1529,7 +1512,6 @@ mod tests {
         );
     }
 
-    // Scenario: custom-themes / A theme is data with a base and inherited tokens / A custom theme inherits from a fancy built-in
     #[test]
     fn a_custom_theme_inherits_from_nord() {
         let mut store = store_with(None, None);
@@ -1549,7 +1531,6 @@ mod tests {
         assert!(bundle.notice.is_none());
     }
 
-    // Scenario: custom-themes / Choosing and editing themes in the window / Picker lists custom themes before the fancy built-ins
     #[test]
     fn the_bundle_lists_customs_before_the_fancy_built_ins() {
         let store = store_with(

@@ -348,7 +348,6 @@ mod tests {
         );
     }
 
-    // Scenario: project-digest / Consolidated claims carry source days / An unsourced statement
     #[test]
     fn formats_unsourced_brief_items() {
         let item = BriefItem {

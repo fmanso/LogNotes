@@ -61,11 +61,6 @@ fn setup_project_days() -> (Store, i64, i64, String, String) {
     (store, project, project, older, newer)
 }
 
-// Scenario: project-digest / Project context comes from explicit journal references / A root with children
-// Scenario: project-digest / Project context comes from explicit journal references / Generated content excluded from human notes
-// Scenario: project-digest / Project context comes from explicit journal references / Linking block inside a generated subtree
-// Scenario: project-digest / Project context comes from explicit journal references / Human open tasks exclude generated tasks
-// Scenario: project-digest / Human notes are context, never a write target / Human notes survive
 #[test]
 fn project_context_narrowing_excludes_generated_content_and_tasks() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -185,10 +180,6 @@ fn project_context_narrowing_excludes_generated_content_and_tasks() {
     assert_eq!(human_tasks, vec![human_task], "only the human task remains");
 }
 
-// Scenario: project-digest / Empty brief keeps the living brief unless explicitly cleared / Timeline-only keeps the brief
-// Scenario: project-digest / Empty brief keeps the living brief unless explicitly cleared / Tasks-only and close-only keep the brief
-// Scenario: project-digest / Empty brief keeps the living brief unless explicitly cleared / Explicit clear removes the brief in one undo
-// Scenario: project-digest / Empty brief keeps the living brief unless explicitly cleared / Empty reply applies nothing
 #[test]
 fn empty_brief_preserves_existing_brief_and_explicit_clear_removes_it() {
     let (mut store, project, _, older, newer) = setup_project_days();
@@ -372,12 +363,6 @@ fn empty_brief_preserves_existing_brief_and_explicit_clear_removes_it() {
     }
 }
 
-// Scenario: project-digest / Consolidation refuses stale bases and backwards dates / Backwards through is refused
-// Scenario: project-digest / Consolidation refuses stale bases and backwards dates / Expected base mismatch is refused
-// Scenario: project-digest / Advance-only moves just the marker / Advance-only creates the digest section
-// Scenario: project-digest / Advance-only moves just the marker / Advance-only inserts a missing marker
-// Scenario: project-digest / Advance-only moves just the marker / Advance-only refuses duplicates
-// Scenario: project-digest / Advance-only moves just the marker / Advance-only refuses a non-advancing target
 #[test]
 fn backwards_through_expected_base_and_advance_only_paths() {
     let (mut store, project, _, older, newer) = setup_project_days();
@@ -599,10 +584,6 @@ fn backwards_through_expected_base_and_advance_only_paths() {
     );
 }
 
-// Scenario: project-digest / In-app refresh budgets whole days / Whole days defer oldest
-// Scenario: project-digest / In-app refresh budgets whole days / Fixed context over budget refuses
-// Scenario: project-digest / In-app refresh budgets whole days / Single day over budget refuses
-// Scenario: project-digest / In-app refresh budgets whole days / Full re-synthesis over budget refuses
 #[test]
 fn scope_budget_cuts_whole_days_and_refuses_fixed_single_day_and_full() {
     let mut store = Store::open_in_memory().expect("a store");
@@ -732,9 +713,6 @@ fn scope_budget_cuts_whole_days_and_refuses_fixed_single_day_and_full() {
     let _ = (project, second_page);
 }
 
-// Scenario: project-digest / Reply citations are validated by the app / Timeline entries must cite one day
-// Scenario: project-digest / Reply citations are validated by the app / Tasks derive the newest cited day
-// Scenario: project-digest / Reply citations are validated by the app / Close tasks name agent task ids
 #[test]
 fn reply_validation_resolves_citations_derives_days_and_counts() {
     let (mut store, project, _, older, newer) = setup_project_days();
@@ -885,8 +863,6 @@ fn reply_validation_resolves_citations_derives_days_and_counts() {
     let _ = request;
 }
 
-// Scenario: project-digest / Consolidation refuses stale bases and backwards dates / Pending sheet chunk hash goes stale
-// Scenario: project-digest / Consolidation refuses stale bases and backwards dates / Sources after through do not stale
 #[test]
 fn pending_payload_stale_on_base_chunk_and_sources_but_not_after_through() {
     let (mut store, project, _, older, newer) = setup_project_days();
@@ -964,8 +940,6 @@ fn pending_payload_stale_on_base_chunk_and_sources_but_not_after_through() {
     let (_, _) = (older, project);
 }
 
-// Scenario: project-digest / Opt-in projects are page ids / Opt-in survives rename
-// Scenario: project-digest / Opt-in projects are page ids / Missing opt-in is dropped
 #[test]
 fn opt_in_projects_store_ids_and_reconcile_missing_pages() {
     let mut store = Store::open_in_memory().expect("store");
@@ -1065,8 +1039,6 @@ fn registry_declares_project_digest_copy_and_controls() {
     let _ = DigestMode::Auto;
 }
 
-// Scenario: project-digest / Consolidated claims carry source days / A decision
-// Scenario: project-digest / Human notes are context, never a write target / Human notes survive
 #[test]
 fn fake_provider_reply_applies_accepted_lines_in_one_undo_and_pending_goes_stale() {
     let (mut store, project, _, older, newer) = setup_project_days();
@@ -1239,7 +1211,6 @@ fn local_datetime(date: &str, hour: u32, minute: u32) -> chrono::NaiveDateTime {
         .expect("a valid time")
 }
 
-// Scenario: project-digest / Consolidation is validated and reports its result / Successful result
 #[test]
 fn detail_helpers_format_local_history_singular_and_deferred() {
     let started_at = "2026-12-29T23:30:00Z";
@@ -1280,8 +1251,6 @@ fn detail_helpers_format_local_history_singular_and_deferred() {
     );
 }
 
-// Scenario: project-digest / Consolidation refuses stale bases and backwards dates / Expected base mismatch is refused
-// Scenario: project-digest / Empty brief keeps the living brief unless explicitly cleared / Explicit clear removes the brief in one undo
 #[test]
 fn replacement_warning_tracks_hand_edits_and_clear_brief() {
     let (mut store, project, _, older, newer) = setup_project_days();
@@ -1376,7 +1345,6 @@ fn replacement_warning_tracks_hand_edits_and_clear_brief() {
     );
 }
 
-// Scenario: project-digest / Nothing new is not invented work / No new sources
 #[test]
 fn empty_project_hash_is_date_independent_and_consumes_the_slot() {
     let mut store = Store::open_in_memory().expect("store");
@@ -1462,8 +1430,6 @@ fn empty_project_hash_is_date_independent_and_consumes_the_slot() {
     assert!(decision.due);
 }
 
-// Scenario: project-digest / Opt-in projects are page ids / Opt-in survives rename
-// Scenario: project-digest / In-app refresh budgets whole days / Whole days defer oldest
 #[test]
 fn scheduled_due_gate_handles_empty_backoff_pending_cap_and_changes() {
     let (mut store, project, _, older, _newer) = setup_project_days();

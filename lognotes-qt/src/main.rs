@@ -254,7 +254,6 @@ mod tests {
         path
     }
 
-    // Scenario: note-storage / The database lives in local application data / Windows data location
     #[test]
     fn windows_prefers_local_app_data_and_falls_back_to_roaming() {
         let local = windows_database_path(
@@ -279,7 +278,6 @@ mod tests {
         assert!(windows_database_path(None, None).is_none());
     }
 
-    // Scenario: note-storage / The database lives in local application data / Linux data location
     #[test]
     fn linux_uses_xdg_then_home_then_the_current_directory() {
         assert_eq!(
@@ -300,7 +298,6 @@ mod tests {
         );
     }
 
-    // Scenario: note-storage / An existing Windows graph moves once to the local path / Existing roaming graph
     #[test]
     fn a_roaming_graph_moves_with_its_sidecars_and_backups() {
         let root = temp("move");
@@ -329,7 +326,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // Scenario: note-storage / An existing Windows graph moves once to the local path / Both locations hold a database
     #[test]
     fn a_local_graph_wins_when_both_exist() {
         let root = temp("both");
@@ -353,7 +349,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // Scenario: note-storage / An existing Windows graph moves once to the local path / Move fails
     #[test]
     fn a_move_that_cannot_create_the_target_leaves_the_old_graph() {
         let root = temp("move-failure");

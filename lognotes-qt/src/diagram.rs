@@ -125,7 +125,6 @@ mod tests {
         crate::theme::active_from_json(&crate::theme::builtins_json(), "light")
     }
 
-    // Scenario: custom-themes / The palette has one source in the bridge / HTML and diagrams follow the palette
     #[test]
     fn the_same_diagram_is_drawn_separately_per_palette() {
         let mut diagrams = Diagrams::default();

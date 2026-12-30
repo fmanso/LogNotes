@@ -2,9 +2,9 @@
 
 ## Read first
 
-- `openspec/specs/` is the behavior contract. Read the relevant `spec.md` before the code it covers, and
-  never infer a spec from the code.
-- Then `lognotes-core/SPEC.md`, `lognotes-qt/SPEC.md`, `architecture.md`, and `docs/conventions.md`.
+- `architecture.md` — the invariants a change must not break, plus the decisions behind them.
+- The `SPEC.md` of the crate you are touching (`lognotes-core/SPEC.md` or `lognotes-qt/SPEC.md`),
+  and `docs/conventions.md`.
 
 ## Check your work
 

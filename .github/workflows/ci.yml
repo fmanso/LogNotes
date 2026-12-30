@@ -85,8 +85,6 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
 
-      - name: Spec coverage
-        run: python3 scripts/spec-coverage.py
 
       # PR gate only: work out whether the diff touches lognotes-qt, to decide on the driver clippy
       # pass below. On any failure to diff, keep the pass (touches_qt=true) rather than dropping it.

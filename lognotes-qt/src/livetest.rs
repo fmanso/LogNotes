@@ -242,7 +242,6 @@ fn run_open_and_blocks(
         driver::row_count() >= 2,
         format!("rows={}", driver::row_count()),
     );
-    // Scenario: window-chrome / The window draws its own frame on Windows / Linux keeps its frame
     // Only the Linux/macOS branches keep the compositor frame; Windows deliberately sets the
     // expanded-client-area flag so the top bar can act as the title bar. On Windows the check is not
     // applicable, and the run says so instead of failing on the expected flag.
@@ -257,8 +256,6 @@ fn run_open_and_blocks(
             "flags expand client area".to_string(),
         );
     }
-    // Scenario: window-chrome / The top bar holds search and chrome only / Search reaches the window controls
-    // Scenario: window-chrome / The top bar holds search and chrome only / Search keeps its placeholder
     let placeholder = driver::named_text(&QString::from("searchPlaceholder"), 0).to_string();
     let search_width =
         driver::named_string(&QString::from("searchFieldBox"), &QString::from("width"))
@@ -306,8 +303,6 @@ fn run_open_and_blocks(
         format!("blocks={:?}", blocks(&root)),
     );
 
-    // Scenario: block-navigation / Up and Down cross into the neighbouring block at a text edge / Up from the first line
-    // Scenario: block-navigation / Up and Down cross into the neighbouring block at a text edge / Down from the last line
     // Up/Down at the text edge move the caret into the neighbouring block, and a keystroke lands
     // there immediately afterwards.
     driver::press_key(key::UP, modifier::NONE);
@@ -339,8 +334,6 @@ fn run_open_and_blocks(
     );
 
     // Put the caret back in the second block for the indent step.
-    // Scenario: accessibility / The shell controls are in the Tab chain / Tab still indents in a block
-    // Scenario: keyboard-shortcuts / Tab keeps indenting inside a block editor / Tab in a block indents
     driver::click_block_at(row_with("second"), 0.25);
     driver::settle();
 
@@ -359,7 +352,6 @@ fn run_open_and_blocks(
         format!("indentGuide visible={guides}"),
     );
 
-    // Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold and unfold
     // Folding hides the child, and unfolding restores it; neither enters undo.
     let rows_before_fold = driver::row_count();
     driver::click_named(&QString::from("foldButton"), 0);
@@ -377,7 +369,6 @@ fn run_open_and_blocks(
         format!("{} -> {}", rows_before_fold, driver::row_count()),
     );
 
-    // Scenario: block-arrangement / A folded block shows that it hides something / At least a 24 DIP target
     let fold_size = driver::named_size(&QString::from("foldButton"), 0).to_string();
     let (fold_w, fold_h) = fold_size
         .split_once('x')
@@ -393,7 +384,6 @@ fn run_open_and_blocks(
         fold_w >= 24.0 && fold_h >= 24.0,
         format!("foldButton {fold_size}"),
     );
-    // Scenario: accessibility / Custom controls announce a name and a role / Block controls
     let fold_name =
         driver::accessible(&QString::from("foldButton"), 0, &QString::from("name")).to_string();
     let fold_role =
@@ -403,7 +393,6 @@ fn run_open_and_blocks(
         fold_name == "Fold block" && fold_role == "43",
         format!("name={fold_name:?} role={fold_role}"),
     );
-    // Scenario: block-tasks / Only a task draws a checkbox / A plain block has no checkbox
     // A plain block has no task control in its gutter: just its bullet.
     check(
         "plain blocks show bullets and no task box",
@@ -416,7 +405,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: block-arrangement / Folding by keyboard and slash / Fold and unfold by keyboard
     // Ctrl+. on the parent folds it, flushing a character typed inside the debounce window, and
     // the caret stays on the parent.
     driver::click_block_at(row_with("hello world"), 0.25);
@@ -440,7 +428,6 @@ fn run_open_and_blocks(
             blocks(&root)
         ),
     );
-    // Scenario: block-arrangement / Folding hides a block's children and is remembered / Fold is not an edit
     // The fold is not on the undo stack: Ctrl+Z takes back the flushed "?", and the parent
     // stays folded. The "?" stays undone, which is where the text was before this section.
     driver::press_key(key::Z, modifier::CTRL);
@@ -467,7 +454,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / Fold without an editor
     // No editor focused (the sidebar toggle holds focus): the current row still folds.
     let blurred_to_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
     driver::wait_ms(400);
@@ -491,7 +477,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / No fold behind a modal
     driver::click_block_at(row_with("hello world"), 0.25);
     driver::settle();
     driver::press_key(key::SLASH, modifier::CTRL);
@@ -514,7 +499,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / Leaf refuses in the note line
     driver::click_block_at(row_with("second"), 0.25);
     driver::settle();
     let blocks_before_leaf = blocks(&root);
@@ -614,7 +598,6 @@ fn run_open_and_blocks(
     let yesterday = yesterday_date.format("%Y-%m-%d").to_string();
     let yesterday_label = yesterday_date.format("%b %-d").to_string();
 
-    // Scenario: block-tasks / Only a task draws a checkbox / A plain block has no checkbox
     // A plain block keeps its bullet while hovered and while edited; hover or editing never turns
     // it into a checkbox.
     let hovered = driver::hover_block(0);
@@ -637,10 +620,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: block-tasks / A block is a task by its task state / A task keeps its state without a date
-    // Scenario: block-tasks / Only a task draws a checkbox / Only a task draws a checkbox
-    // Scenario: block-tasks / The routes that make, close and remove a task / Ctrl+Enter creates and toggles, never deletes
-    // Scenario: block-tasks / The task box is one accessible control / A task box announces itself
     // Ctrl+Enter makes a plain block an open task, and its box is the one accessible CheckBox.
     driver::press_key(key::RETURN, modifier::CTRL);
     driver::settle();
@@ -664,8 +643,6 @@ fn run_open_and_blocks(
             driver::visible(&QString::from("blockBullet"))
         ),
     );
-    // Scenario: block-tasks / Only a task draws a checkbox / The box target
-    // Scenario: accessibility / Every custom target is at least 24 DIP / The task box
     let box_hit = driver::named_size(&QString::from("blockCheckHit"), 0).to_string();
     let box_hit_ok = box_hit.split_once('x').is_some_and(|(w, h)| {
         w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
@@ -676,9 +653,6 @@ fn run_open_and_blocks(
         format!("blockCheckHit {box_hit}"),
     );
 
-    // Scenario: block-tasks / Done and overdue read without colour / Done reads in greyscale
-    // Scenario: block-tasks / The routes that make, close and remove a task / Ctrl+Enter creates and toggles, never deletes
-    // Scenario: block-tasks / The task box is one accessible control / A task box announces itself
     // Ctrl+Enter closes an open task and reopens a done one; it never returns a task to plain.
     driver::press_key(key::RETURN, modifier::CTRL);
     driver::settle();
@@ -723,7 +697,6 @@ fn run_open_and_blocks(
             &QString::from("selected"),
         )
         .to_string();
-        // Scenario: accessibility / Custom controls announce a name and a role / Date cells report the picked day
         check(
             "the date cells announce the formatted date and the picked day",
             !name.is_empty() && name.contains(", ") && role == "29" && selected == "true",
@@ -733,7 +706,6 @@ fn run_open_and_blocks(
         let cell_ok = cell_size.split_once('x').is_some_and(|(w, h)| {
             w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
         });
-        // Scenario: accessibility / Every custom target is at least 24 DIP / The other targets
         check(
             "a date cell is at least 24 DIP in both directions",
             cell_ok,
@@ -769,7 +741,6 @@ fn run_open_and_blocks(
     driver::apply_note_size(16);
     driver::settle();
 
-    // Scenario: block-tasks / The agenda lists open scheduled tasks only / The agenda lists open scheduled tasks only
     // Checking it off from the agenda marks the block DONE, and the row leaves.
     let rows_with_agenda = driver::row_count();
     check(
@@ -790,9 +761,6 @@ fn run_open_and_blocks(
         format!("rows {} -> {}", rows_with_agenda, driver::row_count()),
     );
 
-    // Scenario: block-tasks / A block is a task by its task state / Scheduling makes a task
-    // Scenario: block-tasks / Done and overdue read without colour / Overdue says so
-    // Scenario: block-tasks / The task box is one accessible control / An agenda row is the same control
     // Scheduling a plain block makes it an open task; its overdue chip reads on the block row and
     // the agenda row alike, and the agenda row's checkbox is the same named control.
     let second_row = row_with("second");
@@ -836,8 +804,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: block-tasks / Done and overdue read without colour / Done reads in greyscale
-    // Scenario: block-tasks / Done and overdue read without colour / A done task is never overdue
     // Checking it off from the agenda marks it done, the row leaves and a done task never reads
     // overdue even with a past date.
     let checked = driver::click_named(&QString::from("agendaCheck"), 0);
@@ -864,8 +830,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: block-tasks / The routes that make, close and remove a task / The box toggles done
-    // Scenario: block-tasks / The agenda lists open scheduled tasks only / Reopening a task brings it back
     // The box on the block toggles done/open; reopening brings the task back to the agenda while its
     // date is still due.
     let reopen_click = driver::click_named(&QString::from("blockCheck"), 1);
@@ -895,8 +859,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: block-tasks / A block is a task by its task state / A task keeps its state without a date
-    // Scenario: block-tasks / A block is a task by its task state / Clearing a date leaves the task
     // Clearing a task's date leaves its task state and box unchanged.
     driver::click_block(second_row);
     driver::settle();
@@ -924,7 +886,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: block-tasks / The routes that make, close and remove a task / Slash commands set each state
     // The slash Done command closes the task; Ctrl+Enter reopens it.
     driver::click_block(second_row);
     driver::settle();
@@ -948,9 +909,6 @@ fn run_open_and_blocks(
         ),
     );
 
-    // Scenario: block-tasks / Only a task draws a checkbox / A plain block has no checkbox
-    // Scenario: block-tasks / The routes that make, close and remove a task / Remove task returns the block to plain
-    // Scenario: block-tasks / The routes that make, close and remove a task / Slash commands set each state
     // Reschedule it, then Remove task clears marker and date in one undo step.
     driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
@@ -1027,7 +985,6 @@ fn run_open_and_blocks(
         driver::visible(&QString::from("favouriteStar")),
         format!("rows={}", driver::row_count()),
     );
-    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
     check(
         "named pages show the shared header with no view switch",
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project"
@@ -1099,7 +1056,6 @@ fn run_sidebar_and_shell(
     driver::press_key(key::TAB, modifier::NONE);
     driver::wait_ms(100);
     let third_pinned = driver::focus_name().to_string() == "newBoardButton";
-    // Scenario: sidebar-navigation / The pinned section is keyboard reachable / Tab walks the pinned section
     check(
         "tab walks the pinned section in order and skips the disabled Forward",
         first_pinned && second_pinned && third_pinned,
@@ -1113,8 +1069,6 @@ fn run_sidebar_and_shell(
     let star_focused = driver::focus_property(&QString::from("activeFocus")).to_string() == "true";
     let light_ring = driver::focus_property(&QString::from("focusRing")).to_string();
     shot("16b-star-focus");
-    // Scenario: accessibility / The focused control has a visible ring / A visible focus ring
-    // Scenario: keyboard-shortcuts / Tab keeps indenting inside a block editor / The shell is reached from search
     check(
         "tab from the search field reaches the star with the light theme's ring",
         reached_star && star_focused && light_ring.contains("3a6ea5"),
@@ -1141,8 +1095,6 @@ fn run_sidebar_and_shell(
     let can_back = driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoBack"));
     let can_forward =
         driver::named_bool(&QString::from("mainWindow"), &QString::from("canGoForward"));
-    // Scenario: accessibility / Custom controls announce a name and a role / Page and shell controls
-    // Scenario: accessibility / Custom controls announce a name and a role / A disabled history control is not an action
     check(
         "the star and Back announce their names, roles and real enabled state",
         star_name == "Unstar My Project"
@@ -1163,8 +1115,6 @@ fn run_sidebar_and_shell(
         driver::accessible(&QString::from("themeButton"), 0, &QString::from("name")).to_string();
     let toggle_name =
         driver::accessible(&QString::from("sidebarButton"), 0, &QString::from("name")).to_string();
-    // Scenario: accessibility / Custom controls announce a name and a role / Collections, fields and dialogs
-    // Scenario: accessibility / Custom controls announce a name and a role / Glyphs carry written names
     check(
         "the sidebar row, search field, theme and toggle carry written names",
         row_name == "My Project"
@@ -1182,7 +1132,6 @@ fn run_sidebar_and_shell(
             w.parse::<f64>().unwrap_or(0.0) >= 24.0 && h.parse::<f64>().unwrap_or(0.0) >= 24.0
         })
     };
-    // Scenario: accessibility / Every custom target is at least 24 DIP / The other targets
     check(
         "the star and a sidebar row are at least 24 DIP tall",
         target_size("favouriteStar") && target_size("sidebarRow"),
@@ -1200,9 +1149,6 @@ fn run_sidebar_and_shell(
     driver::settle();
     let after_star = driver::journal_property(&QString::from("sidebar")).to_string();
     shot("16c-star-keyboard");
-    // Scenario: accessibility / The shell controls are in the Tab chain / Star from the keyboard
-    // Scenario: keyboard-shortcuts / Enter and Space activate the focused control / Enter activates a focused shell control
-    // Scenario: keyboard-shortcuts / Enter and Space activate the focused control / Space activates a focused shell control
     check(
         "space unstars and enter stars the page from the keyboard",
         unstarred
@@ -1223,7 +1169,6 @@ fn run_sidebar_and_shell(
         tab_until("favouriteStar", 16);
     }
     let dark_ring = driver::focus_property(&QString::from("focusRing")).to_string();
-    // Scenario: accessibility / The focused control has a visible ring / A visible focus ring
     check(
         "the focused star paints the dark theme's accent ring",
         dark_ring.contains("8fb6e8"),
@@ -1247,8 +1192,6 @@ fn run_sidebar_and_shell(
         && driver::visible(&QString::from("deletePageMenuItem"));
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(300);
-    // Scenario: accessibility / The shell controls are in the Tab chain / Page menu from the keyboard
-    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions from the keyboard
     check(
         "the page menu opens from the keyboard and escape closes it with focus back on its button",
         on_page_menu
@@ -1279,7 +1222,6 @@ fn run_sidebar_and_shell(
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Keyboard View"
     });
-    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
     check(
         "a page opens in its outline and shows no view switch",
         driver::journal_property(&QString::from("view")).to_string() == "page"
@@ -1324,8 +1266,6 @@ fn run_sidebar_and_shell(
     driver::press_key(key::TAB, modifier::NONE);
     driver::wait_ms(120);
     let left_to_theme = driver::focus_name().to_string() == "themeButton";
-    // Scenario: sidebar-navigation / The pinned section is keyboard reachable / Enter opens the destination
-    // Scenario: sidebar-navigation / The collections are one Tab station / One station, arrow navigation
     check(
         "a pinned destination opens with Enter and the collections are one station",
         on_journal
@@ -1348,7 +1288,6 @@ fn run_sidebar_and_shell(
     // Let the one-press shortcut claim clear before the next shortcut in this script.
     driver::wait_ms(200);
 
-    // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with Ctrl+B
     // Ctrl+B hides the sidebar and brings it back.
     driver::press_key(key::B, modifier::CTRL);
     driver::wait_ms(400);
@@ -1366,7 +1305,6 @@ fn run_sidebar_and_shell(
         "sidebar rows are back".to_string(),
     );
 
-    // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with Ctrl+B
     // Outside the editor: clicking the toggle hides the sidebar, blurs the editor, and leaves
     // focus on the toggle — the window shortcut still toggles.
     let blurred_to_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
@@ -1395,7 +1333,6 @@ fn run_sidebar_and_shell(
         ),
     );
 
-    // Scenario: window-chrome / The top bar holds search and chrome only / Ctrl+K focuses search outside an editor
     driver::press_key(key::K, modifier::CTRL);
     driver::wait_ms(400);
     shot("16c-search-from-toggle");
@@ -1427,8 +1364,6 @@ fn run_sidebar_and_shell(
         format!("focus={}", driver::focus_name()),
     );
 
-    // Scenario: keyboard-shortcuts / Shortcuts help opens from the keyboard / Ctrl+/ opens help
-    // Scenario: keyboard-shortcuts / Help entries are grouped by context / Entries are grouped by context
     driver::press_key(key::SLASH, modifier::CTRL);
     driver::wait_ms(500);
     shot("16d-shortcuts-help");
@@ -1452,8 +1387,6 @@ fn run_sidebar_and_shell(
     let fold_menu_key = driver::named_text(&QString::from("shortcutsKey"), 23).to_string();
     let delete_menu_key = driver::named_text(&QString::from("shortcutsKey"), 24).to_string();
     let indent_menu_key = driver::named_text(&QString::from("shortcutsKey"), 25).to_string();
-    // Scenario: keyboard-shortcuts / Help entries are grouped by context / The focus route is documented
-    // Scenario: block-tasks / DOING is gone from every surface / Help wording
     check(
         "ctrl+/ opens the grouped shortcuts help from a block",
         driver::visible(&QString::from("shortcutsContent"))
@@ -1483,7 +1416,6 @@ fn run_sidebar_and_shell(
             driver::focus_name()
         ),
     );
-    // Scenario: keyboard-shortcuts / Escape closes help and returns focus / Escape returns focus
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(500);
     check(
@@ -1499,7 +1431,6 @@ fn run_sidebar_and_shell(
 
     let toggle_focus_again = driver::click_named(&QString::from("sidebarButton"), 0);
     driver::wait_ms(400);
-    // Scenario: keyboard-shortcuts / Shortcuts help opens from the keyboard / ? opens help outside a text entry
     driver::press_key(key::QUESTION, modifier::SHIFT);
     driver::wait_ms(500);
     shot("16e-shortcuts-help-question");
@@ -1514,7 +1445,6 @@ fn run_sidebar_and_shell(
             driver::visible(&QString::from("shortcutsContent"))
         ),
     );
-    // Scenario: keyboard-shortcuts / Escape closes help and returns focus / Escape returns focus
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(500);
     check(
@@ -1532,7 +1462,6 @@ fn run_sidebar_and_shell(
     driver::click_block(0);
     driver::wait_ms(300);
 
-    // Scenario: sidebar-navigation / The sidebar collapses and returns / Hide and show with the toggle
     let hidden_by_toggle = driver::click_named(&QString::from("sidebarButton"), 0);
     driver::wait_ms(400);
     let hidden = hidden_by_toggle
@@ -1555,7 +1484,6 @@ fn run_sidebar_and_shell(
 
     // The theme button opens the picker, and picking a theme switches the whole window and
     // remembers it.
-    // Scenario: sidebar-navigation / The theme control is pinned at the foot / Switch the theme
     let toggled = driver::click_named(&QString::from("themeButton"), 0);
     driver::wait_ms(300);
     let picker_shown = driver::visible(&QString::from("themePickerPanel"));
@@ -1591,7 +1519,6 @@ fn run_sidebar_and_shell(
         ),
     );
 
-    // Scenario: custom-themes / Choosing and editing themes in the window / Quick picker from the keyboard
     driver::click_block(0);
     driver::wait_ms(300);
     driver::press_key(key::T, modifier::CTRL | modifier::SHIFT);
@@ -1680,7 +1607,6 @@ fn run_sidebar_and_shell(
         format!("blocks={:?}", page_blocks(&root, "Project Source")),
     );
 
-    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions
     driver::call_journal(&QString::from("open_page"), &QString::from("My Project"));
     wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
     driver::press_key(key::K, modifier::CTRL);
@@ -1741,8 +1667,6 @@ fn run_sidebar_and_shell(
     driver::wait_ms(100);
     let collection_y = driver::scroll_y(&QString::from("sidebarCollections"));
     shot("17b-sidebar-scroll");
-    // Scenario: sidebar-navigation / The collections scroll beneath the destinations / Long collections
-    // Scenario: sidebar-navigation / The theme control is pinned at the foot / Switch the theme
     check(
         "sidebar destinations and theme stay pinned while collections scroll",
         collection_content_height > collection_height
@@ -1781,8 +1705,6 @@ fn run_sidebar_and_shell(
     );
     driver::settle();
 
-    // Scenario: sidebar-navigation / Primary destinations sit above the collections / Journal from the sidebar
-    // Scenario: journal-navigation / The journal is one step away / Back to the journal
     let switched_back = driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
     check(
@@ -1849,7 +1771,6 @@ fn run_markdown_and_search(
         format!("html={shown:?}"),
     );
 
-    // Scenario: window-chrome / The top bar holds search and chrome only / Ctrl+K focuses search outside an editor
     // With the editor blurred onto the sidebar toggle, every block is at rest: Ctrl+K still
     // has to reach the search field from the rendered blocks.
     let toggle_blurred_all = driver::click_named(&QString::from("sidebarButton"), 0);
@@ -2213,7 +2134,6 @@ fn run_page_actions(
     );
     driver::click_named(&QString::from("renamePageMenuItem"), 0);
     driver::settle();
-    // Scenario: dialog-presentation / Dialogs follow the active theme / Light theme
     shot("29a-rename-dialog-light");
     check(
         "the rename dialog opens in the light theme",
@@ -2224,8 +2144,6 @@ fn run_page_actions(
             driver::journal_property(&QString::from("theme"))
         ),
     );
-    // Scenario: dialog-presentation / Dialogs follow the active theme / Dark theme
-    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("29a-rename-dialog-dark");
@@ -2240,7 +2158,6 @@ fn run_page_actions(
     );
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
-    // Scenario: dialog-presentation / Theming does not change dialog interaction / Rename keeps its keyboard path
     driver::click_named(&QString::from("renamePageField"), 0);
     driver::settle();
     driver::press_key(key::A, modifier::CTRL);
@@ -2250,7 +2167,6 @@ fn run_page_actions(
     wait_until(|| {
         action_note().starts_with("Renamed") || action_note().starts_with("could not rename")
     });
-    // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
     check(
         "a page rename keeps the page and its block",
         page_blocks(&root, "Renamed Project")
@@ -2340,7 +2256,6 @@ fn run_page_actions(
     driver::click_named(&QString::from("confirmDeletePage"), 0);
     wait_until(|| action_note().starts_with("Deleted"));
     let after_delete = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
-    // Scenario: page-lifecycle / Page actions live on the page they change / Successful delete
     check(
         "an unlinked page is deleted and the journal returns",
         after_delete
@@ -2364,7 +2279,6 @@ fn run_page_actions(
             driver::visible(&QString::from("dateButton"))
         ),
     );
-    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / New board from the sidebar
     driver::click_named(&QString::from("newBoardButton"), 0);
     driver::settle();
     check(
@@ -2390,7 +2304,6 @@ fn run_page_actions(
         !driver::visible(&QString::from("datePopupContent")),
         format!("focus={}", driver::focus_name()),
     );
-    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / Go to date from the sidebar
     driver::click_named(&QString::from("dateButton"), 0);
     driver::settle();
     driver::press_key(key::RETURN, modifier::NONE);
@@ -2410,7 +2323,6 @@ fn run_page_actions(
     driver::click_named(&QString::from("journalButton"), 0);
     driver::settle();
 
-    // Scenario: journal-navigation / A date can be opened from the journal / Today and the future
     driver::call_journal(&QString::from("open_page"), &QString::from("2027-01-01"));
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0)
@@ -2432,7 +2344,6 @@ fn run_page_actions(
     drop(unwritten);
     driver::click_block_at(0, 0.25);
     driver::settle();
-    // Scenario: journal-navigation / An unwritten day opens without creating a row / First keystroke
     driver::type_text(&QString::from("future day"));
     driver::settle();
     let written = lognotes_core::Store::open(root.join("lognotes.db")).expect("the store");
@@ -2491,14 +2402,12 @@ fn run_slash_commands(
         .into_iter()
         .filter(|marker| *marker == Some(Marker::Todo))
         .count();
-    // Scenario: block-tasks / The routes that make, close and remove a task / Slash commands set each state
     check(
         "a slash command marks the block and eats the token it replaced",
         todos_now == todo_before + 1 && !after_menu.iter().any(|text| text.contains('/')),
         format!("blocks={after_menu:?} todos {todo_before} -> {todos_now}"),
     );
 
-    // Scenario: block-navigation / Selection and popups keep their keys / A menu is open
     // Typing after the "/" narrows the list; Down moves the highlight to today's date command, which
     // writes a link to the journal day instead of setting anything on the block.
     let today_link = format!("[[{today}]]");
@@ -2639,7 +2548,6 @@ fn run_slash_commands(
     driver::settle();
     shot("34a-slash-fold");
     let fold_rows = page_all("Fold Slash Test");
-    // Scenario: block-arrangement / Folding by keyboard and slash / Fold and unfold by slash
     check(
         "slash fold folds the block and eats its token",
         fold_rows.first().map(|row| row.collapsed).unwrap_or(false)
@@ -2663,7 +2571,6 @@ fn run_slash_commands(
                 .all(|row| !row.content.contains("/unfold")),
         format!("blocks={unfold_rows:?}"),
     );
-    // Scenario: block-arrangement / Folding by keyboard and slash / Slash fold on a leaf
     driver::click_block_at(row_with("slice child"), 0.25);
     driver::settle();
     driver::press_key(key::END, modifier::NONE);
@@ -2714,7 +2621,6 @@ fn run_slash_commands(
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
     shot("34b-slash-delete");
-    // Scenario: block-arrangement / Slash delete removes a block and its subtree / Delete a subtree in one undo step
     check(
         "slash delete removes the block, its child and its token",
         page_contents("Delete Slash Test") == ["slice after"],
@@ -2722,7 +2628,6 @@ fn run_slash_commands(
     );
     driver::press_key(key::Z, modifier::CTRL);
     driver::settle();
-    // Scenario: block-arrangement / Slash delete removes a block and its subtree / First block delete undoes cleanly
     check(
         "one ctrl+z restores the deleted subtree and its text",
         page_contents("Delete Slash Test")
@@ -2734,7 +2639,6 @@ fn run_slash_commands(
             page_depths("Delete Slash Test")
         ),
     );
-    // Scenario: block-arrangement / Slash delete removes a block and its subtree / Caret lands on a neighbour
     // Deleting again and typing proves where the caret went: the keystroke lands at the start of
     // the next editable block, not in the page's first block.
     driver::click_block_at(row_with("slice delete parent"), 0.25);
@@ -2774,7 +2678,6 @@ fn run_slash_commands(
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
     shot("34c-slash-indent");
-    // Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash indent
     check(
         "slash indent deepens the block and eats its token",
         page_depths("Indent Slash Test") == [0, 1]
@@ -2816,7 +2719,6 @@ fn run_slash_commands(
     driver::settle();
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: block-arrangement / Slash indent and outdent are one undo step / Slash outdent
     check(
         "slash outdent shallows the block and eats its token",
         page_depths("Indent Slash Test") == [0, 0]
@@ -2846,7 +2748,6 @@ fn run_slash_commands(
     driver::settle();
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: block-arrangement / Slash delete removes a block and its subtree / Placeholder delete keeps its text
     check(
         "slash delete on the placeholder keeps its text and leaves a note",
         page_contents("Empty Slash Test") == ["/delete"]
@@ -2871,7 +2772,6 @@ fn run_slash_commands(
     driver::press_key(key::END, modifier::CTRL);
     driver::wait_ms(200);
 
-    // Scenario: journal-navigation / A written day opens as its page / Date link
     // A date link really is a link to the day: clicking it opens that day as a page, under the same day
     // heading the column uses and without the star a named page carries. Down leaves the block first,
     // so it is rendered and its link can be clicked.
@@ -3008,7 +2908,6 @@ fn run_images(
     driver::settle();
     shot("34i-image-paste");
     let pasted = page_contents(root);
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Paste a screenshot
     check(
         "pasting a screenshot inserts the reference and draws the image",
         pasted
@@ -3033,7 +2932,6 @@ fn run_images(
             driver::accessible(&QString::from("blockImage"), 0, &QString::from("role"))
         ),
     );
-    // Scenario: block-images / Images draw under the block, words elsewhere / Editing beside the image
     check(
         "the image stays drawn while its block is being edited",
         driver::visible(&QString::from("blockImage"))
@@ -3062,7 +2960,6 @@ fn run_images(
     driver::set_clipboard_text(&QString::from("plain words"));
     driver::press_key(key::V, modifier::CTRL);
     driver::settle();
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Paste text is unchanged
     check(
         "a text clipboard pastes the text and stores no image",
         page_contents(root).iter().any(|text| text == "plain words"),
@@ -3073,7 +2970,6 @@ fn run_images(
     driver::set_clipboard_image_and_text(&QString::from("from the browser"));
     driver::press_key(key::V, modifier::CTRL);
     driver::settle();
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Image and text on the clipboard paste the text
     check(
         "an image-plus-text clipboard pastes the text",
         page_contents(root)
@@ -3106,8 +3002,6 @@ fn run_images(
     driver::settle();
     shot("34j-image-drop");
     let dropped = page_contents(root);
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop a file on a block at rest
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
     check(
         "dropping files appends the images in order and refuses the text file by name",
         dropped.iter().any(|text| {
@@ -3153,7 +3047,6 @@ fn run_images(
             size.split_once('x')?.0.parse::<f64>().ok()
         })
         .fold(0.0f64, f64::max);
-    // Scenario: block-images / Images draw under the block, words elsewhere / A wide screenshot
     check(
         "a wide screenshot draws at the column width with its aspect kept",
         wide_size.is_some_and(|(width, height)| {
@@ -3169,7 +3062,6 @@ fn run_images(
         &QString::from(json!([0, "", paths]).to_string().as_str()),
     );
     driver::settle();
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop where no block is
     check(
         "dropping on the heading changes nothing",
         page_contents(root) == dropped,
@@ -3210,7 +3102,6 @@ fn run_images(
     driver::settle();
     shot("34k-image-slash");
     let picked = page_contents(root);
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Slash command
     check(
         "/Image replaces the token with the reference",
         picked
@@ -3234,7 +3125,6 @@ fn run_images(
         &QString::from(json!([renamed.to_string_lossy()]).to_string().as_str()),
     );
     driver::settle();
-    // Scenario: block-images / Only bounded raster images are stored / A renamed file is refused
     check(
         "a renamed file is refused by name and the token stays",
         note().contains("renamed.png") && page_contents(root).iter().any(|text| text == "/image"),
@@ -3254,7 +3144,6 @@ fn run_images(
     driver::press_key(key::V, modifier::CTRL);
     driver::settle();
     shot("34l-image-only-block");
-    // Scenario: block-images / Images draw under the block, words elsewhere / A block that is only an image
     check(
         "an image-only block draws its picture and keeps its reference editable",
         page_contents(root)
@@ -3284,7 +3173,6 @@ fn run_images(
     wait_until(|| page_contents(root).iter().any(|text| text.contains("gone")));
     wait_until(|| driver::visible(&QString::from("missingImage")));
     shot("34n-image-missing");
-    // Scenario: block-images / An image is Markdown in the block text / Missing image
     check(
         "a dangling reference shows the missing note naming its alt",
         driver::visible(&QString::from("missingImage"))
@@ -3325,7 +3213,6 @@ fn run_images(
     driver::click_rendered_position(dialog_row, shown_tuesday as i32);
     driver::settle();
     let raw = driver::editor_text(dialog_row).to_string();
-    // Scenario: block-images / Images draw under the block, words elsewhere / The text line hides the reference
     check(
         "clicking a word after an omitted image puts the caret on that word",
         shown == "the dialog from Tuesday"
@@ -3352,7 +3239,6 @@ fn run_images(
     driver::settle();
     shot("34m-image-search-alt");
     let snippet = driver::named_text(&QString::from("summaryRow"), 0).to_string();
-    // Scenario: block-images / An image is Markdown in the block text / The hash is not searchable, the alt text is
     check(
         "a search match in alt text is highlighted in the snippet",
         snippet.contains("background-color") && snippet.contains(">quixotic</span>"),
@@ -3370,7 +3256,6 @@ fn run_settings_and_themes(
     shot: &impl Fn(&str),
 ) {
     // ---- the settings page: what it shows, and the three things it does ----------------------
-    // Scenario: sidebar-navigation / Primary destinations sit above the collections / Settings from the sidebar
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::settle();
     shot("30-settings");
@@ -3383,7 +3268,6 @@ fn run_settings_and_themes(
         format!("focus={}", driver::focus_name()),
     );
 
-    // Scenario: window-chrome / The top bar holds search and chrome only / Ctrl+K focuses search outside an editor
     driver::press_key(key::K, modifier::CTRL);
     driver::wait_ms(400);
     shot("30-settings-ctrlk");
@@ -3396,7 +3280,6 @@ fn run_settings_and_themes(
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(300);
 
-    // Scenario: keyboard-shortcuts / The schedule shortcut needs a current block / No current block opens nothing
     driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
     check(
@@ -3405,7 +3288,6 @@ fn run_settings_and_themes(
         format!("focus={}", driver::focus_name()),
     );
 
-    // Scenario: keyboard-shortcuts / The fold shortcut needs a current block / No current block in Settings
     let folds_before_settings = rows(&root)
         .into_iter()
         .map(|row| row.collapsed)
@@ -3444,8 +3326,6 @@ fn run_settings_and_themes(
         backup_path.clone(),
     );
 
-    // Scenario: note-storage / Settings shows storage use / Settings shows disk use
-    // Scenario: note-storage / Settings shows storage use / Refreshes do not block the window
     wait_until(|| {
         driver::journal_property(&QString::from("storage_loading")).to_string() == "false"
     });
@@ -3491,9 +3371,6 @@ fn run_settings_and_themes(
             "backups={backup_count}/{backup_bytes} text={backup_text:?} hint={retention_hint:?}"
         ),
     );
-    // Scenario: app-identity / Settings shows the build that is running / Settings identifies the build
-    // Scenario: app-identity / Settings shows the build that is running / The version follows the build
-    // Scenario: app-identity / Settings shows the build that is running / Offline
     let about = driver::named_text(&QString::from("aboutVersion"), 0).to_string();
     check(
         "the About section names the build and the version is the package version",
@@ -3529,7 +3406,6 @@ fn run_settings_and_themes(
         format!("first={picked:?}"),
     );
 
-    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("30b-font-dialog-dark");
@@ -3678,8 +3554,6 @@ fn run_settings_and_themes(
     let editor_raised = driver::block_font_size(0);
     let rendered_raised = driver::rendered_font_size(0);
     shot("30e-size-17");
-    // Scenario: accessibility / Note text scales / Raise and lower the size
-    // Scenario: accessibility / Note text scales / The size is remembered
     check(
         "raising the size from Settings reaches the editor and the rendered note",
         raised
@@ -3724,14 +3598,11 @@ fn run_settings_and_themes(
     driver::click_named(&QString::from("cancelFont"), 0);
     driver::settle();
     shot("30f-size-24");
-    // Scenario: accessibility / Note text scales / The range ends
-    // Scenario: accessibility / Note text scales / The font sample follows the size
     check(
         "the size stops at 24 and the font sample follows it",
         at_top && preview_size == 24,
         format!("shown={:?} preview={preview_size}", size_value()),
     );
-    // Scenario: dialog-presentation / Dialogs share the window's surface and controls / A focused control in a dialog
     check(
         "a focused button in a dialog paints the theme ring in both themes",
         reached_dialog_button
@@ -3765,8 +3636,6 @@ fn run_settings_and_themes(
     let editor_back = driver::block_font_size(0);
     let rendered_back = driver::rendered_font_size(0);
     shot("30g-size-16");
-    // Scenario: accessibility / Note text scales / Raise and lower the size
-    // Scenario: accessibility / Note text scales / The range ends
     check(
         "the size stops at 12 and lowering it restores the editor and the store",
         at_bottom
@@ -3828,8 +3697,6 @@ fn run_settings_and_themes(
             && driver::visible(&QString::from("settingsPage")),
         "the editor replaced the settings list".to_string(),
     );
-    // Scenario: block-tasks / The theme preview draws the task boxes / The preview shows both task boxes
-    // Scenario: block-tasks / DOING is gone from every surface / No surface offers DOING
     check(
         "the theme preview draws open and done task boxes instead of marker chips",
         driver::visible(&QString::from("themePreviewOpenTask"))
@@ -3845,7 +3712,6 @@ fn run_settings_and_themes(
     // Token rows, in group order: Surfaces 0..6, Text 7..10, States 11..21 (accent is 11),
     // Code 22..26. Editing the accent shows in the preview at once; reset returns it to the
     // inherited Light value.
-    // Scenario: custom-themes / Choosing and editing themes in the window / Editor preview and reset
     set_hex(11, "#7a3a9c");
     let preview = driver::named_text(&QString::from("themePreviewBody"), 0).to_string();
     check(
@@ -3866,7 +3732,6 @@ fn run_settings_and_themes(
 
     // Text at #8a857c on the light page is weak (warned) but readable (save stays open); text at
     // the page colour itself blocks the save.
-    // Scenario: custom-themes / Weak contrast warns and very weak contrast blocks saving / Warning on a weak pair
     set_hex(7, "#8a857c");
     check(
         "a weak pair warns and save stays available",
@@ -3878,7 +3743,6 @@ fn run_settings_and_themes(
             driver::named_bool(&QString::from("themeEditorSave"), &QString::from("enabled"))
         ),
     );
-    // Scenario: custom-themes / Weak contrast warns and very weak contrast blocks saving / Contrast blocking a save
     set_hex(7, "#faf9f7");
     check(
         "text at the page colour blocks the save",
@@ -3893,7 +3757,6 @@ fn run_settings_and_themes(
     set_hex(7, "#242424");
 
     // Esc with changes asks first; confirming discards the draft.
-    // Scenario: custom-themes / Choosing and editing themes in the window / Escape asks before discarding
     set_name("Discarded Theme");
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(400);
@@ -3911,7 +3774,6 @@ fn run_settings_and_themes(
     );
 
     // Save a real custom theme and apply it.
-    // Scenario: custom-themes / Choosing and editing themes in the window / Apply a custom theme
     driver::click_named(&QString::from("newTheme"), 0);
     driver::settle();
     set_name("Livetest Theme");
@@ -3938,7 +3800,6 @@ fn run_settings_and_themes(
     shot("30j-theme-custom");
 
     // A family the theme names but this machine lacks: the row says so, legacy stays untouched.
-    // Scenario: custom-themes / The note font can live inside a theme / Missing family falls back
     driver::call_journal(
         &QString::from("apply_font_family"),
         &QString::from("No Such Font 12345"),
@@ -3959,7 +3820,6 @@ fn run_settings_and_themes(
     driver::settle();
 
     // Density is part of the theme: edit it from the picker's Edit button and re-save.
-    // Scenario: custom-themes / Density is part of a theme / Changing density
     driver::click_named(&QString::from("themeButton"), 0);
     driver::wait_ms(300);
     // Only the custom row carries a visible Edit button, so it is the first match.
@@ -3985,8 +3845,6 @@ fn run_settings_and_themes(
     driver::settle();
 
     // An unknown active id falls back to Light in memory, with a notice, and the journal opens.
-    // Scenario: custom-themes / A broken theme setting falls back to Light / Unknown active id
-    // Scenario: custom-themes / A broken theme setting falls back to Light / Journal still opens
     driver::call_journal(
         &QString::from("apply_theme"),
         &QString::from("no-such-theme"),
@@ -4030,7 +3888,6 @@ fn run_settings_and_themes(
         driver::settle();
     };
 
-    // Scenario: custom-themes / Choosing and editing themes in the window / Picker lists custom themes before the fancy built-ins
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
     driver::settle();
     driver::click_named(&QString::from("chooseTheme"), 0);
@@ -4077,7 +3934,6 @@ fn run_settings_and_themes(
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(300);
 
-    // Scenario: custom-themes / Choosing and editing themes in the window / Applying a fancy theme from Settings
     let fancy_themes: [(&str, &str, &str); 8] = [
         ("sepia", "Sepia", "Liberation Serif"),
         ("sakura", "Sakura", "iA Writer Duospace"),
@@ -4113,9 +3969,6 @@ fn run_settings_and_themes(
         driver::settle();
     }
 
-    // Scenario: custom-themes / The note font can live inside a theme / Activating Tokyo Night writes its preset font
-    // Scenario: custom-themes / The note font can live inside a theme / The font picker can change a fancy theme's font after activation
-    // Scenario: custom-themes / The note font can live inside a theme / Activating Light does not erase the written font
     apply_theme_from_settings("tokyo-night");
     check(
         "activating Tokyo Night writes JetBrainsMono Nerd Font to the legacy setting",
@@ -4182,7 +4035,6 @@ fn run_settings_and_themes(
             && driver::named_text(&QString::from("themeTokenHex"), 11).to_string() == "#ff0000"
     });
     shot("30m-theme-nord-editor");
-    // Scenario: custom-themes / Choosing and editing themes in the window / Changing the base keeps typed overrides
     let kept_accent = driver::named_text(&QString::from("themeTokenHex"), 11).to_string();
     let inherited_page = driver::named_text(&QString::from("themeTokenHex"), 0).to_string();
     check(
@@ -4195,7 +4047,6 @@ fn run_settings_and_themes(
     driver::click_named(&QString::from("themeTokenReset"), 0);
     driver::settle();
     wait_until(|| driver::named_text(&QString::from("themeTokenHex"), 11).to_string() == "#81a1c1");
-    // Scenario: custom-themes / Choosing and editing themes in the window / Token reset returns to the Nord value
     let reset_accent = driver::named_text(&QString::from("themeTokenHex"), 11).to_string();
     check(
         "reset returns the accent to the Nord value",
@@ -4321,7 +4172,6 @@ fn run_backup_export_import_and_restore(
         .iter()
         .any(|path| std::fs::read_to_string(path).is_ok_and(|text| text.starts_with("- ")));
     let day_file = wrote_a_day.then(|| days[0].clone());
-    // Scenario: block-tasks / DOING is gone from every surface / No surface offers DOING
     let export_no_doing = ["journals", "pages"].iter().all(|folder| {
         markdown_in(folder)
             .iter()
@@ -4345,16 +4195,12 @@ fn run_backup_export_import_and_restore(
     let asset_files = std::fs::read_dir(export_dir.join("assets"))
         .map(|entries| entries.filter_map(|entry| entry.ok()).count())
         .unwrap_or(0);
-    // Scenario: markdown-portability / Export writes images in an assets folder / Export writes the assets folder
-    // Scenario: markdown-portability / Import and export report what moved / Missing images are in the counts
     check(
         "export writes the assets folder and counts images and the missing one",
         asset_files > 0 && note().contains("image") && note().contains("1 image missing"),
         format!("assets={asset_files} note={:?}", note()),
     );
 
-    // Scenario: block-tasks / Import and export speak two task states / Export keeps working with Logseq
-    // Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Task markers export as TODO and DONE
     // Re-import the exported folder into an empty store and compare every block's marker and date.
     let source = Store::open(root.join("lognotes.db")).expect("the live store");
     let mut round_trip = Store::open_in_memory().expect("an empty store");
@@ -4435,7 +4281,6 @@ fn run_backup_export_import_and_restore(
             driver::journal_property(&QString::from("theme"))
         ),
     );
-    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("31d-import-dialog-dark");
@@ -4466,7 +4311,6 @@ fn run_backup_export_import_and_restore(
             driver::journal_property(&QString::from("theme"))
         ),
     );
-    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("31f-export-dialog-dark");
@@ -4493,8 +4337,6 @@ fn run_backup_export_import_and_restore(
     wait_until(|| driver::named_text(&QString::from("pageHeading"), 0).to_string() == "My Project");
     wait_until(|| root.join("lognotes-agent.json").exists());
     shot("31g-agent-project");
-    // Scenario: agent-bridge / The bridge exists only while LogNotes is running / App ready
-    // Scenario: agent-bridge / The bridge exposes only named agent operations / Documented operation
     let context = bridge_call(
         &root,
         "project_context",
@@ -4609,8 +4451,6 @@ fn run_backup_export_import_and_restore(
         })
     });
     let agenda_after_agent = bridge_call(&root, "get_agenda", json!({})).expect("the agenda reads");
-    // Scenario: block-tasks / An agent task is an undated task / An agent task is an undated task
-    // Scenario: block-tasks / The agenda lists open scheduled tasks only / The agenda lists open scheduled tasks only
     check(
         "an agent task is an undated open task outside the agenda",
         agent_block
@@ -4625,7 +4465,6 @@ fn run_backup_export_import_and_restore(
         format!("block={agent_block:?} agenda={agenda_after_agent}"),
     );
 
-    // Scenario: agent-bridge / An agent write is one undoable action / Undo a consolidation
     driver::set_agent_busy(false);
     driver::press_key(key::Z, modifier::CTRL);
     driver::settle();
@@ -4645,7 +4484,6 @@ fn run_backup_export_import_and_restore(
     );
     shot("31i-agent-undone");
 
-    // Scenario: block-tasks / DOING is gone from every surface / Existing DOING rows open
     // The v7 graph seeded before launch migrated on open: its DOING row is an open task and the
     // window reads it as the same task CheckBox.
     driver::call_journal(&QString::from("open_page"), &QString::from("Legacy Doing"));
@@ -4684,8 +4522,6 @@ fn run_backup_export_import_and_restore(
     driver::click_named(&QString::from("settingsButton"), 0);
     driver::settle();
 
-    // Scenario: block-tasks / Import and export speak two task states / A dated unmarked bullet imports as a task
-    // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A dated unmarked bullet imports as a task
     // Import: a small Logseq folder, written by hand the way Logseq writes one.
     let logseq = root.join("logseq-in");
     std::fs::create_dir_all(logseq.join("journals")).expect("the import folder");
@@ -4828,8 +4664,6 @@ fn run_backup_export_import_and_restore(
             .contains(&failed_name)
     });
     driver::settle();
-    // Scenario: note-storage / A failed backup check is shown in Settings and at startup / Daily backup fails its check
-    // Scenario: note-storage / Backup rows show their kind and state / A copy that failed its check is marked
     check(
         "Settings shows the persistent backup check warning",
         driver::visible(&QString::from("backupWarning"))
@@ -4864,8 +4698,6 @@ fn run_backup_export_import_and_restore(
     );
     shot("34-check-warning");
 
-    // Scenario: note-storage / Backups are verified before they are trusted / Restore checks before touching live files
-    // Scenario: note-storage / Backups are verified before they are trusted / Restore of a corrupt backup
     driver::call_journal(
         &QString::from("check_backup"),
         &QString::from(failed_copy.to_string_lossy().as_ref()),
@@ -4919,7 +4751,6 @@ fn run_completion_code_and_dump(
     driver::settle();
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Typing `[[` opens page completion / Start a link
     driver::type_text(&QString::from("[[Rest"));
     driver::settle();
     check(
@@ -4929,7 +4760,6 @@ fn run_completion_code_and_dump(
     );
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Committing inserts a complete link / Choose a page
     check(
         "completion inserts a complete link",
         blocks(&root)
@@ -4952,7 +4782,6 @@ fn run_completion_code_and_dump(
             .and_then(|store| store.page_by_name("fresh").ok().flatten())
             .is_some()
     });
-    // Scenario: link-authoring / Committing inserts a complete link / A new name
     check(
         "a new name commits and creates its page",
         lognotes_core::Store::open(root.join("lognotes.db"))
@@ -5127,7 +4956,6 @@ fn run_completion_code_and_dump(
         driver::accessible(&QString::from("dumpCheck"), 0, &QString::from("role")).to_string();
     let dump_checked =
         driver::accessible(&QString::from("dumpCheck"), 0, &QString::from("checked")).to_string();
-    // Scenario: accessibility / Every custom target is at least 24 DIP / The dump selection icon
     check(
         "the dump selection icon has a 24x24 target and reports its checked state",
         dump_hit_ok && dump_role == "44" && dump_checked == "true",
@@ -7964,10 +7792,6 @@ fn run_board(
     check: &mut impl FnMut(&str, bool, String),
     shot: &impl Fn(&str),
 ) {
-    // Scenario: whiteboard-canvas / A board is its own page / Create a board
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
-    // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
-    // Scenario: whiteboard-canvas / The canvas is embedded offline / Bridge
     driver::call_journal(&QString::from("open_page"), &QString::from("Canvas Source"));
     wait_until(|| {
         driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Canvas Source"
@@ -7989,7 +7813,6 @@ fn run_board(
 
     driver::click_named(&QString::from("newBoardButton"), 0);
     wait_until(|| driver::visible(&QString::from("boardNameField")));
-    // Scenario: whiteboard-canvas / A board is its own page / Dialog copy
     let copy = driver::named_text(&QString::from("newBoardCopy"), 0).to_string();
     check(
         "the new-board dialog explains cards, not notes in an outline",
@@ -7997,7 +7820,6 @@ fn run_board(
         format!("copy={copy:?}"),
     );
 
-    // Scenario: whiteboard-canvas / A board is its own page / Empty name refused
     driver::click_named(&QString::from("createNewBoard"), 0);
     wait_until(|| driver::named_text(&QString::from("newBoardMessage"), 0).to_string() != "");
     let empty_message = driver::named_text(&QString::from("newBoardMessage"), 0).to_string();
@@ -8008,7 +7830,6 @@ fn run_board(
         format!("message={empty_message:?}"),
     );
 
-    // Scenario: whiteboard-canvas / A board is its own page / Invalid name refused
     driver::click_named(&QString::from("boardNameField"), 0);
     driver::press_key(key::A, modifier::CTRL);
     driver::type_text(&QString::from("Auth [flow]"));
@@ -8028,7 +7849,6 @@ fn run_board(
         ),
     );
 
-    // Scenario: whiteboard-canvas / A board is its own page / Date refused
     driver::click_named(&QString::from("boardNameField"), 0);
     driver::press_key(key::A, modifier::CTRL);
     driver::type_text(&QString::from("2026-12-12"));
@@ -8048,7 +7868,6 @@ fn run_board(
         ),
     );
 
-    // Scenario: whiteboard-canvas / A board is its own page / Existing page refused
     let pages_before = Store::open(root.join("lognotes.db"))
         .expect("open the livetest database")
         .pages()
@@ -8092,7 +7911,6 @@ fn run_board(
     driver::click_named(&QString::from("newBoardButton"), 0);
     wait_until(|| driver::visible(&QString::from("boardNameField")));
 
-    // Scenario: whiteboard-canvas / A board is its own page / Existing board opens
     let boards_before = Store::open(root.join("lognotes.db"))
         .expect("open the livetest database")
         .board_names()
@@ -8125,7 +7943,6 @@ fn run_board(
         ),
     );
 
-    // Scenario: whiteboard-canvas / A board is its own page / Create a board
     driver::click_named(&QString::from("newBoardButton"), 0);
     wait_until(|| driver::visible(&QString::from("boardNameField")));
     driver::click_named(&QString::from("boardNameField"), 0);
@@ -8215,10 +8032,7 @@ fn run_board(
         format!("stored={stored}"),
     );
 
-    // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Add a block from the picker
     // The native picker searches the graph and asks the canvas to add a second, independent card.
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Add a block from the header
-    // Scenario: accessibility / The shell controls are in the Tab chain / Block + from the keyboard
     driver::click_named(&QString::from("searchField"), 0);
     wait_until(|| driver::focus_name().to_string() == "searchField");
     let reached_add = tab_until("boardBlockButton", 20);
@@ -8255,7 +8069,6 @@ fn run_board(
         stored_board_document(&root),
     );
 
-    // Scenario: whiteboard-cards / A block card is a read-only canvas reference / Duplicate cards
     driver::run_web(&QString::from(format!("window.lognotesAddBlock({source})")));
     wait_until(|| {
         stored_board_document(&root)
@@ -8272,8 +8085,6 @@ fn run_board(
         stored_board_document(&root),
     );
 
-    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions
-    // Scenario: whiteboard-cards / A block card opens its block / Named page
     // The card opens a named page through WebChannel's bridge.openBlock path to journal.open_block.
     driver::run_web(&QString::from(
         "document.querySelectorAll('.ln-card')[1]?.click()",
@@ -8297,8 +8108,6 @@ fn run_board(
             driver::focus_name()
         ),
     );
-    // Scenario: whiteboard-cards / A card's text comes from a block / Edit on the page
-    // Scenario: whiteboard-cards / A block card updates without a document save / Text and marker
     // Edit the block on its page; the card reads the new text when the canvas is back.
     driver::type_text(&QString::from(" edited"));
     driver::press_key(key::RETURN, modifier::NONE);
@@ -8312,7 +8121,6 @@ fn run_board(
         driver::journal_property(&QString::from("view")).to_string() == "board"
             && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
     });
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
     check(
         "a board reached from a Ctrl+K result opens on its canvas with no view switch",
         driver::journal_property(&QString::from("view")).to_string() == "board"
@@ -8344,7 +8152,6 @@ fn run_board(
         driver::journal_property(&QString::from("board_blocks")).to_string(),
     );
 
-    // Scenario: whiteboard-cards / A block card opens its block / Journal day
     let journal_source = {
         let mut store = Store::open(root.join("lognotes.db")).expect("open the card source store");
         let day = store
@@ -8406,8 +8213,6 @@ fn run_board(
             && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
     });
 
-    // Scenario: whiteboard-canvas / The board is one Excalidraw document / Save and reopen
-    // Scenario: whiteboard-portability / A board document round-trips within LogNotes / Same graph round trip
     let board_export = root.join("board-export");
     driver::call_journal(
         &QString::from("export_to"),
@@ -8440,7 +8245,6 @@ fn run_board(
         "the document did not round-trip".to_string(),
     );
 
-    // Scenario: whiteboard-canvas / The board follows the window theme and keyboard / Light and dark
     driver::call_journal(&QString::from("apply_theme"), &QString::from("dark"));
     driver::settle();
     shot("34d-board-dark");
@@ -8455,9 +8259,6 @@ fn run_board(
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
 
-    // Scenario: page-lifecycle / Page actions live on the page they change / Star from the board header
-    // Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Rename a board
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
     let starred = driver::click_named(&QString::from("favouriteStar"), 0);
     driver::settle();
     let sidebar = driver::journal_property(&QString::from("sidebar")).to_string();
@@ -8493,7 +8294,6 @@ fn run_board(
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(name)))
     };
-    // Scenario: sidebar-navigation / Board rows carry a type mark / A board carries the type mark
     let board_mark = driver::named_text(&QString::from("boardMark:Board Test"), 0).to_string();
     let page_mark = driver::named_text(&QString::from("boardMark:Canvas Source"), 0).to_string();
     check(
@@ -8507,7 +8307,6 @@ fn run_board(
         format!("board_mark={board_mark:?} page_mark={page_mark:?} sidebar={sidebar}"),
     );
 
-    // Scenario: accessibility / Custom controls announce a name and a role / A board row says it is a board
     let board_row_name =
         driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
     let page_row_name =
@@ -8518,7 +8317,6 @@ fn run_board(
         format!("board={board_row_name:?} page={page_row_name:?}"),
     );
 
-    // Scenario: sidebar-navigation / Board rows carry a type mark / A board carries the type mark
     driver::press_key(key::K, modifier::CTRL);
     wait_until(|| driver::focus_name().to_string() == "searchField");
     driver::type_text(&QString::from("Board Test"));
@@ -8555,7 +8353,6 @@ fn run_board(
         driver::journal_property(&QString::from("view")).to_string() == "board"
             && driver::named_text(&QString::from("pageHeading"), 0).to_string() == "Board Test"
     });
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
     check(
         "a board reached from Favourites opens on its canvas with no view switch",
         on_favourite
@@ -8575,7 +8372,6 @@ fn run_board(
         ),
     );
 
-    // Scenario: page-lifecycle / Page actions live on the page they change / Successful rename
     driver::click_named(&QString::from("pageMenuButton"), 0);
     driver::settle();
     driver::click_named(&QString::from("renamePageMenuItem"), 0);
@@ -8649,11 +8445,6 @@ fn run_remote_work(
     let switch_name = |date: &str| format!("Remote, {}", long_date(date));
     let planned_switch_name = |date: &str| format!("Remote, {}, planned", long_date(date));
 
-    // Scenario: remote-work / A journal day carries a day mode / Mark a day remote
-    // Scenario: remote-work / The mode is set from the journal and the day page / From the day page
-    // Scenario: remote-work / The journal shows the current quarter / Current quarter
-    // Scenario: remote-work / The journal shows the current quarter / Marking updates the summary
-    // Scenario: remote-work / The journal shows the current quarter / Not on a page
     // Today starts with no saved mode, so its one control is the Remote switch, drawn off. One
     // press saves remote, the next clears the row rather than writing office, and the third leaves
     // it remote for the strip and the export below. Its day page is where the switch is the only
@@ -8674,7 +8465,6 @@ fn run_remote_work(
     .to_string();
     let office_gone = !driver::visible(&QString::from("dayModeOffice"))
         && !driver::visible(&QString::from("dayModeRemote"));
-    // Scenario: remote-work / The mode is set from the journal and the day page / No Office control is offered in the journal
     let switch_size_off = driver::named_size(&QString::from("dayModeSwitch"), 0).to_string();
     let strip_hidden_on_day_page = !driver::visible(&QString::from("remoteStripLabel"));
     shot("35a-switch-off-light");
@@ -8860,8 +8650,6 @@ fn run_remote_work(
     let strip_label = driver::named_text(&QString::from("remoteStripLabel"), 0).to_string();
     let strip_percent = driver::named_text(&QString::from("remoteStripPercent"), 0).to_string();
     let strip_counts = driver::named_text(&QString::from("remoteStripCounts"), 0).to_string();
-    // Scenario: remote-work / The mode is set from the journal and the day page / The switch never moves
-    // Scenario: remote-work / The mode is set from the journal and the day page / One press flips the day
     check(
         "the Remote switch saves remote, clears it on a second press, and keeps one name",
         both_surfaces_agree
@@ -8900,9 +8688,6 @@ fn run_remote_work(
     // names the date and the mode each time, with no suffix on a written day and never an
     // unclassified result. Done on today's day page, where the first block is today's: back in the
     // column the first visible block belongs to whichever day the column was left scrolled at.
-    // Scenario: remote-work / The keyboard toggles the day in view / Toggle announces the result
-    // Scenario: remote-work / The keyboard toggles the day in view / Turning a remote day off clears it
-    // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
     driver::call_journal(&QString::from("open_page"), &QString::from(&today));
     wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "page");
     driver::settle();
@@ -8920,7 +8705,6 @@ fn run_remote_work(
     )
     .to_string()
         == "false";
-    // Scenario: remote-work / A journal day carries a day mode / Toggle a day
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(remote_today);
     driver::settle();
@@ -8975,13 +8759,11 @@ fn run_remote_work(
             }
         }
     };
-    // Scenario: remote-work / Settings points to the statistics page / Current quarter line
     check(
         "Settings shows the current quarter line, not the history",
         settings_line == settings_line_expected,
         format!("line={settings_line:?} expected={settings_line_expected:?}"),
     );
-    // Scenario: remote-work / The keyboard toggles the day in view / Refusal in Settings
     let remote_before_refusal = remote_today();
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
@@ -9010,7 +8792,6 @@ fn run_remote_work(
     shot("35b-remote-settings");
 
     // The statistics page from Settings: Esc comes back to the button that opened it.
-    // Scenario: remote-work / Settings points to the statistics page / The button opens the statistics page
     let opened_stats = driver::click_named(&QString::from("remoteStatsButton"), 0);
     wait_until(|| driver::visible(&QString::from("remoteStatsPage")));
     driver::settle();
@@ -9024,7 +8805,6 @@ fn run_remote_work(
             driver::named_text(&QString::from("remoteStatsTitle"), 0).to_string()
         ),
     );
-    // Scenario: remote-work / The keyboard toggles the day in view / Refusal on the statistics page
     let mode_before_stats_refusal = today_mode();
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
@@ -9041,7 +8821,6 @@ fn run_remote_work(
         ),
     );
     shot("35b2-remote-stats-settings");
-    // Scenario: remote-work / The statistics page shows the quarter picture / Escape returns with focus restored
     driver::press_key(key::ESCAPE, modifier::NONE);
     wait_until(|| !driver::visible(&QString::from("remoteStatsPage")));
     driver::settle();
@@ -9091,7 +8870,6 @@ fn run_remote_work(
         "{} remote planned · {} office planned",
         forecast_at_stats.planned_remote, forecast_at_stats.planned_office
     );
-    // Scenario: remote-work / The statistics page shows the quarter picture / Hero, forecast and quarters are shown
     check(
         "the statistics page hero and forecast show the fact and the known days",
         opened_from_strip
@@ -9213,8 +8991,6 @@ fn run_remote_work(
 
     driver::scroll_named(&QString::from("remoteStatsFlickable"), 0.0);
     driver::settle();
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Opening shows today's quarter
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / The summary reads the payload counts
     check(
         "the calendar opens on today's quarter with its counts summary and legend",
         driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string() == quarter_label
@@ -9254,7 +9030,6 @@ fn run_remote_work(
     let tomorrow_checked =
         driver::accessible(&QString::from(&tomorrow_cell), 0, &QString::from("checked"))
             .to_string();
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Cells say their mode without colour alone
     check(
         "a future unmarked cell says its mode in words and starts unchecked",
         tomorrow_acc_name.contains("office (default)")
@@ -9270,7 +9045,6 @@ fn run_remote_work(
         .and_then(|store| store.journal_page(&tomorrow).ok())
         .flatten()
         .is_none();
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Clicking a future day plans it
     let clicked_future = driver::click_named(&QString::from(&tomorrow_cell), 0);
     wait_until(|| mode_on(&tomorrow) == Some(DayMode::Remote));
     driver::settle();
@@ -9321,7 +9095,6 @@ fn run_remote_work(
     driver::scroll_named(&QString::from("remoteStatsFlickable"), 250.0);
     driver::settle();
     let today_cell = cell_name(&today);
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Clicking today changes the done mode
     let clicked_today = driver::click_named(&QString::from(&today_cell), 0);
     wait_until(|| mode_on(&today) == Some(DayMode::Office));
     driver::settle();
@@ -9332,9 +9105,6 @@ fn run_remote_work(
     // The calendar pinned today office; the journal reads it as off, and switching it on and off
     // leaves the day with no saved mode, so the cell goes plain. This is the whole of the two
     // write rules: only the calendar creates explicit office, and the journal can take it away.
-    // Scenario: remote-work / The mode is set from the journal and the day page / A day saved as office before reads as off
-    // Scenario: remote-work / Two day-mode write rules, each deliberate / The calendar pins office
-    // Scenario: remote-work / Two day-mode write rules, each deliberate / The journal unpins office
     driver::press_key(key::ESCAPE, modifier::NONE);
     wait_until(|| !driver::visible(&QString::from("remoteStatsPage")));
     driver::settle();
@@ -9399,8 +9169,6 @@ fn run_remote_work(
     );
 
     // Navigation, and the offset surviving a toggle in the shifted quarter (M2, end to end).
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Arrows shift the shown quarter
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Current quarter returns from a shifted quarter
     driver::click_named(&QString::from("remoteCalNext"), 0);
     wait_until(|| {
         driver::named_text(&QString::from("remoteCalQuarter"), 0).to_string() == next_quarter_label
@@ -9454,7 +9222,6 @@ fn run_remote_work(
     driver::press_key(key::DOWN, modifier::NONE);
     wait_until(|| focus_matches(&week_date));
     let down_ok = focus_matches(&week_date);
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Arrows move one day and one week
     check(
         "arrows move focus one day and one week, following the date",
         focused_today && right_ok && down_ok,
@@ -9473,7 +9240,6 @@ fn run_remote_work(
     driver::press_key(key::RETURN, modifier::NONE);
     wait_until(|| mode_on(&week_date) == flipped(space_result));
     driver::settle();
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Space and Enter toggle the focused cell
     check(
         "space and enter toggle the focused cell with the click announcement",
         space_note_ok && mode_on(&week_date) == flipped(space_result),
@@ -9511,7 +9277,6 @@ fn run_remote_work(
     driver::press_key(key::END, modifier::NONE);
     wait_until(|| focus_matches(&month_last));
     let end_ok = focus_matches(&month_last);
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Home and End go to the month edges
     check(
         "home and end jump to the focused month's edges",
         home_ok && end_ok,
@@ -9549,7 +9314,6 @@ fn run_remote_work(
     };
     driver::press_key(key::PAGEDOWN, modifier::NONE);
     wait_until(|| focus_matches(&expected_pd));
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / PageDown moves three months with the day clamped
     check(
         "pagedown moves three months keeping the position, day clamped",
         focus_matches(&expected_pd),
@@ -9564,8 +9328,6 @@ fn run_remote_work(
     wait_until(|| mode_on(&expected_pd) == flipped(before_r));
     driver::settle();
     let r_result = mode_on(&expected_pd);
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Ctrl+Shift+R toggles the focused calendar cell
-    // Scenario: remote-work / Two day-mode write rules, each deliberate / The shortcut keeps the calendar's rule on the calendar
     check(
         "ctrl+shift+r toggles the focused calendar cell with the same announcement",
         r_result == flipped(before_r)
@@ -9592,7 +9354,6 @@ fn run_remote_work(
     shot("35h-remote-calendar-dark");
     driver::call_journal(&QString::from("apply_theme"), &QString::from("light"));
     driver::settle();
-    // Scenario: remote-work / The statistics page shows the quarter picture / Escape returns with focus restored
     driver::press_key(key::ESCAPE, modifier::NONE);
     wait_until(|| !driver::visible(&QString::from("remoteStatsPage")));
     driver::settle();
@@ -9656,7 +9417,6 @@ fn run_remote_work(
             total_written
         )
     };
-    // Scenario: remote-work / The statistics page shows the quarter picture / Cumulative total is shown
     check(
         "the statistics page shows the cumulative total and the newest quarter first",
         driver::named_text(&QString::from("remoteStatsTotal"), 0).to_string() == total_expected
@@ -9678,7 +9438,6 @@ fn run_remote_work(
     driver::settle();
 
     // The strip now carries the planned segment the planning just created.
-    // Scenario: remote-work / The journal shows the current quarter / Future planned days add a planned segment
     let (_, forecast_on_strip, _) = stats_oracle();
     let strip_planned_expected = {
         let (remote, office) = (
@@ -9721,7 +9480,6 @@ fn run_remote_work(
     let focus_without_editor = driver::focus_name().to_string();
     let blurred_without_editor = toggle_blurred && focus_without_editor == "sidebarButton";
 
-    // Scenario: keyboard-shortcuts / The schedule shortcut needs a current block / Current block without an editor
     driver::press_key(key::S, modifier::CTRL | modifier::SHIFT);
     driver::wait_ms(400);
     let picker_without_editor = driver::visible(&QString::from("datePopupContent"));
@@ -9740,7 +9498,6 @@ fn run_remote_work(
         ),
     );
 
-    // Scenario: remote-work / The keyboard toggles the day in view / From the journal without an editor
     // Whichever day toggles is the current row's day; the first press alone is the flip that gets
     // counted, and a second press toggles it back between remote and office.
     let remote_flags = || {
@@ -9811,8 +9568,6 @@ fn run_remote_work(
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     // Toggle the unwritten future day from its day page: the announcement carries both suffixes.
-    // Scenario: remote-work / The keyboard toggles the day in view / An empty day announces it will count once written
-    // Scenario: remote-work / The keyboard toggles the day in view / From a day page
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(|| {
         driver::journal_property(&QString::from("page_day_mode")).to_string() == "remote"
@@ -9827,7 +9582,6 @@ fn run_remote_work(
                 && store.journal_page("2027-01-01").ok().flatten().is_none()
         })
         .unwrap_or(false);
-    // Scenario: remote-work / The mode is set from the journal and the day page / An empty day can be marked
     check(
         "an empty day can be marked without creating a page row",
         empty_marked
@@ -9843,7 +9597,6 @@ fn run_remote_work(
     );
     // The future day's header says planned while its switch is on, in the switch's name too; a
     // press turns it off, which clears the row and drops the word, and another turns it back on.
-    // Scenario: remote-work / The mode is set from the journal and the day page / A future day page says planned
     let planned_shown = driver::visible(&QString::from("dayPagePlanned"))
         && driver::named_text(&QString::from("dayPagePlanned"), 0).to_string() == "planned";
     let future_switch_name =
@@ -9902,7 +9655,6 @@ fn run_remote_work(
     wait_until(|| note().starts_with("Exported") || note().starts_with("could not export"));
     let remote_file = remote_export.join(format!("journals/{}.md", today.replace('-', "_")));
     let exported = std::fs::read_to_string(&remote_file).unwrap_or_default();
-    // Scenario: markdown-portability / Remote days travel in the Markdown / Export a remote day
     check(
         "a remote day exports remote-work:: true as its first line",
         exported.starts_with("remote-work:: true\n"),
@@ -9919,8 +9671,6 @@ fn run_remote_work(
     driver::click_block(0);
     wait_until(|| driver::focus_name().to_string() == "blockEditor");
     driver::settle();
-    // Scenario: remote-work / The keyboard toggles the day in view / From a block in the journal
-    // Scenario: remote-work / The keyboard toggles the day in view / From a day page
     driver::press_key(key::R, modifier::CTRL | modifier::SHIFT);
     wait_until(|| today_mode().is_none());
     driver::settle();
@@ -9937,7 +9687,6 @@ fn run_remote_work(
     );
     wait_until(|| note().starts_with("Imported") || note().starts_with("could not import"));
     wait_until(remote_today);
-    // Scenario: markdown-portability / Remote days travel in the Markdown / Import a remote day
     check(
         "importing the folder restores the day remote from the file",
         remote_today(),
@@ -10012,7 +9761,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("[[Zap"));
     wait_until(|| driver::visible(&QString::from("linkRow")));
-    // Scenario: link-authoring / Completion ranking and limit live in core / Recency inside a level
     check(
         "a more recently opened prefix beats alphabetical order in [[ completion",
         driver::named_text(&QString::from("linkName"), 0).to_string() == "Zapricot"
@@ -10027,7 +9775,6 @@ fn run_completion_and_close(
     driver::press_key(key::DOWN, modifier::NONE);
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Completion is keyboard and mouse driven / Keyboard
     check(
         "down then enter inserts the second completion",
         blocks(&root).iter().any(|block| block == "[[Zapple]]"),
@@ -10048,7 +9795,6 @@ fn run_completion_and_close(
                 .is_empty()
     });
     shot("35e2-link-filter");
-    // Scenario: link-authoring / Typing `[[` opens page completion / Filter as you type
     check(
         "typing more narrows the [[ list to the names still matching",
         driver::named_text(&QString::from("linkName"), 0).to_string() == "Zapple"
@@ -10064,7 +9810,6 @@ fn run_completion_and_close(
     );
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Committing inserts a complete link / Esc
     check(
         "esc leaves a typed [[ query exactly as typed",
         blocks(&root).iter().any(|block| block == "[[Zapp"),
@@ -10077,7 +9822,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from(format!("[[{today}").as_str()));
     wait_until(|| driver::visible(&QString::from("linkRow")));
-    // Scenario: link-authoring / Typing `[[` opens page completion / Written days are offered
     check(
         "a written day is offered in [[ completion",
         driver::named_text(&QString::from("linkName"), 0).to_string() == today,
@@ -10095,7 +9839,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from(format!("#{today}").as_str()));
     wait_until(|| driver::visible(&QString::from("linkRow")));
-    // Scenario: link-authoring / Typing `#` opens tag completion / Written day as a tag
     check(
         "a written day is offered as a #tag",
         driver::named_text(&QString::from("linkName"), 0).to_string() == format!("#{today}"),
@@ -10113,7 +9856,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("#Ze"));
     wait_until(|| driver::visible(&QString::from("linkRow")));
-    // Scenario: link-authoring / Typing `#` opens tag completion / Start a tag
     check(
         "typing # offers the single-token pages beside the caret without taking focus",
         driver::visible(&QString::from("linkRow"))
@@ -10134,7 +9876,6 @@ fn run_completion_and_close(
                 .to_string()
                 .is_empty()
     });
-    // Scenario: link-authoring / Typing `#` opens tag completion / Filter as you type
     check(
         "typing more after # narrows the tag list",
         driver::named_text(&QString::from("linkName"), 0).to_string() == "#Zephyr"
@@ -10154,7 +9895,6 @@ fn run_completion_and_close(
     driver::type_text(&QString::from(" "));
     driver::settle();
     shot("35f-tag-complete");
-    // Scenario: link-authoring / Committing a tag inserts `#Name` / Choose a tag
     check(
         "enter inserts #Name with the caret after it and no brackets",
         blocks(&root).iter().any(|block| block == "#Zephyr ")
@@ -10170,7 +9910,6 @@ fn run_completion_and_close(
     wait_until(|| driver::visible(&QString::from("linkRow")));
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Committing a tag inserts `#Name` / Esc
     check(
         "esc leaves a typed #tag exactly as typed",
         blocks(&root).iter().any(|block| block == "#Zephyr"),
@@ -10183,7 +9922,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("#Can"));
     driver::settle();
-    // Scenario: link-authoring / Typing `#` opens tag completion / Only single-token names
     check(
         "a page with spaces is not offered under #",
         !driver::visible(&QString::from("linkRow")),
@@ -10211,7 +9949,6 @@ fn run_completion_and_close(
             .and_then(|store| store.page_by_name("brandnewtag").ok().flatten())
             .is_some()
     });
-    // Scenario: link-authoring / Committing a tag inserts `#Name` / A new tag
     check(
         "enter on an unmatched #tag closes it as #query and saving creates the page",
         blocks(&root).iter().any(|block| block == "#Brandnewtag")
@@ -10229,7 +9966,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("[[Brandnew"));
     wait_until(|| driver::visible(&QString::from("linkRow")));
-    // Scenario: link-authoring / Completion follows the current graph / New page appears
     check(
         "the page the tag created is offered in [[ completion afterwards",
         driver::named_text(&QString::from("linkName"), 0).to_string() == "Brandnewtag",
@@ -10249,7 +9985,6 @@ fn run_completion_and_close(
     wait_until(|| driver::visible(&QString::from("linkRow")));
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Committing a tag inserts `#Name` / Empty query
     check(
         "enter on an empty # query inserts nothing",
         blocks(&root).iter().any(|block| block == "#")
@@ -10265,7 +10000,6 @@ fn run_completion_and_close(
     wait_until(|| driver::visible(&QString::from("linkRow")));
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Committing inserts a complete link / Empty query
     check(
         "enter on an empty [[ query inserts nothing",
         blocks(&root).iter().any(|block| block == "[[")
@@ -10279,7 +10013,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("[[Limit"));
     wait_until(|| driver::visible(&QString::from("linkMore")));
-    // Scenario: link-authoring / Completion ranking and limit live in core / More than the limit
     check(
         "more matches than the limit show a +N more row",
         driver::named_text(&QString::from("linkMore"), 0).to_string() == "+2 more"
@@ -10297,7 +10030,6 @@ fn run_completion_and_close(
     driver::press_key(key::DOWN, modifier::NONE);
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Completion ranking and limit live in core / More than the limit
     check(
         "down and enter still pick among the names shown past the +N row",
         blocks(&root).iter().any(|block| block == "[[Limit03]]"),
@@ -10315,7 +10047,6 @@ fn run_completion_and_close(
     driver::press_key(key::UP, modifier::NONE);
     driver::press_key(key::RETURN, modifier::NONE);
     driver::settle();
-    // Scenario: link-authoring / Completion ranking and limit live in core / More than the limit
     check(
         "up from the first name wraps to the last name, not onto the +N row",
         blocks(&root).iter().any(|block| block == "[[Limit08]]"),
@@ -10331,7 +10062,6 @@ fn run_completion_and_close(
         driver::named_text(&QString::from("linkCreateLabel"), 0).to_string()
             == "Create page “Brand New Page”"
     });
-    // Scenario: link-authoring / Typing `[[` opens page completion / No match offers a create row
     check(
         "a [[ query with no match offers a create row",
         driver::visible(&QString::from("linkCreateRow"))
@@ -10364,7 +10094,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("[[Canvas"));
     wait_until(|| driver::named_text(&QString::from("linkName"), 0).to_string() == "Canvas Source");
-    // Scenario: link-authoring / Typing `[[` opens page completion / No match offers a create row
     check(
         "a matching name suppresses the create row",
         driver::visible(&QString::from("linkName"))
@@ -10385,7 +10114,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("`#Fresh`"));
     driver::settle();
-    // Scenario: link-authoring / Typing `#` opens tag completion / Inside code
     check(
         "typing # inside inline code opens no tag menu",
         !driver::visible(&QString::from("linkRow")),
@@ -10398,7 +10126,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("`[[Fresh]]`"));
     driver::settle();
-    // Scenario: link-authoring / Typing `[[` opens page completion / Inside code
     check(
         "typing [[ inside inline code opens no link menu",
         !driver::visible(&QString::from("linkRow")),
@@ -10414,7 +10141,6 @@ fn run_completion_and_close(
     driver::settle();
     driver::type_text(&QString::from("#Fresh"));
     driver::settle();
-    // Scenario: link-authoring / Typing `#` opens tag completion / Inside code
     check(
         "typing # inside a fence opens no tag menu",
         !driver::visible(&QString::from("linkRow")),
@@ -10430,7 +10156,6 @@ fn run_completion_and_close(
         driver::named_text(&QString::from("searchTitle"), 0).to_string()
             == "Create page “U5 Fresh Page”"
     });
-    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / Create a page from Ctrl+K
     check(
         "Ctrl+K offers a create row for a fresh name",
         driver::named_text(&QString::from("searchTitle"), 0).to_string()
@@ -10483,7 +10208,6 @@ fn run_completion_and_close(
     wait_until(|| {
         driver::named_text(&QString::from("searchTitle"), 0).to_string() == "Go to “2030-01-02”"
     });
-    // Scenario: journal-navigation / An unwritten day opens without creating a row / Go to a date from Ctrl+K
     check(
         "Ctrl+K offers a go-to row for a strict date",
         driver::named_text(&QString::from("searchTitle"), 0).to_string() == "Go to “2030-01-02”",
@@ -10525,7 +10249,6 @@ fn run_completion_and_close(
     driver::press_key(key::ESCAPE, modifier::NONE);
     driver::wait_ms(200);
 
-    // Scenario: sidebar-navigation / Creation and date navigation are first-class destinations / No page-creation control
     check(
         "page creation has no sidebar button",
         !driver::visible(&QString::from("newPageButton")),
@@ -10729,7 +10452,6 @@ pub fn run_backup_warning() -> ! {
 
     wait_until(driver::journal_ready);
     driver::settle();
-    // Scenario: note-storage / A failed backup check is shown in Settings and at startup / The warning leaves Settings
     check(
         "a startup note names Settings without a modal dialog",
         note() == "A backup copy failed its check — Settings › Backups.",
@@ -10747,8 +10469,6 @@ pub fn run_backup_warning() -> ! {
     driver::click_named(&QString::from("settingsButton"), 0);
     wait_until(|| driver::visible(&QString::from("backupWarning")));
     driver::settle();
-    // Scenario: note-storage / A failed backup check is shown in Settings and at startup / Daily backup fails its check
-    // Scenario: note-storage / Backup rows show their kind and state / A copy that failed its check is marked
     check(
         "Settings shows the persistent warning naming the failed copy",
         driver::named_text(&QString::from("backupWarningTitle"), 0).to_string()
@@ -10776,8 +10496,6 @@ pub fn run_backup_warning() -> ! {
     );
     shot("warning-01-settings");
 
-    // Scenario: note-storage / Backups are verified before they are trusted / Restore checks before touching live files
-    // Scenario: note-storage / Backups are verified before they are trusted / Restore of a corrupt backup
     driver::call_journal(
         &QString::from("check_backup"),
         &QString::from(failed.to_string_lossy().as_ref()),
@@ -10807,7 +10525,6 @@ pub fn run_backup_warning() -> ! {
     let _ = std::fs::remove_file(backups.join(crate::backup::FAILED_COPIES_FILE));
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 400.0);
     driver::settle();
-    // Scenario: note-storage / A failed backup check freezes pruning across restarts / A later good backup lifts the freeze
     driver::click_named(&QString::from("backupWarningBackUp"), 0);
     wait_until(|| {
         driver::journal_property(&QString::from("backup_warning"))
@@ -16564,7 +16281,6 @@ pub fn run_navigation() -> ! {
     };
 
     shot("01-navigation-open");
-    // Scenario: navigation-history / History is session state with a fixed cap / A new launch starts empty
     check(
         "the navigation scenario starts in the journal with empty history",
         view() == "journal"
@@ -16580,12 +16296,10 @@ pub fn run_navigation() -> ! {
         ),
     );
 
-    // Scenario: navigation-history / A destination change is the only history step / Back at the origin is a no-op
     driver::press_key(key::END, modifier::CTRL);
     driver::wait_ms(100);
     driver::type_text(&QString::from(" kept"));
     let typed = driver::editor_text(0).to_string();
-    // Scenario: keyboard-shortcuts / Back and Forward are window shortcuts / Alt+Left works inside an editor
     back();
     driver::wait_ms(150);
     check(
@@ -16634,7 +16348,6 @@ pub fn run_navigation() -> ! {
     back();
     wait_page("Nav A");
     driver::settle();
-    // Scenario: navigation-history / An entry restores its destination and caret / Back returns to the origin block
     check(
         "Back returns to the origin block",
         view() == "page"
@@ -16656,7 +16369,6 @@ pub fn run_navigation() -> ! {
     forward();
     wait_page("Nav C");
     driver::settle();
-    // Scenario: navigation-history / An entry restores its destination and caret / A chain walks back and forward
     check(
         "Back twice and Forward twice walk B, A, B, C",
         page() == "Nav C" && view() == "page",
@@ -16669,7 +16381,6 @@ pub fn run_navigation() -> ! {
     let to_d = driver::click_link(2);
     wait_page("Nav D");
     driver::settle();
-    // Scenario: navigation-history / A destination change is the only history step / A new navigation clears Forward
     check(
         "a new navigation clears Forward, so it becomes a no-op",
         to_d && page() == "Nav D" && !can_forward(),
@@ -16683,7 +16394,6 @@ pub fn run_navigation() -> ! {
         format!("view={} page={}", view(), page()),
     );
 
-    // Scenario: sidebar-navigation / The pinned destinations include Back and Forward / The controls follow their stacks
     check(
         "the sidebar Back and Forward follow the stacks",
         driver::named_bool(&QString::from("backButton"), &QString::from("enabled"))
@@ -16697,7 +16407,6 @@ pub fn run_navigation() -> ! {
     let click_back = driver::click_named(&QString::from("backButton"), 0);
     wait_page("Nav B");
     driver::settle();
-    // Scenario: sidebar-navigation / The pinned destinations include Back and Forward / The Back control matches the shortcut
     check(
         "the Back control does what Alt+Left does",
         click_back && page() == "Nav B" && can_forward(),
@@ -16727,7 +16436,6 @@ pub fn run_navigation() -> ! {
     forward();
     wait_page("Nav D");
     driver::settle();
-    // Scenario: keyboard-shortcuts / Back and Forward are window shortcuts / Alt+Right works outside an editor
     check(
         "Alt+Right works outside an editor",
         page() == "Nav D" && !can_forward(),
@@ -16748,7 +16456,6 @@ pub fn run_navigation() -> ! {
     forward();
     wait_page("Nav B");
     driver::settle();
-    // Scenario: navigation-history / Leaving a destination writes before the view changes / Unsaved text survives Back then Forward
     check(
         "unsaved text survives Back then Forward",
         typed.ends_with(" unsaved")
@@ -16822,7 +16529,6 @@ pub fn run_navigation() -> ! {
     driver::call_journal(&QString::from("open_page"), &QString::from("Nav A"));
     wait_page("Nav A");
     driver::settle();
-    // Scenario: whiteboard-canvas / A board is its own page / A page stays a page
     check(
         "a page opens in its outline with no view switch",
         view() == "page"
@@ -16844,8 +16550,6 @@ pub fn run_navigation() -> ! {
     wait_page("Board Trip");
     driver::settle();
     driver::wait_ms(300);
-    // Scenario: whiteboard-canvas / A board opens on its canvas / No view switch
-    // Scenario: link-authoring / A link to a board opens its canvas / A link to a board
     check(
         "a board link opens its canvas with no view switch and adds no block",
         view() == "board"
@@ -16868,7 +16572,6 @@ pub fn run_navigation() -> ! {
     wait_page("Nav A");
     wait_view("page");
     driver::settle();
-    // Scenario: navigation-history / Layers over the view are not history steps / A board link is one history step
     check(
         "a board is its own destination, so Back leaves the board",
         page() == "Nav A" && view() == "page",
@@ -16899,7 +16602,6 @@ pub fn run_navigation() -> ! {
     wait_view("page");
     wait_page("Card Source");
     driver::settle();
-    // Scenario: navigation-history / A board card opens its block as a history step / From a card back to the board
     check(
         "a board card opens its block with the caret in it",
         view() == "page"
@@ -16933,7 +16635,6 @@ pub fn run_navigation() -> ! {
     wait_page("Board Trip");
     driver::settle();
     driver::wait_ms(300);
-    // Scenario: navigation-history / Leaving a destination writes before the view changes / A canvas change survives Back then Forward
     check(
         "a canvas change survives Back then Forward",
         board_document(&root, "Board Trip").contains(&format!("lognotes://block/{canvas_block}"))
@@ -16972,7 +16673,6 @@ pub fn run_navigation() -> ! {
     back();
     wait_page("Doomed");
     driver::settle();
-    // Scenario: navigation-history / Returning restores the caret or falls back / A deleted block lands on the first editable block
     check(
         "a deleted remembered block lands on the first editable block",
         view() == "page"
@@ -17006,7 +16706,6 @@ pub fn run_navigation() -> ! {
     back();
     wait_page("Fold Parent");
     driver::settle();
-    // Scenario: navigation-history / Returning restores the caret or falls back / A folded block lands on the first editable block
     check(
         "a folded remembered block lands on the first editable block",
         view() == "page"
@@ -17029,7 +16728,6 @@ pub fn run_navigation() -> ! {
     wait_until(|| driver::named_bool(&QString::from("mainWindow"), &QString::from("settingsOpen")));
     back();
     driver::wait_ms(150);
-    // Scenario: keyboard-shortcuts / History shortcuts stand down behind overlays / Settings stands the keys down
     check(
         "Settings stands Alt+Left down",
         view() == before_settings_view
@@ -17048,7 +16746,6 @@ pub fn run_navigation() -> ! {
     let alt_right = driver::named_text(&QString::from("shortcutsKey"), 5).to_string();
     back();
     driver::wait_ms(150);
-    // Scenario: keyboard-shortcuts / History shortcuts stand down behind overlays / A modal or the help stands the keys down
     check(
         "the help stands Alt+Left down and lists both keys in Global",
         view() == before_help_view
@@ -17086,7 +16783,6 @@ pub fn run_navigation() -> ! {
     forward();
     wait_view("search");
     driver::settle();
-    // Scenario: navigation-history / Returning restores the caret or falls back / Search results round trip
     check(
         "search results round trip with the query restored",
         returned_page == before_search_page
@@ -17151,7 +16847,6 @@ pub fn run_navigation() -> ! {
     driver::settle();
     let after_history_delete = Store::open(database.clone()).expect("open the navigation store");
     let sidebar_after_delete = driver::journal_property(&QString::from("sidebar")).to_string();
-    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
     check(
         "Back after deleting a page does not reopen or recreate it",
         page() != "History Dead"
@@ -17208,7 +16903,6 @@ pub fn run_navigation() -> ! {
     wait_view("journal");
     driver::settle();
     let sidebar_after_skip = driver::journal_property(&QString::from("sidebar")).to_string();
-    // Scenario: navigation-history / Back skips a destination that no longer exists / Back skips a deleted page
     check(
         "the second Back skips the dead X entry and does not resurrect it",
         view() == "journal"
@@ -17247,7 +16941,6 @@ pub fn run_navigation() -> ! {
         driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
     let restored_second =
         driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
-    // Scenario: navigation-history / Restoring a destination does not record a visit / A restored page keeps Recents order
     check(
         "Back to a page keeps Recent order: B stays before A",
         restored_first == "Visit B" && restored_second == "Visit A",
@@ -17264,7 +16957,6 @@ pub fn run_navigation() -> ! {
         driver::accessible(&QString::from("sidebarRow"), 0, &QString::from("name")).to_string();
     let opened_second =
         driver::accessible(&QString::from("sidebarRow"), 1, &QString::from("name")).to_string();
-    // Scenario: navigation-history / Restoring a destination does not record a visit / A real open records one
     check(
         "opening a page from Ctrl+K makes it the newest recent",
         opened_first == "Visit A" && opened_second == "Visit B",

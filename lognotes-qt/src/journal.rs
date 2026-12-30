@@ -12183,7 +12183,6 @@ mod tests {
         assert_eq!(rows[1].block_id, -1, "the placeholder is never a real row");
     }
 
-    // Scenario: journal-navigation / A written day opens as its page / Written day
     #[test]
     fn a_day_renders_its_blocks_under_the_heading_with_depth() {
         let rows = day_rows(
@@ -12265,7 +12264,6 @@ mod tests {
         Store::open_in_memory().expect("in-memory store")
     }
 
-    // Scenario: custom-themes / Themes persist without a schema change / Switching stays outside undo
     #[test]
     fn switching_theme_stays_outside_undo() {
         let mut store = session();
@@ -12287,7 +12285,6 @@ mod tests {
 
     #[test]
     fn a_snapshot_reads_the_stored_note_size() {
-        // Scenario: accessibility / Note text scales / The size is remembered
         let mut store = session();
         let mut diagrams = WorkerArt::default();
         let outcome = snapshot(&mut store, &[], &Mode::Journal, &mut diagrams, 0);
@@ -12309,8 +12306,6 @@ mod tests {
         assert!(!journal.can_restore);
     }
 
-    // Scenario: note-storage / Settings shows storage use / Totals match what the ceiling measures
-    // Scenario: note-storage / Settings shows storage use / Refreshes do not block the window
     #[test]
     fn storage_use_counts_assets_cache_and_backups_and_marks_unreadable_as_unavailable() {
         let dir = std::env::temp_dir().join(format!("lognotes-storage-{}", std::process::id()));
@@ -12388,8 +12383,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Scenario: app-lifecycle / One running instance per data folder / Second launch
-    // Scenario: app-lifecycle / One running instance per data folder / Lock released
     #[test]
     fn a_data_folder_has_one_writer_lock() {
         let dir = std::env::temp_dir().join(format!("lognotes-lock-{}", std::process::id()));
@@ -12409,7 +12402,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Scenario: journal-navigation / An unwritten day opens without creating a row / An empty past day
     #[test]
     fn an_unwritten_date_is_a_page_without_a_row() {
         let mut store = session();
@@ -12484,8 +12476,6 @@ mod tests {
         );
     }
 
-    // Scenario: page-lifecycle / Page actions live on the page they change / Header actions
-    // Scenario: page-lifecycle / Page actions live on the page they change / Refusal keeps the notes open
     #[test]
     fn page_actions_rename_delete_and_refuse() {
         let mut store = session();
@@ -12667,7 +12657,6 @@ mod tests {
         );
     }
 
-    // Scenario: whiteboard-canvas / A board opens on its canvas / Open a board
     #[test]
     fn opening_a_page_writes_no_board_and_opening_a_board_writes_no_page() {
         let mut store = session();
@@ -12969,7 +12958,6 @@ mod tests {
         }
     }
 
-    // Scenario: remote-work / The quarter calendar is planned and toggled from the statistics page / Navigation waits until ready
     #[test]
     fn calendar_navigation_waits_until_ready() {
         let calendar = include_str!("../qml/RemoteCalendar.qml");
@@ -13043,7 +13031,6 @@ mod tests {
         );
     }
 
-    // Scenario: remote-work / The journal shows the current quarter / Current quarter
     #[test]
     fn the_remote_json_is_the_object_the_strip_and_settings_read() {
         let quarter = RemoteQuarter {
@@ -13115,8 +13102,6 @@ mod tests {
         );
     }
 
-    // Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
-    // Scenario: remote-work / The quarter calendar data is one core query / Every day carries its saved, effective and written state
     #[test]
     fn the_calendar_json_carries_the_echo_counts_and_each_day() {
         let calendar = RemoteCalendar {
@@ -13152,8 +13137,6 @@ mod tests {
         );
     }
 
-    // Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
-    // Scenario: remote-work / The quarter calendar data is one core query / An offset beyond the bound still gives a whole quarter
     #[test]
     fn shifting_the_calendar_crosses_the_year_clamps_and_resets() {
         let store = session();
@@ -13206,7 +13189,6 @@ mod tests {
         );
     }
 
-    // Scenario: remote-work / The quarter calendar data is one core query / The calendar offset survives a day-mode change
     #[test]
     fn a_day_mode_change_never_returns_the_calendar_to_todays_quarter() {
         let mut store = session();
@@ -13272,7 +13254,6 @@ mod tests {
         );
     }
 
-    // Scenario: remote-work / The quarter calendar data is one core query / Echoes today and the shown quarter
     #[test]
     fn a_failed_calendar_read_still_echoes_the_shifted_quarter() {
         // QA M1: the fallback used today's year/quarter beside a shifted offset, so the echo
@@ -13317,7 +13298,6 @@ mod tests {
         bytes
     }
 
-    // Scenario: block-images / Paste, drop, and the slash command insert an image / Drop several files, one of them not an image
     #[test]
     fn dropped_files_land_in_order_and_the_non_image_is_refused_by_name() {
         let dir = std::env::temp_dir().join(format!("lognotes-drop-{}", std::process::id()));
@@ -13365,7 +13345,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Scenario: block-images / Only bounded raster images are stored / A renamed file is refused
     #[test]
     fn a_refused_paste_is_a_note_and_changes_nothing() {
         let mut store = session();
@@ -13392,7 +13371,6 @@ mod tests {
         assert_eq!(blocks[0].content, "keep me", "the block is unchanged");
     }
 
-    // Scenario: block-images / Images draw under the block, words elsewhere / A scheduled task with a screenshot
     #[test]
     fn agenda_and_reference_rows_show_the_alt_in_brackets() {
         let mut store = session();
