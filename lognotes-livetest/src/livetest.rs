@@ -1,6 +1,6 @@
 //! A scripted run of the real window: press keys, screenshot each step, then check the database.
 //!
-//! Reached with `cargo run -p lognotes-qt --features driver -- --livetest`. It loads the same
+//! Reached with `cargo run -p lognotes-livetest -- --livetest`. It loads the same
 //! `main.qml` the app loads and drives it through the real input path, so what it exercises is what a
 //! person gets. Screenshots land in `$TMPDIR/lognotes-livetest/shots/`.
 
@@ -11,8 +11,8 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use lognotes_core::{BlockRow, DayMode, Marker, Store};
 use serde_json::{Value, json};
 
-use crate::MAIN_QML;
-use crate::driver::{self, key, modifier};
+use lognotes_qt::MAIN_QML;
+use lognotes_qt::driver::{self, key, modifier};
 
 #[path = "livetest_ai.rs"]
 mod ai_scenarios;
@@ -160,7 +160,7 @@ pub fn run() -> ! {
     let database = root.join("lognotes.db");
     lognotes_core::seed_legacy_doing_database(&database)
         .expect("seed a pre-v8 graph with a DOING row");
-    crate::journal::set_database_path(database);
+    lognotes_qt::journal::set_database_path(database);
     let dump_stub = start_dump_stub();
     write_dump_config(&root, dump_stub.port);
     // The dummy registry feature and fixture bodies exist only for the driver scenario.
@@ -254,7 +254,7 @@ pub fn run_diagnostics() -> ! {
             .expect("the link block");
         store.ensure_page("My Project").expect("the linked page");
     }
-    crate::journal::set_database_path(database);
+    lognotes_qt::journal::set_database_path(database);
 
     let _app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
@@ -332,7 +332,7 @@ pub fn run_backup_warning() -> ! {
             .insert_block(day, None, "notes keep working")
             .expect("a block");
     }
-    let backups = crate::backup::directory(&database);
+    let backups = lognotes_qt::backup::directory(&database);
     std::fs::create_dir_all(&backups).expect("the backups folder");
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let good_name = format!("lognotes-{today}.db");
@@ -347,16 +347,16 @@ pub fn run_backup_warning() -> ! {
     }
     std::fs::write(&failed, bytes).expect("a damaged backup copy");
     std::fs::write(
-        backups.join(crate::backup::CHECK_FAILURE_MARKER),
+        backups.join(lognotes_qt::backup::CHECK_FAILURE_MARKER),
         format!("{failed_name}\n"),
     )
     .expect("the failure marker");
     std::fs::write(
-        backups.join(crate::backup::FAILED_COPIES_FILE),
+        backups.join(lognotes_qt::backup::FAILED_COPIES_FILE),
         format!("{failed_name}\n"),
     )
     .expect("the failed-copies list");
-    crate::journal::set_database_path(database);
+    lognotes_qt::journal::set_database_path(database);
 
     let _app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
@@ -459,7 +459,7 @@ pub fn run_backup_warning() -> ! {
     // Leave the persistent marker standing: a fresh Back up now copy that passes its check is
     // what lifts the freeze.
     let _ = std::fs::remove_file(&failed);
-    let _ = std::fs::remove_file(backups.join(crate::backup::FAILED_COPIES_FILE));
+    let _ = std::fs::remove_file(backups.join(lognotes_qt::backup::FAILED_COPIES_FILE));
     let _ = driver::scroll_named(&QString::from("settingsFlickable"), 400.0);
     driver::settle();
     driver::click_named(&QString::from("backupWarningBackUp"), 0);
@@ -562,7 +562,7 @@ pub fn run_scroll() -> ! {
                 .expect("a block");
         }
     }
-    crate::journal::set_database_path(database);
+    lognotes_qt::journal::set_database_path(database);
 
     let _app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
@@ -805,7 +805,7 @@ pub fn run_error() -> ! {
     // scrolling can make it work.
     let broken = root.join("lognotes.db");
     std::fs::create_dir_all(&broken).expect("create the unopenable path");
-    crate::journal::set_database_path(broken);
+    lognotes_qt::journal::set_database_path(broken);
 
     let _app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
@@ -941,7 +941,7 @@ pub fn run_navigation() -> ! {
 
         (doomed_target, parent, canvas_block)
     };
-    crate::journal::set_database_path(database.clone());
+    lognotes_qt::journal::set_database_path(database.clone());
 
     let _app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();

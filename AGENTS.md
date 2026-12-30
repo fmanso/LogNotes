@@ -54,6 +54,10 @@ follow them, and change that file when you add a rule.
 - `lognotes-qt` — the cxx-qt bridge, the QML, the app binary, and the local agent server. The only
   crate that links Qt.
 - `lognotes-mcp` — the stdio MCP adapter. It never links Qt and never opens the database.
+- `lognotes-livetest` — development-only scripted harness driving the real window through the
+  `driver` feature of `lognotes-qt` (a library plus the shipped binary). Excluded from the
+  workspace default members and from `make test`; built by `make livetest` and the driver clippy
+  pass, so app work never compiles the scenario code.
 
 The crate edge is the layering rule: core never sees QML or Qt, and MCP goes through the app.
 README's "How it is built" holds the detail.

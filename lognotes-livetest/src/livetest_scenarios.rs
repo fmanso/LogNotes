@@ -4431,12 +4431,12 @@ pub(super) fn run_backup_export_import_and_restore(
     }
     std::fs::write(&failed_copy, bytes).expect("a damaged backup copy");
     std::fs::write(
-        backups_dir.join(crate::backup::CHECK_FAILURE_MARKER),
+        backups_dir.join(lognotes_qt::backup::CHECK_FAILURE_MARKER),
         format!("{failed_name}\n"),
     )
     .expect("the failure marker");
     std::fs::write(
-        backups_dir.join(crate::backup::FAILED_COPIES_FILE),
+        backups_dir.join(lognotes_qt::backup::FAILED_COPIES_FILE),
         format!("{failed_name}\n"),
     )
     .expect("the failed-copies list");
@@ -4500,8 +4500,8 @@ pub(super) fn run_backup_export_import_and_restore(
     );
     shot("35-restore-refused");
 
-    let _ = std::fs::remove_file(backups_dir.join(crate::backup::CHECK_FAILURE_MARKER));
-    let _ = std::fs::remove_file(backups_dir.join(crate::backup::FAILED_COPIES_FILE));
+    let _ = std::fs::remove_file(backups_dir.join(lognotes_qt::backup::CHECK_FAILURE_MARKER));
+    let _ = std::fs::remove_file(backups_dir.join(lognotes_qt::backup::FAILED_COPIES_FILE));
     let _ = std::fs::remove_file(&failed_copy);
     driver::close_settings();
     driver::click_named(&QString::from("settingsButton"), 0);

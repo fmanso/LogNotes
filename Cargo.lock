@@ -759,6 +759,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lognotes-livetest"
+version = "0.4.0"
+dependencies = [
+ "chrono",
+ "cxx-qt-lib",
+ "lognotes-core",
+ "lognotes-qt",
+ "serde_json",
+]
+
+[[package]]
 name = "lognotes-mcp"
 version = "0.4.0"
 dependencies = [
