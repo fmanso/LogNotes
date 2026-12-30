@@ -57,7 +57,7 @@ QML_DIAGNOSTICS_SCENARIO = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUI
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH = $(shell uname -m)
 
-.PHONY: build release test lint hooks livetest qml-diagnostics qml-diagnostics-full qml-diagnostics-navigation run dist web
+.PHONY: build release test lint check-fast test-fast lint-fast hooks livetest qml-diagnostics qml-diagnostics-full qml-diagnostics-navigation run dist web
 
 ## Build the app (debug).
 build:
@@ -89,6 +89,37 @@ ifeq ($(OS),Windows_NT)
 	$(PATH_PREFIX) cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver
 else
 	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver'
+endif
+
+# Tiered gates (see AGENTS.md): the inner loop checks only the crate being touched, so an agent
+# iterating on core never pays for Qt. CRATE defaults to lognotes-core; TEST is an optional
+# test-name filter for test-fast.
+CRATE ?= lognotes-core
+TEST ?=
+
+## Inner loop: type-check one crate. make check-fast CRATE=lognotes-qt
+check-fast:
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo check -p $(CRATE)
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo check -p $(CRATE)'
+endif
+
+## Inner loop: run one crate's tests, optionally filtered. make test-fast CRATE=lognotes-core TEST=agenda
+test-fast:
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo test -p $(CRATE) $(TEST)
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo test -p $(CRATE) $(TEST)'
+endif
+
+## Inner loop: formatting plus clippy on one crate. The driver clippy pass belongs to lint, and
+## only matters when Qt or the driver changed.
+lint-fast:
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo fmt --all --check && cargo clippy -p $(CRATE) --all-targets
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && cargo clippy -p $(CRATE) --all-targets'
 endif
 
 ## Run the tracked pre-commit hook in this clone; once per clone.
