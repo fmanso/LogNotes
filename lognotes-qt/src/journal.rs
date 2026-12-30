@@ -2621,6 +2621,12 @@ impl qobject::Journal {
         if self.rust().ai_sheet_generation != generation {
             return;
         }
+        let next = if generation == 0 {
+            1
+        } else {
+            generation.wrapping_add(1)
+        };
+        self.as_mut().rust_mut().ai_sheet_generation = next;
         let queue = self.as_mut().qt_thread();
         self.send(Job::DigestStaleRefresh { generation, queue });
     }
@@ -6672,7 +6678,10 @@ fn digest_confirm_to_full(
     let Some(run) = worker.runs.get(&active) else {
         return;
     };
-    if run.generation != generation || run.sent {
+    if run.generation != generation {
+        return;
+    }
+    if run.sent && run.payload.is_none() {
         return;
     }
     let page_id = run.page_id;
@@ -6723,6 +6732,7 @@ fn digest_confirm_to_full(
                     run.warning = None;
                     run.stale = false;
                     run.empty_reply = false;
+                    run.sent = false;
                     run.confirm_back = true;
                 }
                 queue_sheet(
@@ -7018,21 +7028,24 @@ fn finish_digest_provider(
                         &payload_sentence,
                     );
                     let stale = project_digest::payload_is_stale(store, &payload);
-                    let warnings =
-                        if !stale && (proposal.has_brief() || !proposal.timeline.is_empty()) {
-                            project_digest::replacement_warning(
-                                store,
-                                page_id,
-                                &page_name,
-                                true,
-                                scope.existing_brief,
-                                &scope.existing_timeline,
-                            )
-                            .ok()
-                            .flatten()
-                        } else {
-                            None
-                        };
+                    let warnings = if !stale
+                        && (proposal.has_brief()
+                            || !proposal.timeline.is_empty()
+                            || scope.existing_brief)
+                    {
+                        project_digest::replacement_warning(
+                            store,
+                            page_id,
+                            &page_name,
+                            true,
+                            scope.existing_brief,
+                            &scope.existing_timeline,
+                        )
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
                     if auto_mode {
                         if stale {
                             let sentence = "Nothing was written: the digest or its sources changed; run the refresh again.".to_string();
@@ -7085,7 +7098,7 @@ fn finish_digest_provider(
                             queue_store_state(queue, ai::store_state(store));
                             return false;
                         }
-                        needs_snapshot |= apply_digest_auto(
+                        match apply_digest_auto(
                             store,
                             &page_id,
                             &page_name,
@@ -7094,12 +7107,104 @@ fn finish_digest_provider(
                             slot.as_deref(),
                             queue,
                             !scheduled,
-                        );
-                        if sheet_active {
-                            worker.active = None;
-                            queue_sheet(queue, ai::sheet_closed());
+                        ) {
+                            Ok(applied_snapshot) => {
+                                needs_snapshot |= applied_snapshot;
+                                if sheet_active {
+                                    worker.active = None;
+                                    queue_sheet(queue, ai::sheet_closed());
+                                }
+                            }
+                            Err(sentence) => {
+                                if sheet_active {
+                                    run.sentence = sentence.clone();
+                                    run.hint_error = Some(sentence.clone());
+                                    worker.runs.insert(token, run);
+                                    worker.active = Some(token);
+                                    if let Some(run) = worker.runs.get(&token) {
+                                        queue_sheet(
+                                            queue,
+                                            digest_sheet_json(
+                                                store,
+                                                run,
+                                                run.generation,
+                                                "error",
+                                                &sentence,
+                                                "",
+                                                false,
+                                                None,
+                                                "",
+                                                true,
+                                                "",
+                                                None,
+                                            ),
+                                        );
+                                    }
+                                    worker.runs.remove(&token);
+                                    worker.active = None;
+                                }
+                            }
                         }
+                        queue_store_state(queue, ai::store_state(store));
                         return needs_snapshot;
+                    }
+
+                    if stale {
+                        let sentence = "Nothing was written: the digest or its sources changed; run the refresh again.";
+                        let _ = record_digest_row(
+                            store,
+                            page_id,
+                            &through,
+                            slot.as_deref(),
+                            lognotes_core::RunOutcome::Failure,
+                            true,
+                            sentence,
+                            proposal.dropped,
+                            proposal.capped_output,
+                            proposal.truncated_input,
+                            Some(&source_hash),
+                            None,
+                        );
+                        run.run_id = None;
+                        run.pending_id = None;
+                        run.payload = Some(payload);
+                        run.proposal = Some(proposal);
+                        run.sentence = sentence.to_string();
+                        run.warning = None;
+                        run.stale = true;
+                        run.empty_reply = false;
+                        run.scope = None;
+                        if sheet_active {
+                            worker.runs.insert(token, run);
+                            worker.active = Some(token);
+                            if let Some(run) = worker.runs.get(&token) {
+                                queue_sheet(
+                                    queue,
+                                    digest_sheet_json(
+                                        store,
+                                        run,
+                                        run.generation,
+                                        "result",
+                                        "",
+                                        "",
+                                        false,
+                                        None,
+                                        "Refresh again",
+                                        true,
+                                        "",
+                                        None,
+                                    ),
+                                );
+                            }
+                        } else if !scheduled {
+                            queue_note_and_announce(
+                                queue,
+                                Some(sentence.to_string()),
+                                Some(sentence.to_string()),
+                            );
+                        }
+                        queue_store_state(queue, ai::store_state(store));
+                        return false;
                     }
 
                     let applied_deferred = payload.deferred_days;
@@ -7116,7 +7221,7 @@ fn finish_digest_provider(
                         slot.as_deref(),
                         lognotes_core::RunOutcome::Success,
                         true,
-                        if stale { "failed" } else { &applied_sentence },
+                        &applied_sentence,
                         proposal.dropped,
                         proposal.capped_output,
                         proposal.truncated_input,
@@ -7246,6 +7351,39 @@ fn run_advance_label(run: &DigestRun) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn digest_auto_failure(
+    store: &mut Store,
+    page_id: i64,
+    page_name: &str,
+    proposal: &project_digest::ProjectDigestProposal,
+    payload: &project_digest::DigestPayload,
+    slot: Option<&str>,
+    queue: &CxxQtThread<Journal>,
+    announce: bool,
+    sentence: String,
+) -> String {
+    let _ = record_digest_row(
+        store,
+        page_id,
+        &payload.through,
+        slot,
+        lognotes_core::RunOutcome::Failure,
+        true,
+        &sentence,
+        proposal.dropped,
+        proposal.capped_output,
+        proposal.truncated_input,
+        Some(&payload.source_hash),
+        None,
+    );
+    if announce {
+        queue_note_and_announce(queue, Some(sentence.clone()), Some(sentence.clone()));
+    }
+    let _ = page_name;
+    queue_store_state(queue, ai::store_state(store));
+    sentence
+}
+
 fn apply_digest_auto(
     store: &mut Store,
     page_id: &i64,
@@ -7255,7 +7393,7 @@ fn apply_digest_auto(
     slot: Option<&str>,
     queue: &CxxQtThread<Journal>,
     announce: bool,
-) -> bool {
+) -> std::result::Result<bool, String> {
     let accepted: BTreeSet<usize> = proposal
         .sheet_lines()
         .into_iter()
@@ -7274,8 +7412,28 @@ fn apply_digest_auto(
             digest_hash: payload.digest_hash.clone(),
         }),
     ) {
-        Ok(written) => written,
-        Err(_) => return false,
+        Ok(written) if written.result.applied => written,
+        Ok(_) => {
+            return Err(digest_auto_failure(
+                store,
+                *page_id,
+                page_name,
+                proposal,
+                payload,
+                slot,
+                queue,
+                announce,
+                "Nothing was written: the reply had no new changes to apply.".to_string(),
+            ));
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let sentence = project_digest_error_hint(page_name, &message)
+                .unwrap_or_else(|| format!("Nothing was written: {message}."));
+            return Err(digest_auto_failure(
+                store, *page_id, page_name, proposal, payload, slot, queue, announce, sentence,
+            ));
+        }
     };
     let complete = project_digest::is_complete(proposal, accepted.len(), payload.deferred_days);
     let accepted_at = ai::now_utc_string();
@@ -7300,7 +7458,13 @@ fn apply_digest_auto(
         written.output_hash.as_deref(),
     ) {
         Ok(id) => id,
-        Err(_) => return true,
+        Err(error) => {
+            let sentence =
+                format!("Nothing was written: the success row could not be recorded ({error}).");
+            return Err(digest_auto_failure(
+                store, *page_id, page_name, proposal, payload, slot, queue, announce, sentence,
+            ));
+        }
     };
     let _ = store.accept_ai_run(
         run_id,
@@ -7330,28 +7494,27 @@ fn apply_digest_auto(
             text.push_str(": ");
             text.push_str(&clauses);
         }
-        if payload.deferred_days > 0 {
-            let day_word = if payload.deferred_days == 1 {
-                "source day"
-            } else {
-                "source days"
-            };
-            text.push_str(&format!(
-                "; {} {day_word} deferred to the next refresh",
-                payload.deferred_days
-            ));
-        }
-        if !written.result.applied {
-            text = format!("Nothing new for {page_name} since {}.", payload.through);
-        }
+        text.push('.');
         text
     };
+    if payload.deferred_days > 0 {
+        let day_word = if payload.deferred_days == 1 {
+            "source day"
+        } else {
+            "source days"
+        };
+        note.push(' ');
+        note.push_str(&format!(
+            "{} {day_word} deferred to the next refresh.",
+            payload.deferred_days
+        ));
+    }
     note.push_str(" Ctrl+Z undoes it.");
     if announce {
         queue_note_and_announce(queue, Some(note.clone()), Some(note));
     }
     queue_store_state(queue, ai::store_state(store));
-    true
+    Ok(true)
 }
 
 fn applied_note_clauses(created: usize, closed: usize) -> String {
@@ -8395,20 +8558,76 @@ fn finish_digest_batch(
                                         }
                                     }
                                     Ok(_) => {
-                                        if let Some(batch) = worker.batch.as_mut() {
-                                            batch.token = None;
-                                            batch.rows[row_index].state = "empty".to_string();
-                                            batch.rows[row_index].sentence = payload_sentence;
-                                        }
-                                    }
-                                    Err(error) => {
+                                        let sentence = "Nothing was written: the reply had no new changes to apply.".to_string();
+                                        let _ = record_digest_row(
+                                            store,
+                                            page_id,
+                                            &through,
+                                            slot.as_deref(),
+                                            lognotes_core::RunOutcome::Failure,
+                                            true,
+                                            &sentence,
+                                            proposal.dropped,
+                                            proposal.capped_output,
+                                            proposal.truncated_input,
+                                            Some(&source_hash),
+                                            None,
+                                        );
                                         if let Some(batch) = worker.batch.as_mut() {
                                             batch.token = None;
                                             batch.rows[row_index].state = "failed".to_string();
-                                            batch.rows[row_index].sentence = error.to_string();
+                                            batch.rows[row_index].sentence = sentence;
+                                        }
+                                    }
+                                    Err(error) => {
+                                        let message = error.to_string();
+                                        let sentence =
+                                            project_digest_error_hint(&page_name, &message)
+                                                .unwrap_or_else(|| {
+                                                    format!("Nothing was written: {message}.")
+                                                });
+                                        let _ = record_digest_row(
+                                            store,
+                                            page_id,
+                                            &through,
+                                            slot.as_deref(),
+                                            lognotes_core::RunOutcome::Failure,
+                                            true,
+                                            &sentence,
+                                            proposal.dropped,
+                                            proposal.capped_output,
+                                            proposal.truncated_input,
+                                            Some(&source_hash),
+                                            None,
+                                        );
+                                        if let Some(batch) = worker.batch.as_mut() {
+                                            batch.token = None;
+                                            batch.rows[row_index].state = "failed".to_string();
+                                            batch.rows[row_index].sentence = sentence;
                                         }
                                     }
                                 }
+                            }
+                        } else if stale {
+                            let sentence = "Nothing was written: the digest or its sources changed; run the refresh again.".to_string();
+                            let _ = record_digest_row(
+                                store,
+                                page_id,
+                                &through,
+                                slot.as_deref(),
+                                lognotes_core::RunOutcome::Failure,
+                                true,
+                                &sentence,
+                                proposal.dropped,
+                                proposal.capped_output,
+                                proposal.truncated_input,
+                                Some(&source_hash),
+                                None,
+                            );
+                            if let Some(batch) = worker.batch.as_mut() {
+                                batch.token = None;
+                                batch.rows[row_index].state = "failed".to_string();
+                                batch.rows[row_index].sentence = sentence;
                             }
                         } else {
                             let detail = project_digest::applied_detail(
@@ -8576,7 +8795,9 @@ fn open_digest_pending(
         .page(payload.page_id)
         .map(|page| page.name)
         .unwrap_or(payload.page_name.clone());
-    let warning = if !stale && (proposal.has_brief() || !proposal.timeline.is_empty()) {
+    let warning = if !stale
+        && (proposal.has_brief() || !proposal.timeline.is_empty() || payload.existing_brief)
+    {
         project_digest::replacement_warning(
             store,
             payload.page_id,

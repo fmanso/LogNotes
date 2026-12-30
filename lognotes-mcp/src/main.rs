@@ -312,7 +312,7 @@ fn tools() -> Value {
                     "task_updates": {"$ref": "#/definitions/task_updates"},
                     "clear_brief": {"type": "boolean", "description": "Remove the existing brief, keeping the marker and timeline. Omit to keep it when the proposed brief is empty."},
                     "expected_base": {
-                        "type": "object",
+                        "type": ["object", "null"],
                         "description": "Optional stale-write guard: both last_consolidated (date or null) and digest_hash (text or null) must match the current digest. Omit or null for no check.",
                         "properties": {
                             "last_consolidated": {"type": ["string", "null"]},

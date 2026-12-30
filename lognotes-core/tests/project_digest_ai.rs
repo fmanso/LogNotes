@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use chrono::{Days, Local};
+use chrono::{DateTime, Days, Local, NaiveDate, Utc};
 use lognotes_core::ai::project_digest::{
     self, DigestMode, ProjectDigestAssembly, ProjectDigestScope, ProjectDigestSettings,
 };
@@ -1200,4 +1200,420 @@ fn fake_provider_reply_applies_accepted_lines_in_one_undo_and_pending_goes_stale
             .marker,
         Some(Marker::Todo)
     );
+}
+
+fn digest_row(
+    id: i64,
+    started_at: &str,
+    outcome: lognotes_core::RunOutcome,
+    billed: bool,
+    slot: Option<&str>,
+    source_hash: Option<&str>,
+    subject_id: Option<i64>,
+) -> lognotes_core::RunLogRow {
+    lognotes_core::RunLogRow {
+        id,
+        feature: project_digest::FEATURE_ID.to_string(),
+        period: "2026-12-29".to_string(),
+        schedule_period: slot.map(str::to_string),
+        subject_id,
+        started_at: started_at.to_string(),
+        outcome,
+        billed,
+        complete: None,
+        sentence: String::new(),
+        dropped: 0,
+        capped_output: 0,
+        truncated_input_blocks: 0,
+        truncated_input_days: 0,
+        source_hash: source_hash.map(str::to_string),
+        output_hash: None,
+        accepted_at: None,
+    }
+}
+
+fn local_datetime(date: &str, hour: u32, minute: u32) -> chrono::NaiveDateTime {
+    NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .expect("a date")
+        .and_hms_opt(hour, minute, 0)
+        .expect("a valid time")
+}
+
+// Scenario: project-digest / Consolidation is validated and reports its result / Successful result
+#[test]
+fn detail_helpers_format_local_history_singular_and_deferred() {
+    let started_at = "2026-12-29T23:30:00Z";
+    let expected_date = DateTime::parse_from_rfc3339(started_at)
+        .expect("rfc3339")
+        .with_timezone(&Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    let mut row = digest_row(
+        1,
+        started_at,
+        lognotes_core::RunOutcome::Success,
+        true,
+        Some("2026-12-29"),
+        Some("hash"),
+        Some(7),
+    );
+    row.sentence = "applied, through 2026-12-29, 1 task created".to_string();
+    assert_eq!(
+        project_digest::history_line(&[row], 7),
+        format!("Last refresh {expected_date}: applied, through 2026-12-29, 1 task created")
+    );
+    assert_eq!(
+        project_digest::applied_detail("2026-12-29", 1, 0, 0),
+        "applied, through 2026-12-29, 1 task created"
+    );
+    assert_eq!(
+        project_digest::applied_detail("2026-12-29", 2, 1, 2),
+        "applied, through 2026-12-29, 2 tasks created, 1 task closed; 2 source days deferred"
+    );
+    assert_eq!(
+        project_digest::empty_detail(1),
+        "nothing to consolidate from 1 source day"
+    );
+    assert_eq!(
+        project_digest::empty_detail(2),
+        "nothing to consolidate from 2 source days"
+    );
+}
+
+// Scenario: project-digest / Consolidation refuses stale bases and backwards dates / Expected base mismatch is refused
+// Scenario: project-digest / Empty brief keeps the living brief unless explicitly cleared / Explicit clear removes the brief in one undo
+#[test]
+fn replacement_warning_tracks_hand_edits_and_clear_brief() {
+    let (mut store, project, _, older, newer) = setup_project_days();
+    let req = ConsolidationRequest {
+        page: "Project Alpha".to_string(),
+        through: newer.clone(),
+        brief: Brief {
+            current_state: vec![BriefItem {
+                text: "Cache in core".to_string(),
+                sources: vec![older.clone()],
+            }],
+            decisions: Vec::new(),
+            open_questions: Vec::new(),
+        },
+        timeline_entries: Vec::new(),
+        tasks_to_create: Vec::new(),
+        task_updates: Vec::new(),
+        clear_brief: false,
+        expected_base: None,
+    };
+    store.apply_consolidation(&req).expect("apply");
+    let output_hash = store
+        .digest_output_hash(project)
+        .expect("hash")
+        .expect("digest hash");
+    let run_id = store
+        .record_ai_run(&lognotes_core::NewRunLog {
+            feature: project_digest::FEATURE_ID,
+            period: &newer,
+            schedule_period: None,
+            subject_id: Some(project),
+            started_at: Some("2026-12-29T20:00:00Z"),
+            outcome: lognotes_core::RunOutcome::Success,
+            billed: true,
+            sentence: "applied",
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash: Some("hash"),
+            output_hash: Some(&output_hash),
+        })
+        .expect("run");
+    store
+        .accept_ai_run(run_id, "2026-12-29T20:01:00Z", &output_hash, true)
+        .expect("accept");
+    assert!(
+        project_digest::replacement_warning(&store, project, "Project Alpha", true, true, &[])
+            .expect("warning")
+            .is_none(),
+        "untouched digest accepted from its recorded hash does not warn"
+    );
+    assert!(
+        project_digest::replacement_warning(&store, project, "Project Alpha", false, true, &[])
+            .expect("warning")
+            .is_none(),
+        "a task-only write never warns"
+    );
+    let brief_line = store
+        .page_blocks_all(project)
+        .expect("blocks")
+        .into_iter()
+        .find(|block| block.content.contains("Cache in core"))
+        .expect("brief line");
+    store
+        .update_content(brief_line.id, "Cache in core (hand edit)")
+        .expect("hand edit");
+    let warning =
+        project_digest::replacement_warning(&store, project, "Project Alpha", true, true, &[])
+            .expect("warning")
+            .expect("hand edit warning");
+    assert!(warning.hand_edited);
+    assert!(warning.sentence("Project Alpha").contains("edited by hand"));
+
+    let clear = ConsolidationRequest {
+        page: "Project Alpha".to_string(),
+        through: newer.clone(),
+        brief: Brief::default(),
+        timeline_entries: Vec::new(),
+        tasks_to_create: Vec::new(),
+        task_updates: Vec::new(),
+        clear_brief: true,
+        expected_base: None,
+    };
+    assert!(store.apply_consolidation(&clear).expect("clear").applied);
+    assert!(
+        !store
+            .page_blocks_all(project)
+            .expect("blocks")
+            .iter()
+            .any(|block| block.content.contains("Cache in core"))
+    );
+}
+
+// Scenario: project-digest / Nothing new is not invented work / No new sources
+#[test]
+fn empty_project_hash_is_date_independent_and_consumes_the_slot() {
+    let mut store = Store::open_in_memory().expect("store");
+    let project = store.ensure_page("Empty Project").expect("project");
+    let settings = base_settings(64);
+    let first_hash = match ProjectDigestScope::assemble(&store, "Empty Project", false, &settings)
+        .expect("assemble")
+    {
+        ProjectDigestAssembly::NothingNew(nothing) => {
+            assert_eq!(nothing.last_consolidated, None);
+            nothing.source_hash
+        }
+        other => panic!("expected nothing new, got {other:?}"),
+    };
+    let second_hash = match ProjectDigestScope::assemble(&store, "Empty Project", false, &settings)
+        .expect("assemble")
+    {
+        ProjectDigestAssembly::NothingNew(nothing) => nothing.source_hash,
+        other => panic!("expected nothing new, got {other:?}"),
+    };
+    assert_eq!(first_hash, second_hash);
+
+    let schedule = lognotes_core::ai::ScheduleConfig {
+        mode: lognotes_core::ai::ScheduleMode::Weekly,
+        day: lognotes_core::ai::DayOfWeek::Monday,
+        time: "08:00".to_string(),
+    };
+    // 2026-12-29 (Tue) and 2026-12-30 (Wed) both fall in the weekly slot 2026-W53.
+    let rows = vec![digest_row(
+        1,
+        "2026-12-29T08:05:00Z",
+        lognotes_core::RunOutcome::Empty,
+        false,
+        Some("2026-W53"),
+        Some(&first_hash),
+        Some(project),
+    )];
+    for date in ["2026-12-29", "2026-12-30"] {
+        let local_now = local_datetime(date, 9, 0);
+        let decision = lognotes_core::ai::due(&lognotes_core::ai::DueContext {
+            feature_id: project_digest::FEATURE_ID,
+            cadence: lognotes_core::ai::Cadence::Weekly,
+            schedule: &schedule,
+            local_now,
+            utc_now: local_now.and_utc(),
+            subject_id: Some(project),
+            rows: &rows,
+            current_source_hash: Some(&first_hash),
+            live_pending_for_slot: false,
+        });
+        assert!(!decision.due, "{date}");
+        assert_eq!(
+            decision.reason,
+            lognotes_core::ai::OtherReason::NotDue(lognotes_core::ai::NotDueReason::SlotConsumed),
+            "{date}"
+        );
+    }
+
+    // Adding a linked source changes the chunk hash and reopens the slot.
+    let journal = store.ensure_journal_page("2026-12-30").expect("day");
+    store
+        .insert_block(journal, None, "Worked on [[Empty Project]]")
+        .expect("source");
+    let changed_hash = match ProjectDigestScope::assemble(&store, "Empty Project", false, &settings)
+        .expect("assemble")
+    {
+        ProjectDigestAssembly::Ready(scope) => scope.source_hash,
+        other => panic!("expected ready, got {other:?}"),
+    };
+    assert_ne!(changed_hash, first_hash);
+    let local_now = local_datetime("2026-12-30", 9, 0);
+    let decision = lognotes_core::ai::due(&lognotes_core::ai::DueContext {
+        feature_id: project_digest::FEATURE_ID,
+        cadence: lognotes_core::ai::Cadence::Weekly,
+        schedule: &schedule,
+        local_now,
+        utc_now: local_now.and_utc(),
+        subject_id: Some(project),
+        rows: &rows,
+        current_source_hash: Some(&changed_hash),
+        live_pending_for_slot: false,
+    });
+    assert!(decision.due);
+}
+
+// Scenario: project-digest / Opt-in projects are page ids / Opt-in survives rename
+// Scenario: project-digest / In-app refresh budgets whole days / Whole days defer oldest
+#[test]
+fn scheduled_due_gate_handles_empty_backoff_pending_cap_and_changes() {
+    let (mut store, project, _, older, _newer) = setup_project_days();
+    let _ = older;
+    let settings = base_settings(64);
+    let scope = match ProjectDigestScope::assemble(&store, "Project Alpha", false, &settings)
+        .expect("assemble")
+    {
+        ProjectDigestAssembly::Ready(scope) => scope,
+        other => panic!("expected ready, got {other:?}"),
+    };
+    let schedule = lognotes_core::ai::ScheduleConfig {
+        mode: lognotes_core::ai::ScheduleMode::Daily,
+        day: lognotes_core::ai::DayOfWeek::Monday,
+        time: "08:00".to_string(),
+    };
+    let local_now = local_datetime("2026-12-29", 9, 0);
+    let utc_now: DateTime<Utc> = local_now.and_utc();
+    macro_rules! context {
+        ($rows:expr, $hash:expr, $pending:expr) => {
+            lognotes_core::ai::DueContext {
+                feature_id: project_digest::FEATURE_ID,
+                cadence: lognotes_core::ai::Cadence::Daily,
+                schedule: &schedule,
+                local_now,
+                utc_now,
+                subject_id: Some(project),
+                rows: $rows,
+                current_source_hash: $hash,
+                live_pending_for_slot: $pending,
+            }
+        };
+    }
+    let not_due = |decision: lognotes_core::ai::DueDecision,
+                   reason: lognotes_core::ai::NotDueReason| {
+        assert!(!decision.due);
+        assert_eq!(
+            decision.reason,
+            lognotes_core::ai::OtherReason::NotDue(reason)
+        );
+    };
+
+    let success = vec![digest_row(
+        1,
+        "2026-12-29T08:05:00Z",
+        lognotes_core::RunOutcome::Success,
+        true,
+        Some("2026-12-29"),
+        Some("other-hash"),
+        Some(project),
+    )];
+    not_due(
+        lognotes_core::ai::due(&context!(&success, Some(&scope.source_hash), false)),
+        lognotes_core::ai::NotDueReason::SlotConsumed,
+    );
+
+    let empty = vec![digest_row(
+        1,
+        "2026-12-29T08:05:00Z",
+        lognotes_core::RunOutcome::Empty,
+        true,
+        Some("2026-12-29"),
+        Some(&scope.source_hash),
+        Some(project),
+    )];
+    not_due(
+        lognotes_core::ai::due(&context!(&empty, Some(&scope.source_hash), false)),
+        lognotes_core::ai::NotDueReason::SlotConsumed,
+    );
+    assert!(
+        lognotes_core::ai::due(&context!(&empty, Some("changed-hash"), false)).due,
+        "changed chunk reopens the empty slot"
+    );
+    assert!(
+        lognotes_core::ai::due(&context!(&empty, None, false)).due,
+        "an empty row without a matching hash never consumes the slot"
+    );
+
+    let refused = vec![digest_row(
+        1,
+        "2026-12-29T08:55:00Z",
+        lognotes_core::RunOutcome::Refused,
+        false,
+        Some("2026-12-29"),
+        None,
+        Some(project),
+    )];
+    let decision = lognotes_core::ai::due(&context!(&refused, Some(&scope.source_hash), false));
+    not_due(decision, lognotes_core::ai::NotDueReason::Backoff);
+
+    let failure = vec![digest_row(
+        1,
+        "2026-12-29T08:05:00Z",
+        lognotes_core::RunOutcome::Failure,
+        true,
+        Some("2026-12-29"),
+        Some(&scope.source_hash),
+        Some(project),
+    )];
+    let early = local_datetime("2026-12-29", 8, 15);
+    let early_decision = lognotes_core::ai::due(&lognotes_core::ai::DueContext {
+        feature_id: project_digest::FEATURE_ID,
+        cadence: lognotes_core::ai::Cadence::Daily,
+        schedule: &schedule,
+        local_now: early,
+        utc_now: early.and_utc(),
+        subject_id: Some(project),
+        rows: &failure,
+        current_source_hash: Some(&scope.source_hash),
+        live_pending_for_slot: false,
+    });
+    not_due(early_decision, lognotes_core::ai::NotDueReason::Backoff);
+    assert!(
+        lognotes_core::ai::due(&context!(&failure, Some(&scope.source_hash), false)).due,
+        "a failure retries after backoff and does not consume the slot"
+    );
+
+    not_due(
+        lognotes_core::ai::due(&context!(&failure, Some(&scope.source_hash), true)),
+        lognotes_core::ai::NotDueReason::Pending,
+    );
+
+    let capped: Vec<_> = (0..5)
+        .map(|index| {
+            digest_row(
+                index + 1,
+                "2026-12-29T01:00:00Z",
+                lognotes_core::RunOutcome::Failure,
+                true,
+                Some("2026-12-29"),
+                Some(&scope.source_hash),
+                Some(project),
+            )
+        })
+        .collect();
+    let decision = lognotes_core::ai::due(&context!(&capped, Some(&scope.source_hash), false));
+    not_due(decision, lognotes_core::ai::NotDueReason::Cap);
+
+    // An empty local nothing-new row for one project never affects another project's subject id.
+    let other = store.ensure_page("Other Project").expect("other");
+    let decision = lognotes_core::ai::due(&lognotes_core::ai::DueContext {
+        feature_id: project_digest::FEATURE_ID,
+        cadence: lognotes_core::ai::Cadence::Daily,
+        schedule: &schedule,
+        local_now,
+        utc_now,
+        subject_id: Some(other),
+        rows: &success,
+        current_source_hash: Some(&scope.source_hash),
+        live_pending_for_slot: false,
+    });
+    assert!(decision.due);
 }

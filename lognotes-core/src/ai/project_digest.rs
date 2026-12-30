@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use chrono::Local;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -654,9 +653,7 @@ impl ProjectDigestScope {
             .count();
 
         if all_raw.is_empty() {
-            let through = last_consolidated
-                .clone()
-                .unwrap_or_else(|| Local::now().format("%Y-%m-%d").to_string());
+            let through = last_consolidated.clone().unwrap_or_default();
             let source_hash = chunk_hash(
                 page.id,
                 &page.name,
@@ -1818,7 +1815,19 @@ pub fn history_line(rows: &[super::persistence::RunLogRow], page_id: i64) -> Str
     else {
         return "No refreshes yet.".to_string();
     };
-    let date = row.started_at.get(..10).unwrap_or(row.started_at.as_str());
+    let date = chrono::DateTime::parse_from_rfc3339(&row.started_at)
+        .ok()
+        .map(|when| {
+            when.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_else(|| {
+            row.started_at
+                .get(..10)
+                .unwrap_or(row.started_at.as_str())
+                .to_string()
+        });
     let detail = match row.outcome {
         super::persistence::RunOutcome::Success => row.sentence.clone(),
         super::persistence::RunOutcome::Empty => row.sentence.clone(),
@@ -1861,7 +1870,7 @@ pub fn applied_detail(
         } else {
             "source days"
         };
-        out.push_str(&format!(", {deferred_days} {day_word} deferred"));
+        out.push_str(&format!("; {deferred_days} {day_word} deferred"));
     }
     out
 }
@@ -1874,7 +1883,14 @@ pub fn nothing_new_detail(last_consolidated: Option<&str>, page_name: &str) -> S
 }
 
 pub fn empty_detail(source_days: usize) -> String {
-    format!("nothing to consolidate from {source_days} source days")
+    format!(
+        "nothing to consolidate from {source_days} {}",
+        if source_days == 1 {
+            "source day"
+        } else {
+            "source days"
+        }
+    )
 }
 
 pub fn advance_detail(through: &str) -> String {

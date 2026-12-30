@@ -174,6 +174,9 @@ ThemedDialogBase {
             }
             return
         }
+        if (resultVisible && !closeEnabled) {
+            return
+        }
         cancelRequested(generation)
     }
 
@@ -603,6 +606,8 @@ ThemedDialogBase {
                     anchors.verticalCenter: parent.verticalCenter
                     objectName: aiDialog.idPrefix + "Close"
                     text: qsTr("Close")
+                    enabled: aiDialog.closeEnabled
+                    Accessible.description: enabled ? "" : aiDialog.closeDisabledReason
                     onClicked: aiDialog.cancelAction()
                 }
             }

@@ -1521,6 +1521,7 @@ ApplicationWindow {
     property string digestTreeSignature: ""
     property bool digestStaleAnnounced: false
     property bool digestSettledFocused: false
+    property bool digestBatchSettledAnnounced: false
 
     function dayCloseAvailable() {
         return root.aiState && root.aiState.enabled === true
@@ -1579,6 +1580,7 @@ ApplicationWindow {
         root.digestTreeSignature = ""
         root.digestStaleAnnounced = false
         root.digestSettledFocused = false
+        root.digestBatchSettledAnnounced = false
         journal.project_digest(pageName, full === true)
     }
 
@@ -1881,6 +1883,7 @@ ApplicationWindow {
                 root.aiSheetStatusText = ""
                 root.digestStaleAnnounced = false
                 root.digestSettledFocused = false
+                root.digestBatchSettledAnnounced = false
             }
             if (sheet.feature === "project_digest") {
                 root.weeklyIncludeDraft = false
@@ -1906,10 +1909,17 @@ ApplicationWindow {
                     standupClipboard.announce(sheet.stale_sentence
                         || qsTr("The digest or its sources changed since this sheet was prepared; re-run the refresh."))
                 }
-                if (sheet.batch && sheet.batch.settled === true
-                        && sheet.mode === "result" && !root.digestSettledFocused) {
-                    root.digestSettledFocused = true
-                    aiSheetFocus.restart()
+                if (sheet.batch && sheet.batch.settled === true) {
+                    if (!root.digestBatchSettledAnnounced) {
+                        root.digestBatchSettledAnnounced = true
+                        if (sheet.sentence && sheet.sentence !== "") {
+                            standupClipboard.announce(sheet.sentence)
+                        }
+                    }
+                    if (sheet.mode === "result" && !root.digestSettledFocused) {
+                        root.digestSettledFocused = true
+                        aiSheetFocus.restart()
+                    }
                 }
             } else if (sheet.feature === "weekly_review") {
                 const draft = sheet.draft === undefined ? null : sheet.draft
@@ -1972,6 +1982,7 @@ ApplicationWindow {
             root.digestClearBrief = false
             root.digestStaleAnnounced = false
             root.digestSettledFocused = false
+            root.digestBatchSettledAnnounced = false
             aiFixtureTree.setLines([])
             if (aiReviewDialog.opened) {
                 aiReviewDialog.close()
@@ -3076,7 +3087,8 @@ ApplicationWindow {
             if (!sheet) return ""
             if (sheet.feature === "project_digest") {
                 if (sheet.stale === true || sheet.empty_reply === true) return ""
-                return root.digestSelectionHasBriefOrTimeline()
+                return (root.digestSelectionHasBriefOrTimeline()
+                        || root.digestClearBrief === true)
                     ? (sheet.warning_text || "") : ""
             }
             return sheet.warning_text ? sheet.warning_text : ""
@@ -3095,7 +3107,8 @@ ApplicationWindow {
             if (!sheet) return ""
             if (sheet.feature === "project_digest") {
                 if (sheet.stale === true || sheet.empty_reply === true) return ""
-                return root.digestSelectionHasBriefOrTimeline()
+                return (root.digestSelectionHasBriefOrTimeline()
+                        || root.digestClearBrief === true)
                     ? (sheet.accept_confirm_label || "") : ""
             }
             return sheet.accept_confirm_label ? sheet.accept_confirm_label : ""
@@ -3196,7 +3209,15 @@ ApplicationWindow {
             root.aiSheetAccept(root.aiSheet.generation || 0)
         }
         onCancelRequested: {
+            if (!aiReviewDialog.closeEnabled) {
+                return
+            }
             if (!root.aiSheet || root.aiSheet.active !== true) {
+                return
+            }
+            if (root.aiSheet.feature === "project_digest" && root.aiSheet.batch
+                    && root.aiSheet.mode === "result"
+                    && root.aiSheet.batch.settled !== true) {
                 return
             }
             const generation = root.aiSheet.generation || 0
