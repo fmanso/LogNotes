@@ -2,8 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Dialogs
-import QtWebEngine
-import QtWebChannel
 import com.lognotes.app 1.0
 
 ApplicationWindow {

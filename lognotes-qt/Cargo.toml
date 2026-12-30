@@ -12,7 +12,9 @@ workspace = true
 chrono = "0.4"
 cxx = "1"
 cxx-qt = "0.10"
-cxx-qt-lib = { version = "0.10", features = ["full"] }
+# Only the Qt types the bridge uses. "full" also pulled serde/url/uuid/time/rgb/http/chrono/
+# bytes/image conversions nothing here calls, and every agent paid to compile them.
+cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
 fs2 = "0.4"
 lognotes-core = { path = "../lognotes-core" }
 # Draws ```mermaid fences to SVG on the worker thread. Default features off: the CLI and the PNG
@@ -26,5 +28,10 @@ serde_json = "1"
 cxx-qt-build = "0.10"
 
 [features]
+default = ["board"]
+# The Excalidraw board: Qt WebEngine + WebChannel. On for the shipped app. A development build
+# without it (--no-default-features) links no WebEngine and boards do not open, which makes the
+# inner loop on everything else cheaper; never ship that build.
+board = []
 # Development-only: lets tests press real keys and grab the window. Off for the shipped app.
 driver = ["lognotes-core/driver"]

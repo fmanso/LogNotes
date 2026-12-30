@@ -28,6 +28,7 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, Q
 
 /// The QML entry point inside the compiled resource bundle.
 const MAIN_QML: &str = "qrc:/qt/qml/com/lognotes/app/qml/main.qml";
+#[cfg(feature = "board")]
 unsafe extern "C" {
     fn lognotes_webengine_init();
 }
@@ -37,7 +38,10 @@ fn main() {
     QQuickStyle::set_style(&QString::from("Basic"));
 
     // Web Engine must be initialised before the Qt application object exists.
-    unsafe { lognotes_webengine_init() };
+    #[cfg(feature = "board")]
+    unsafe {
+        lognotes_webengine_init()
+    };
 
     #[cfg(feature = "driver")]
     {
