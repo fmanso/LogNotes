@@ -39,7 +39,7 @@ Item {
         }
     }
 
-    Accessible.role: Accessible.Switch
+    Accessible.role: Accessible.CheckBox
     Accessible.checkable: true
     Accessible.checked: control.remote
     Accessible.name: control.planned

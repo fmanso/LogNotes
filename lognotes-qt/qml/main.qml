@@ -2230,9 +2230,6 @@ ApplicationWindow {
         root.linkTotal = 0
         root.linkSelected = -1
         root.linkIgnoreClose = false
-        if (linkMenu.opened) {
-            linkMenu.close()
-        }
     }
 
     // Core has answered a completion query: paint exactly the names it returned, and only while
