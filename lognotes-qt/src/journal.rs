@@ -5,7 +5,7 @@
 //! rows back onto the GUI thread before touching the model. Nothing here holds a `Connection`, so the
 //! view cannot reach the database even by accident.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -29,6 +29,7 @@ use crate::ai;
 use crate::diagram::{Diagrams, Drawn};
 use crate::images::{ImageCache, Picture, pictures_json};
 use crate::theme::{self, ResolvedTheme};
+use lognotes_core::ai::weekly_review;
 use qobject::{Journal, QHash_i32_QByteArray, Role};
 
 /// Where the database lives, set by `main` before the window loads.
@@ -458,6 +459,43 @@ pub mod qobject {
         /// Copy the standup draft from a written `[ai] Day close` root block.
         #[qinvokable]
         fn day_close_copy_standup_root(self: Pin<&mut Self>, block_id: i64);
+
+        /// Open the Weekly review sheet for the selected week (manual entry point).
+        #[qinvokable]
+        fn weekly_review(self: Pin<&mut Self>);
+
+        /// Re-assemble the Weekly review confirm scope for the chosen week.
+        #[qinvokable]
+        fn weekly_select_week(self: Pin<&mut Self>, generation: u64, choice: &QString);
+
+        /// Send the selected week scope from the Weekly review confirm state.
+        #[qinvokable]
+        fn weekly_send(self: Pin<&mut Self>, generation: u64);
+
+        /// Accept the checked Weekly review lines, optionally including the current manager draft.
+        #[qinvokable]
+        fn weekly_accept(
+            self: Pin<&mut Self>,
+            generation: u64,
+            accepted: &QString,
+            include_draft: bool,
+        );
+
+        /// Start the manager-update draft call (with its own confirm when enabled).
+        #[qinvokable]
+        fn weekly_draft_start(self: Pin<&mut Self>, generation: u64, accepted: &QString);
+
+        /// Continue the draft confirm sheet into the second provider request.
+        #[qinvokable]
+        fn weekly_draft_send(self: Pin<&mut Self>, generation: u64);
+
+        /// Back out of the draft confirm to the review result without closing the sheet.
+        #[qinvokable]
+        fn weekly_draft_cancel(self: Pin<&mut Self>, generation: u64);
+
+        /// Mark the current manager draft stale after any checked-line change.
+        #[qinvokable]
+        fn weekly_draft_selection_changed(self: Pin<&mut Self>, generation: u64);
 
         /// Show the journal column again.
         #[qinvokable]
@@ -1127,7 +1165,7 @@ pub(crate) enum Job {
     DayCloseFinish {
         token: u64,
         generation: u64,
-        call: DayCloseCall,
+        call: ProviderCall,
         queue: CxxQtThread<Journal>,
     },
     DayCloseAccept {
@@ -1147,10 +1185,61 @@ pub(crate) enum Job {
     DayCloseCancel {
         generation: u64,
     },
+    WeeklyStart {
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklySelectWeek {
+        generation: u64,
+        choice: String,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklySend {
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyFinish {
+        token: u64,
+        generation: u64,
+        call: ProviderCall,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyAccept {
+        generation: u64,
+        accepted: String,
+        include_draft: bool,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyDraftStart {
+        generation: u64,
+        accepted: String,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyDraftSend {
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyDraftCancel {
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyDraftSelectionChanged {
+        generation: u64,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyDraftFinish {
+        call_id: u64,
+        generation: u64,
+        call: ProviderCall,
+        queue: CxxQtThread<Journal>,
+    },
+    WeeklyCancel {
+        generation: u64,
+    },
 }
 
-/// What the provider thread sends back for a Day close request.
-enum DayCloseCall {
+/// What a provider thread sends back for a Day close or Weekly review request.
+enum ProviderCall {
     Ok(String),
     Fetch { sentence: String, raw: String },
 }
@@ -2113,6 +2202,9 @@ impl qobject::Journal {
         if feature.as_deref() == Some("day_close") {
             self.send(Job::DayCloseCancel { generation });
         }
+        if feature.as_deref() == Some("weekly_review") {
+            self.send(Job::WeeklyCancel { generation });
+        }
         self.as_mut().rust_mut().ai_sheet_generation = 0;
         self.as_mut()
             .set_ai_sheet(QString::from(ai::sheet_closed().as_str()));
@@ -2251,6 +2343,87 @@ impl qobject::Journal {
     fn day_close_copy_standup_root(mut self: Pin<&mut Self>, block_id: i64) {
         let queue = self.as_mut().qt_thread();
         self.send(Job::DayCloseCopyRoot { block_id, queue });
+    }
+
+    fn weekly_review(mut self: Pin<&mut Self>) {
+        let generation = self.rust().ai_sheet_generation.wrapping_add(1);
+        self.as_mut().rust_mut().ai_sheet_generation = generation;
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklyStart { generation, queue });
+    }
+
+    fn weekly_select_week(mut self: Pin<&mut Self>, generation: u64, choice: &QString) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklySelectWeek {
+            generation,
+            choice: choice.to_string(),
+            queue,
+        });
+    }
+
+    fn weekly_send(mut self: Pin<&mut Self>, generation: u64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklySend { generation, queue });
+    }
+
+    fn weekly_accept(
+        mut self: Pin<&mut Self>,
+        generation: u64,
+        accepted: &QString,
+        include_draft: bool,
+    ) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklyAccept {
+            generation,
+            accepted: accepted.to_string(),
+            include_draft,
+            queue,
+        });
+    }
+
+    fn weekly_draft_start(mut self: Pin<&mut Self>, generation: u64, accepted: &QString) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklyDraftStart {
+            generation,
+            accepted: accepted.to_string(),
+            queue,
+        });
+    }
+
+    fn weekly_draft_send(mut self: Pin<&mut Self>, generation: u64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklyDraftSend { generation, queue });
+    }
+
+    fn weekly_draft_cancel(mut self: Pin<&mut Self>, generation: u64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklyDraftCancel { generation, queue });
+    }
+
+    fn weekly_draft_selection_changed(mut self: Pin<&mut Self>, generation: u64) {
+        if self.rust().ai_sheet_generation != generation {
+            return;
+        }
+        let queue = self.as_mut().qt_thread();
+        self.send(Job::WeeklyDraftSelectionChanged { generation, queue });
     }
 
     fn show_journal(mut self: Pin<&mut Self>) {
@@ -3336,8 +3509,8 @@ fn spawn_day_close_provider(
     let queue = queue.clone();
     std::thread::spawn(move || {
         let call = match lognotes_core::ai::complete(&config, &request) {
-            Ok(reply) => DayCloseCall::Ok(reply),
-            Err(error) => DayCloseCall::Fetch {
+            Ok(reply) => ProviderCall::Ok(reply),
+            Err(error) => ProviderCall::Fetch {
                 sentence: error.note(),
                 raw: error.raw().to_string(),
             },
@@ -3721,7 +3894,7 @@ fn finish_day_close(
     worker: &mut DayCloseWorker,
     token: u64,
     generation: u64,
-    call: DayCloseCall,
+    call: ProviderCall,
     queue: &CxxQtThread<Journal>,
 ) {
     let Some(mut run) = worker.runs.remove(&token) else {
@@ -3746,7 +3919,7 @@ fn finish_day_close(
         }
     }
     match call {
-        DayCloseCall::Ok(reply) => {
+        ProviderCall::Ok(reply) => {
             match lognotes_core::ai::day_close::validate_reply(&reply, &scope, &run.settings) {
                 Err(error) => {
                     let raw = truncate_raw(&reply);
@@ -3904,7 +4077,7 @@ fn finish_day_close(
                 }
             }
         }
-        DayCloseCall::Fetch { sentence, raw } => {
+        ProviderCall::Fetch { sentence, raw } => {
             let _ = log_day_close_row(
                 store,
                 &date,
@@ -3942,6 +4115,1428 @@ fn finish_day_close(
     }
 }
 
+#[derive(Default)]
+struct WeeklyWorker {
+    next_token: u64,
+    runs: HashMap<u64, WeeklyRun>,
+    active: Option<u64>,
+}
+
+impl WeeklyWorker {
+    fn token(&mut self) -> u64 {
+        self.next_token = self.next_token.wrapping_add(1).max(1);
+        self.next_token
+    }
+
+    fn can_start_manual(&self) -> bool {
+        self.active.is_none()
+    }
+}
+
+struct WeeklyDraftState {
+    text: String,
+    stale: bool,
+}
+
+struct WeeklyRun {
+    token: u64,
+    generation: u64,
+    kind: &'static str,
+    week: weekly_review::WeekRange,
+    week_choice: String,
+    scheduled: bool,
+    sent: bool,
+    scope: Option<weekly_review::WeeklyScope>,
+    settings: weekly_review::WeeklyReviewSettings,
+    proposal: Option<weekly_review::WeeklyProposal>,
+    run_id: Option<i64>,
+    pending_id: Option<i64>,
+    old_root: Option<i64>,
+    warning: Option<weekly_review::WeeklyReplaceWarning>,
+    sentence: String,
+    partial_notice: String,
+    partial_always: bool,
+    draft: Option<WeeklyDraftState>,
+    draft_error: Option<(String, String)>,
+    draft_revision: u64,
+    draft_selection: Option<BTreeSet<usize>>,
+    draft_call: Option<u64>,
+    host: String,
+    model: String,
+}
+
+impl WeeklyRun {
+    fn draft_view(&self) -> Option<ai::WeeklyDraftView> {
+        if let Some((sentence, raw)) = &self.draft_error {
+            return Some(ai::WeeklyDraftView {
+                text: self
+                    .draft
+                    .as_ref()
+                    .map(|draft| draft.text.clone())
+                    .unwrap_or_default(),
+                stale: self.draft.as_ref().is_some_and(|draft| draft.stale),
+                error: sentence.clone(),
+                raw: raw.clone(),
+                revision: self.draft_revision,
+            });
+        }
+        self.draft.as_ref().map(|draft| ai::WeeklyDraftView {
+            text: draft.text.clone(),
+            stale: draft.stale,
+            error: String::new(),
+            raw: String::new(),
+            revision: self.draft_revision,
+        })
+    }
+
+    fn sheet(
+        &self,
+        mode: &str,
+        confirm_line: &str,
+        error: &str,
+        raw: &str,
+        hint: bool,
+        confirm_send_label: &str,
+        confirm_back: bool,
+    ) -> String {
+        let lines = self
+            .proposal
+            .as_ref()
+            .map(|proposal| proposal.sheet_lines())
+            .unwrap_or_default();
+        let truncated = self
+            .proposal
+            .as_ref()
+            .map(|proposal| proposal.truncated_input)
+            .unwrap_or_default();
+        let dropped = self
+            .proposal
+            .as_ref()
+            .map(|proposal| proposal.dropped)
+            .unwrap_or(0);
+        let capped = self
+            .proposal
+            .as_ref()
+            .map(|proposal| proposal.capped_output)
+            .unwrap_or(0);
+        let sentence = if mode == "result" {
+            self.sentence.as_str()
+        } else {
+            ""
+        };
+        ai::WeeklySheetView {
+            kind: self.kind,
+            generation: self.generation,
+            mode,
+            week: &self.week.label,
+            week_choice: &self.week_choice,
+            sentence,
+            confirm_line,
+            confirm_send_label,
+            confirm_back,
+            error,
+            raw,
+            hint,
+            week_switch: false,
+            lines: &lines,
+            dropped,
+            capped_output: capped,
+            truncated_input: truncated,
+            warning: self.warning,
+            partial_notice: &self.partial_notice,
+            partial_always: self.partial_always,
+            draft: self.draft_view(),
+            pending_id: self.pending_id,
+            pending_meta: None,
+            host: &self.host,
+            model: &self.model,
+        }
+        .to_json()
+    }
+}
+
+fn weekly_hint_sheet(
+    generation: u64,
+    week: &str,
+    week_choice: &str,
+    sentence: &str,
+    host: &str,
+    model: &str,
+    week_switch: bool,
+) -> String {
+    let lines: &[weekly_review::WeeklySheetLine] = &[];
+    ai::WeeklySheetView {
+        kind: "",
+        generation,
+        mode: "error",
+        week,
+        week_choice,
+        sentence: "",
+        confirm_line: "",
+        confirm_send_label: "",
+        confirm_back: false,
+        error: sentence,
+        raw: "",
+        hint: true,
+        week_switch,
+        lines,
+        dropped: 0,
+        capped_output: 0,
+        truncated_input: Default::default(),
+        warning: None,
+        partial_notice: "",
+        partial_always: false,
+        draft: None,
+        pending_id: None,
+        pending_meta: None,
+        host,
+        model,
+    }
+    .to_json()
+}
+
+fn log_weekly_row(
+    store: &mut Store,
+    week: &str,
+    outcome: lognotes_core::RunOutcome,
+    billed: bool,
+    sentence: &str,
+    source_hash: Option<&str>,
+    dropped: usize,
+    capped_output: usize,
+    truncated: lognotes_core::ai::TruncatedInput,
+) -> lognotes_core::Result<i64> {
+    store.record_ai_run(&lognotes_core::NewRunLog {
+        feature: weekly_review::FEATURE_ID,
+        period: week,
+        schedule_period: Some(week),
+        subject_id: None,
+        started_at: None,
+        outcome,
+        billed,
+        sentence,
+        dropped,
+        capped_output,
+        truncated_input_blocks: truncated.blocks,
+        truncated_input_days: truncated.days,
+        source_hash,
+        output_hash: None,
+    })
+}
+
+fn weekly_provider_config(store: &Store) -> Result<lognotes_core::Config, String> {
+    let Some(path) = ai::config_path() else {
+        return Err("no data folder is configured".to_string());
+    };
+    let config = lognotes_core::Config::load(&path).map_err(|error| error.to_string())?;
+    let feature_settings = lognotes_core::ai::feature_by_id(weekly_review::FEATURE_ID)
+        .and_then(|feature| lognotes_core::ai::settings::load_feature(store, &feature).ok());
+    Ok(config
+        .with_model(
+            feature_settings
+                .as_ref()
+                .map(|settings| settings.model.as_str()),
+        )
+        .with_feature_session(
+            feature_settings
+                .as_ref()
+                .map(|settings| settings.session_id.as_str()),
+        ))
+}
+
+fn spawn_weekly_provider(
+    store: &Store,
+    run: &WeeklyRun,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+    show_busy: bool,
+) -> bool {
+    let token = run.token;
+    let generation = run.generation;
+    let Some(scope) = run.scope.as_ref() else {
+        return false;
+    };
+    let config = match weekly_provider_config(store) {
+        Ok(config) => config,
+        Err(message) => {
+            if show_busy {
+                queue_sheet(
+                    queue,
+                    run.sheet("error", "", &message, "", false, "", false),
+                );
+            }
+            return false;
+        }
+    };
+    if show_busy {
+        queue_sheet(queue, run.sheet("busy", "", "", "", false, "", false));
+    }
+    let language = lognotes_core::ai::settings::load(store)
+        .map(|settings| settings.language)
+        .unwrap_or(lognotes_core::ai::Language::Auto);
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let Some(request) = lognotes_core::ai::feature_request(
+        weekly_review::FEATURE_ID,
+        &config,
+        language,
+        &today,
+        &scope.scope_text(),
+    ) else {
+        return false;
+    };
+    let tx = tx.clone();
+    let queue = queue.clone();
+    std::thread::spawn(move || {
+        let call = match lognotes_core::ai::complete(&config, &request) {
+            Ok(reply) => ProviderCall::Ok(reply),
+            Err(error) => ProviderCall::Fetch {
+                sentence: error.note(),
+                raw: error.raw().to_string(),
+            },
+        };
+        let _ = tx.send(Job::WeeklyFinish {
+            token,
+            generation,
+            call,
+            queue,
+        });
+    });
+    true
+}
+
+fn start_weekly_manual(
+    store: &mut Store,
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+) {
+    let Some(feature) = lognotes_core::ai::feature_by_id(weekly_review::FEATURE_ID) else {
+        return;
+    };
+    if !lognotes_core::ai::settings::feature_active(store, &feature).unwrap_or(false) {
+        return;
+    }
+    let settings = weekly_review::WeeklyReviewSettings::from_store(store).unwrap_or_default();
+    let confirm_on = lognotes_core::ai::settings::read_bool(
+        store,
+        lognotes_core::ai::settings::CONFIRM_KEY,
+        true,
+    )
+    .unwrap_or(true);
+    let today = chrono::Local::now().date_naive();
+    let (week, week_choice) = if confirm_on {
+        let week = weekly_review::default_manual_week(store, today, settings.week)
+            .unwrap_or_else(|_| weekly_review::week_for_setting(today, settings.week));
+        let setting_week = weekly_review::week_for_setting(today, settings.week);
+        let choice = if week.label == setting_week.label {
+            settings.week.as_str()
+        } else {
+            weekly_review::WeekSetting::LastComplete.as_str()
+        };
+        (week, choice.to_string())
+    } else {
+        (
+            weekly_review::week_for_setting(today, settings.week),
+            settings.week.as_str().to_string(),
+        )
+    };
+    let (host, model) = ai::feature_destination(store, weekly_review::FEATURE_ID);
+    let roots = weekly_review::week_roots(store, &week.label).unwrap_or_default();
+    if roots.len() > 1 {
+        let sentence = weekly_review::duplicate_roots_sentence(&week.label);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Refused,
+            false,
+            &sentence,
+            None,
+            0,
+            0,
+            Default::default(),
+        );
+        let sheet = weekly_hint_sheet(
+            generation,
+            &week.label,
+            &week_choice,
+            &sentence,
+            &host,
+            &model,
+            false,
+        );
+        queue_sheet(queue, sheet);
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    let assembly = match weekly_review::WeeklyScope::assemble(store, &week, today, &settings) {
+        Ok(assembly) => assembly,
+        Err(error) => {
+            let message = error.to_string();
+            let sheet = weekly_hint_sheet(
+                generation,
+                &week.label,
+                &week_choice,
+                &message,
+                &host,
+                &model,
+                false,
+            );
+            queue_sheet(queue, sheet);
+            return;
+        }
+    };
+    let scope = match assembly {
+        weekly_review::WeeklyAssembly::OverBudget(stop) => {
+            let _ = log_weekly_row(
+                store,
+                &week.label,
+                lognotes_core::RunOutcome::Refused,
+                false,
+                &stop.sentence,
+                Some(&stop.source_hash),
+                0,
+                0,
+                Default::default(),
+            );
+            let sheet = weekly_hint_sheet(
+                generation,
+                &week.label,
+                &week_choice,
+                &stop.sentence,
+                &host,
+                &model,
+                false,
+            );
+            queue_sheet(queue, sheet);
+            queue_store_state(queue, ai::store_state(store));
+            return;
+        }
+        weekly_review::WeeklyAssembly::Ready(scope) => scope,
+    };
+    if scope.is_empty() {
+        let sentence = weekly_review::empty_local_sentence(&week.label);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Empty,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+            Default::default(),
+        );
+        let run = WeeklyRun {
+            token: 0,
+            generation,
+            kind: "",
+            week,
+            week_choice,
+            scheduled: false,
+            sent: false,
+            scope: None,
+            settings,
+            proposal: None,
+            run_id: None,
+            pending_id: None,
+            old_root: None,
+            warning: None,
+            sentence,
+            partial_notice: String::new(),
+            partial_always: false,
+            draft: None,
+            draft_error: None,
+            draft_revision: 0,
+            draft_selection: None,
+            draft_call: None,
+            host,
+            model,
+        };
+        queue_sheet(queue, run.sheet("result", "", "", "", false, "", false));
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    let token = worker.token();
+    let run = WeeklyRun {
+        token,
+        generation,
+        kind: "",
+        week,
+        week_choice,
+        scheduled: false,
+        sent: false,
+        scope: Some(scope),
+        settings,
+        proposal: None,
+        run_id: None,
+        pending_id: None,
+        old_root: roots.first().copied(),
+        warning: None,
+        sentence: String::new(),
+        partial_notice: String::new(),
+        partial_always: false,
+        draft: None,
+        draft_error: None,
+        draft_revision: 0,
+        draft_selection: None,
+        draft_call: None,
+        host,
+        model,
+    };
+    let confirm_line = if confirm_on {
+        run.scope
+            .as_ref()
+            .map(|scope| scope.confirm_line(&run.host, &run.model))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    worker.runs.insert(token, run);
+    worker.active = Some(token);
+    if confirm_on {
+        if let Some(run) = worker.runs.get(&token) {
+            queue_sheet(
+                queue,
+                run.sheet("confirm", &confirm_line, "", "", false, "Send", false),
+            );
+        }
+    } else if let Some(run) = worker.runs.get_mut(&token) {
+        run.sent = true;
+    }
+    if !confirm_on {
+        let spawned = worker
+            .runs
+            .get(&token)
+            .is_some_and(|run| spawn_weekly_provider(store, run, queue, tx, true));
+        if !spawned {
+            worker.runs.remove(&token);
+            worker.active = None;
+        }
+    }
+}
+
+fn spawn_weekly_draft(
+    store: &Store,
+    run: &mut WeeklyRun,
+    call_id: u64,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+) -> bool {
+    let Some(selection) = run.draft_selection.clone() else {
+        return false;
+    };
+    let Some(proposal) = run.proposal.as_ref() else {
+        return false;
+    };
+    let lines = weekly_review::draft_lines_from_selection(proposal, &selection);
+    let config = match weekly_provider_config(store) {
+        Ok(config) => config,
+        Err(message) => {
+            run.draft_call = None;
+            run.draft_error = Some((message, String::new()));
+            run.draft_revision = run.draft_revision.wrapping_add(1);
+            queue_sheet(queue, run.sheet("result", "", "", "", false, "", false));
+            return true;
+        }
+    };
+    let language = lognotes_core::ai::settings::load(store)
+        .map(|settings| settings.language)
+        .unwrap_or(lognotes_core::ai::Language::Auto);
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let request = weekly_review::draft_request(
+        language,
+        &run.week.label,
+        run.settings.draft_tone,
+        &lines,
+        &today,
+    );
+    let generation = run.generation;
+    run.draft_call = Some(call_id);
+    queue_sheet(queue, run.sheet("draft_busy", "", "", "", false, "", false));
+    let tx = tx.clone();
+    let queue = queue.clone();
+    std::thread::spawn(move || {
+        let call = match lognotes_core::ai::complete(&config, &request) {
+            Ok(reply) => ProviderCall::Ok(reply),
+            Err(error) => ProviderCall::Fetch {
+                sentence: error.note(),
+                raw: error.raw().to_string(),
+            },
+        };
+        let _ = tx.send(Job::WeeklyDraftFinish {
+            call_id,
+            generation,
+            call,
+            queue,
+        });
+    });
+    true
+}
+
+fn finish_weekly_draft(
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    call_id: u64,
+    call: ProviderCall,
+    queue: &CxxQtThread<Journal>,
+) {
+    let Some(active) = worker.active else {
+        return;
+    };
+    let Some(run) = worker.runs.get_mut(&active) else {
+        return;
+    };
+    if run.generation != generation || run.draft_call != Some(call_id) {
+        return;
+    }
+    run.draft_call = None;
+    match call {
+        ProviderCall::Ok(reply) => {
+            let text = reply.trim().to_string();
+            if text.is_empty() {
+                let failure = lognotes_core::ai::FetchError::Malformed {
+                    detail: "the update was empty".to_string(),
+                    raw: truncate_raw(&reply),
+                };
+                run.draft_error = Some((failure.note(), failure.raw().to_string()));
+            } else {
+                run.draft_error = None;
+                run.draft = Some(WeeklyDraftState { text, stale: false });
+            }
+            run.draft_revision = run.draft_revision.wrapping_add(1);
+        }
+        ProviderCall::Fetch { sentence, raw } => {
+            run.draft_error = Some((sentence, raw));
+            run.draft_revision = run.draft_revision.wrapping_add(1);
+        }
+    }
+    queue_sheet(queue, run.sheet("result", "", "", "", false, "", false));
+}
+
+fn finish_weekly(
+    store: &mut Store,
+    worker: &mut WeeklyWorker,
+    token: u64,
+    generation: u64,
+    call: ProviderCall,
+    queue: &CxxQtThread<Journal>,
+) {
+    let Some(mut run) = worker.runs.remove(&token) else {
+        return;
+    };
+    if !run.scheduled && run.generation != generation {
+        worker.runs.insert(token, run);
+        return;
+    }
+    let Some(scope) = run.scope.take() else {
+        return;
+    };
+    let scheduled = run.scheduled;
+    if scheduled {
+        let active =
+            lognotes_core::ai::feature_by_id(weekly_review::FEATURE_ID).is_some_and(|feature| {
+                lognotes_core::ai::settings::feature_active(store, &feature).unwrap_or(false)
+            });
+        if !active {
+            return;
+        }
+    }
+    match call {
+        ProviderCall::Ok(reply) => {
+            match weekly_review::validate_reply(&reply, &scope, &run.settings) {
+                Err(error) => {
+                    let raw = truncate_raw(&reply);
+                    let failure = lognotes_core::ai::FetchError::Malformed {
+                        detail: error.to_string(),
+                        raw: raw.clone(),
+                    };
+                    let sentence = failure.note();
+                    let _ = log_weekly_row(
+                        store,
+                        &run.week.label,
+                        lognotes_core::RunOutcome::Failure,
+                        true,
+                        &sentence,
+                        Some(&scope.source_hash),
+                        0,
+                        0,
+                        Default::default(),
+                    );
+                    if !scheduled {
+                        queue_sheet(
+                            queue,
+                            run.sheet("error", "", &sentence, &raw, false, "", false),
+                        );
+                        worker.active = None;
+                    }
+                    queue_store_state(queue, ai::store_state(store));
+                }
+                Ok(proposal) => {
+                    if proposal.is_empty() {
+                        let sentence = weekly_review::empty_billed_sentence(&run.week.label);
+                        let _ = log_weekly_row(
+                            store,
+                            &run.week.label,
+                            lognotes_core::RunOutcome::Empty,
+                            true,
+                            &sentence,
+                            Some(&scope.source_hash),
+                            proposal.dropped,
+                            proposal.capped_output,
+                            proposal.truncated_input,
+                        );
+                        if !scheduled {
+                            run.proposal = Some(proposal);
+                            run.sentence = sentence;
+                            run.partial_notice = scope.partial_notice();
+                            run.partial_always = scope.partial_always();
+                            queue_sheet(queue, run.sheet("result", "", "", "", false, "", false));
+                            worker.active = None;
+                        }
+                        queue_store_state(queue, ai::store_state(store));
+                        return;
+                    }
+                    let sheet_sentence = scope.success_sentence();
+                    let log_sentence = scope.run_log_sentence();
+                    let run_id = match log_weekly_row(
+                        store,
+                        &run.week.label,
+                        lognotes_core::RunOutcome::Success,
+                        true,
+                        &log_sentence,
+                        Some(&scope.source_hash),
+                        proposal.dropped,
+                        proposal.capped_output,
+                        proposal.truncated_input,
+                    ) {
+                        Ok(id) => id,
+                        Err(_) => return,
+                    };
+                    if scheduled {
+                        let partial_notice = scope.partial_notice();
+                        let partial_always = scope.partial_always();
+                        let payload = proposal.pending_payload(
+                            &run.week.label,
+                            &sheet_sentence,
+                            &partial_notice,
+                            partial_always,
+                        );
+                        let created_at = ai::now_utc_string();
+                        let _ = store.create_ai_pending_run(&lognotes_core::NewPendingRun {
+                            run_id,
+                            feature: weekly_review::FEATURE_ID,
+                            period: &run.week.label,
+                            subject_id: None,
+                            payload: &payload,
+                            created_at: Some(&created_at),
+                            expires_at: None,
+                        });
+                        queue_store_state(queue, ai::store_state(store));
+                        return;
+                    }
+                    let roots =
+                        weekly_review::week_roots(store, &run.week.label).unwrap_or_default();
+                    let old_root = if roots.len() == 1 {
+                        roots.first().copied()
+                    } else {
+                        run.old_root
+                    };
+                    let warning = old_root.and_then(|root_id| {
+                        weekly_review::replacement_warning(store, &run.week.label, root_id)
+                            .ok()
+                            .flatten()
+                    });
+                    run.proposal = Some(proposal);
+                    run.run_id = Some(run_id);
+                    run.old_root = old_root;
+                    run.warning = warning;
+                    run.sentence = sheet_sentence;
+                    run.partial_notice = scope.partial_notice();
+                    run.partial_always = scope.partial_always();
+                    worker.runs.insert(token, run);
+                    worker.active = Some(token);
+                    if let Some(run) = worker.runs.get(&token) {
+                        queue_sheet(queue, run.sheet("result", "", "", "", false, "", false));
+                    }
+                    queue_store_state(queue, ai::store_state(store));
+                }
+            }
+        }
+        ProviderCall::Fetch { sentence, raw } => {
+            let _ = log_weekly_row(
+                store,
+                &run.week.label,
+                lognotes_core::RunOutcome::Failure,
+                true,
+                &sentence,
+                Some(&scope.source_hash),
+                0,
+                0,
+                Default::default(),
+            );
+            if !scheduled {
+                queue_sheet(
+                    queue,
+                    run.sheet("error", "", &sentence, &raw, false, "", false),
+                );
+                worker.active = None;
+            }
+            queue_store_state(queue, ai::store_state(store));
+        }
+    }
+}
+
+fn sweep_scheduled_weekly(
+    store: &mut Store,
+    worker: &mut WeeklyWorker,
+    tx: &Sender<Job>,
+    queue: &CxxQtThread<Journal>,
+) -> bool {
+    let Some(feature) = lognotes_core::ai::feature_by_id(weekly_review::FEATURE_ID) else {
+        return false;
+    };
+    if !lognotes_core::ai::settings::feature_active(store, &feature).unwrap_or(false) {
+        return false;
+    }
+    let loaded = lognotes_core::ai::settings::load(store)
+        .unwrap_or_else(|_| lognotes_core::ai::settings::defaults());
+    let Some(feature_settings) = loaded.features.get(weekly_review::FEATURE_ID) else {
+        return false;
+    };
+    let Some(schedule) = feature_settings.schedule.clone() else {
+        return false;
+    };
+    if schedule.mode != lognotes_core::ai::ScheduleMode::Weekly {
+        return false;
+    }
+    if ai::provider_view().status != "valid" {
+        return false;
+    }
+    let local_now = chrono::Local::now().naive_local();
+    let Some(slot_date) = schedule.latest_slot_date(local_now) else {
+        return false;
+    };
+    let week = weekly_review::WeekRange::from_date(slot_date);
+    if worker
+        .runs
+        .values()
+        .any(|run| run.week.label == week.label && run.proposal.is_none())
+    {
+        return false;
+    }
+    let rows = store.ai_run_log().unwrap_or_default();
+    let now_utc = chrono::Local::now().with_timezone(&chrono::Utc);
+    let now_text = ai::now_utc_string();
+    let live_pending = store
+        .ai_pending_runs_unexpired(&now_text)
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| {
+            pending.feature == weekly_review::FEATURE_ID
+                && pending.period == week.label
+                && pending.subject_id.is_none()
+        });
+    let probe = lognotes_core::ai::schedule::due(&lognotes_core::ai::DueContext {
+        feature_id: weekly_review::FEATURE_ID,
+        cadence: lognotes_core::ai::Cadence::Weekly,
+        schedule: &schedule,
+        local_now,
+        utc_now: now_utc,
+        subject_id: None,
+        rows: &rows,
+        current_source_hash: None,
+        live_pending_for_slot: live_pending,
+    });
+    if !probe.due {
+        return false;
+    }
+    let (host, model) = ai::feature_destination(store, weekly_review::FEATURE_ID);
+    let settings = weekly_review::WeeklyReviewSettings::from_store(store).unwrap_or_default();
+    let today = local_now.date();
+    let assembly = match weekly_review::WeeklyScope::assemble(store, &week, today, &settings) {
+        Ok(assembly) => assembly,
+        Err(_) => return false,
+    };
+    let scope = match assembly {
+        weekly_review::WeeklyAssembly::OverBudget(stop) => {
+            let _ = log_weekly_row(
+                store,
+                &week.label,
+                lognotes_core::RunOutcome::Refused,
+                false,
+                &stop.sentence,
+                Some(&stop.source_hash),
+                0,
+                0,
+                Default::default(),
+            );
+            queue_store_state(queue, ai::store_state(store));
+            return true;
+        }
+        weekly_review::WeeklyAssembly::Ready(scope) => scope,
+    };
+    let decision = lognotes_core::ai::schedule::due(&lognotes_core::ai::DueContext {
+        feature_id: weekly_review::FEATURE_ID,
+        cadence: lognotes_core::ai::Cadence::Weekly,
+        schedule: &schedule,
+        local_now,
+        utc_now: chrono::Local::now().with_timezone(&chrono::Utc),
+        subject_id: None,
+        rows: &rows,
+        current_source_hash: Some(&scope.source_hash),
+        live_pending_for_slot: live_pending,
+    });
+    if !decision.due {
+        return false;
+    }
+    let roots = weekly_review::week_roots(store, &week.label).unwrap_or_default();
+    if roots.len() > 1 {
+        let sentence = weekly_review::duplicate_roots_sentence(&week.label);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Refused,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+            Default::default(),
+        );
+        queue_store_state(queue, ai::store_state(store));
+        return true;
+    }
+    if scope.is_empty() {
+        let sentence = weekly_review::empty_local_sentence(&week.label);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Empty,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+            Default::default(),
+        );
+        queue_store_state(queue, ai::store_state(store));
+        return true;
+    }
+    let token = worker.token();
+    let run = WeeklyRun {
+        token,
+        generation: 0,
+        kind: "",
+        week,
+        week_choice: String::new(),
+        scheduled: true,
+        sent: true,
+        scope: Some(scope),
+        settings,
+        proposal: None,
+        run_id: None,
+        pending_id: None,
+        old_root: roots.first().copied(),
+        warning: None,
+        sentence: String::new(),
+        partial_notice: String::new(),
+        partial_always: false,
+        draft: None,
+        draft_error: None,
+        draft_revision: 0,
+        draft_selection: None,
+        draft_call: None,
+        host,
+        model,
+    };
+    worker.runs.insert(token, run);
+    let spawned = worker
+        .runs
+        .get(&token)
+        .is_some_and(|run| spawn_weekly_provider(store, run, queue, tx, false));
+    if !spawned {
+        worker.runs.remove(&token);
+    }
+    spawned
+}
+
+enum WeeklyAcceptResult {
+    Written { data: String, closed: String },
+    Done,
+}
+
+fn weekly_accept_core(
+    store: &mut Store,
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    accepted: &str,
+    include_draft: bool,
+    queue: &CxxQtThread<Journal>,
+) -> WeeklyAcceptResult {
+    let Some(active) = worker.active else {
+        return WeeklyAcceptResult::Done;
+    };
+    let Some(run) = worker.runs.get(&active) else {
+        return WeeklyAcceptResult::Done;
+    };
+    if run.generation != generation {
+        return WeeklyAcceptResult::Done;
+    }
+    let Some(proposal) = run.proposal.clone() else {
+        return WeeklyAcceptResult::Done;
+    };
+    let accepted_set: BTreeSet<usize> = parse_accepted_indices(accepted).into_iter().collect();
+    if accepted_set.is_empty() {
+        return WeeklyAcceptResult::Done;
+    }
+    let week_label = run.week.label.clone();
+    let host = run.host.clone();
+    let model = run.model.clone();
+    let pending_id = run.pending_id;
+    let run_id = run.run_id;
+    let source_hash = run.scope.as_ref().map(|scope| scope.source_hash.clone());
+    let draft_text = if include_draft {
+        run.draft
+            .as_ref()
+            .filter(|draft| !draft.stale)
+            .map(|draft| draft.text.clone())
+    } else {
+        None
+    };
+    let roots = weekly_review::week_roots(store, &week_label).unwrap_or_default();
+    if roots.len() > 1 {
+        let sentence = weekly_review::duplicate_roots_sentence(&week_label);
+        let _ = log_weekly_row(
+            store,
+            &week_label,
+            lognotes_core::RunOutcome::Refused,
+            false,
+            &sentence,
+            source_hash.as_deref(),
+            0,
+            0,
+            Default::default(),
+        );
+        let sheet = weekly_hint_sheet(generation, &week_label, "", &sentence, &host, &model, false);
+        queue_sheet(queue, sheet);
+        queue_store_state(queue, ai::store_state(store));
+        return WeeklyAcceptResult::Done;
+    }
+    let old_root = roots.first().copied();
+    let written = match weekly_review::write_review(
+        store,
+        &week_label,
+        old_root,
+        &proposal,
+        &accepted_set,
+        draft_text.as_deref(),
+    ) {
+        Ok(written) => written,
+        Err(_) => return WeeklyAcceptResult::Done,
+    };
+    let complete = proposal.complete_with(accepted_set.len());
+    let accepted_at = ai::now_utc_string();
+    if let Some(pending_id) = pending_id {
+        let _ =
+            store.accept_ai_pending_run(pending_id, &accepted_at, &written.output_hash, complete);
+    } else if let Some(run_id) = run_id {
+        let _ = store.accept_ai_run(run_id, &accepted_at, &written.output_hash, complete);
+    }
+    // A manual acceptance replaces any waiting scheduled sheet for the same week rather than
+    // leaving a second pending copy behind.
+    if let Ok(pending_rows) = store.ai_pending_runs() {
+        for pending in pending_rows {
+            if pending.feature == weekly_review::FEATURE_ID
+                && pending.period == week_label
+                && Some(pending.id) != pending_id
+            {
+                let _ = store.discard_ai_pending_run(pending.id);
+            }
+        }
+    }
+    worker.runs.remove(&active);
+    worker.active = None;
+    let data = ai::store_state(store);
+    let closed = ai::sheet_closed();
+    WeeklyAcceptResult::Written { data, closed }
+}
+
+fn weekly_select_week(
+    store: &mut Store,
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    choice: &str,
+    queue: &CxxQtThread<Journal>,
+) {
+    let Some(active) = worker.active else {
+        return;
+    };
+    let Some(run) = worker.runs.get_mut(&active) else {
+        return;
+    };
+    if run.generation != generation || run.sent || run.proposal.is_some() {
+        return;
+    }
+    let setting = match choice {
+        "current" => weekly_review::WeekSetting::Current,
+        "last_complete" => weekly_review::WeekSetting::LastComplete,
+        _ => return,
+    };
+    let today = chrono::Local::now().date_naive();
+    let week = weekly_review::week_for_setting(today, setting);
+    let host = run.host.clone();
+    let model = run.model.clone();
+    let roots = weekly_review::week_roots(store, &week.label).unwrap_or_default();
+    if roots.len() > 1 {
+        let sentence = weekly_review::duplicate_roots_sentence(&week.label);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Refused,
+            false,
+            &sentence,
+            None,
+            0,
+            0,
+            Default::default(),
+        );
+        run.week = week.clone();
+        run.week_choice = choice.to_string();
+        run.scope = None;
+        run.old_root = roots.first().copied();
+        let sheet = weekly_hint_sheet(
+            generation,
+            &week.label,
+            choice,
+            &sentence,
+            &host,
+            &model,
+            true,
+        );
+        queue_sheet(queue, sheet);
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    let settings = run.settings.clone();
+    let assembly = match weekly_review::WeeklyScope::assemble(store, &week, today, &settings) {
+        Ok(assembly) => assembly,
+        Err(error) => {
+            let message = error.to_string();
+            let _ = log_weekly_row(
+                store,
+                &week.label,
+                lognotes_core::RunOutcome::Refused,
+                false,
+                &message,
+                None,
+                0,
+                0,
+                Default::default(),
+            );
+            run.week = week.clone();
+            run.week_choice = choice.to_string();
+            run.scope = None;
+            run.old_root = roots.first().copied();
+            let sheet = weekly_hint_sheet(
+                generation,
+                &week.label,
+                choice,
+                &message,
+                &host,
+                &model,
+                true,
+            );
+            queue_sheet(queue, sheet);
+            queue_store_state(queue, ai::store_state(store));
+            return;
+        }
+    };
+    let scope = match assembly {
+        weekly_review::WeeklyAssembly::OverBudget(stop) => {
+            let _ = log_weekly_row(
+                store,
+                &week.label,
+                lognotes_core::RunOutcome::Refused,
+                false,
+                &stop.sentence,
+                Some(&stop.source_hash),
+                0,
+                0,
+                Default::default(),
+            );
+            run.week = week.clone();
+            run.week_choice = choice.to_string();
+            run.scope = None;
+            run.old_root = roots.first().copied();
+            let sheet = weekly_hint_sheet(
+                generation,
+                &week.label,
+                choice,
+                &stop.sentence,
+                &host,
+                &model,
+                true,
+            );
+            queue_sheet(queue, sheet);
+            queue_store_state(queue, ai::store_state(store));
+            return;
+        }
+        weekly_review::WeeklyAssembly::Ready(scope) => scope,
+    };
+    if scope.is_empty() {
+        let sentence = weekly_review::empty_local_sentence(&week.label);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Empty,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+            Default::default(),
+        );
+        run.week = week;
+        run.week_choice = choice.to_string();
+        run.scope = Some(scope);
+        run.old_root = roots.first().copied();
+        run.sentence = sentence;
+        run.partial_notice = String::new();
+        run.partial_always = false;
+        run.proposal = None;
+        run.warning = None;
+        let sheet = run.sheet("result", "", "", "", false, "", false);
+        queue_sheet(queue, sheet);
+        worker.runs.remove(&active);
+        worker.active = None;
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    let confirm_line = scope.confirm_line(&host, &model);
+    run.week = week;
+    run.week_choice = choice.to_string();
+    run.scope = Some(scope);
+    run.old_root = roots.first().copied();
+    let sheet = run.sheet("confirm", &confirm_line, "", "", false, "Send", false);
+    queue_sheet(queue, sheet);
+}
+
+fn weekly_send(
+    store: &mut Store,
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+) {
+    let Some(active) = worker.active else {
+        return;
+    };
+    let state = worker.runs.get(&active).and_then(|run| {
+        (run.generation == generation && !run.sent && run.proposal.is_none()).then(|| {
+            (
+                run.week.label.clone(),
+                run.host.clone(),
+                run.model.clone(),
+                run.scope.clone(),
+            )
+        })
+    });
+    let Some((week_label, host, model, scope_opt)) = state else {
+        return;
+    };
+    let roots = weekly_review::week_roots(store, &week_label).unwrap_or_default();
+    if roots.len() > 1 {
+        let sentence = weekly_review::duplicate_roots_sentence(&week_label);
+        let source_hash = scope_opt.as_ref().map(|scope| scope.source_hash.clone());
+        let _ = log_weekly_row(
+            store,
+            &week_label,
+            lognotes_core::RunOutcome::Refused,
+            false,
+            &sentence,
+            source_hash.as_deref(),
+            0,
+            0,
+            Default::default(),
+        );
+        let sheet = weekly_hint_sheet(generation, &week_label, "", &sentence, &host, &model, false);
+        queue_sheet(queue, sheet);
+        worker.runs.remove(&active);
+        worker.active = None;
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    if let Some(run) = worker.runs.get_mut(&active) {
+        run.old_root = roots.first().copied();
+    }
+    let Some(scope) = scope_opt else {
+        return;
+    };
+    if scope.is_empty() {
+        let sentence = weekly_review::empty_local_sentence(&week_label);
+        let _ = log_weekly_row(
+            store,
+            &week_label,
+            lognotes_core::RunOutcome::Empty,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+            Default::default(),
+        );
+        let sheet = if let Some(run) = worker.runs.get_mut(&active) {
+            run.sentence = sentence;
+            run.partial_notice = String::new();
+            run.partial_always = false;
+            run.sheet("result", "", "", "", false, "", false)
+        } else {
+            ai::sheet_closed()
+        };
+        queue_sheet(queue, sheet);
+        worker.runs.remove(&active);
+        worker.active = None;
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
+    if let Some(run) = worker.runs.get_mut(&active) {
+        run.sent = true;
+    }
+    let spawned = worker
+        .runs
+        .get(&active)
+        .is_some_and(|run| spawn_weekly_provider(store, run, queue, tx, true));
+    if !spawned {
+        worker.runs.remove(&active);
+        worker.active = None;
+    }
+}
+
+fn weekly_draft_start(
+    store: &Store,
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    accepted: &str,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+) {
+    let Some(active) = worker.active else {
+        return;
+    };
+    let call_id = worker.token();
+    let Some(run) = worker.runs.get_mut(&active) else {
+        return;
+    };
+    if run.generation != generation || run.proposal.is_none() || run.draft_call.is_some() {
+        return;
+    }
+    let selection: BTreeSet<usize> = parse_accepted_indices(accepted);
+    if selection.is_empty() {
+        return;
+    }
+    run.draft_selection = Some(selection.clone());
+    let confirm_on = lognotes_core::ai::settings::read_bool(
+        store,
+        lognotes_core::ai::settings::CONFIRM_KEY,
+        true,
+    )
+    .unwrap_or(true);
+    if confirm_on {
+        let line = weekly_review::draft_confirm_line(
+            &run.week.label,
+            selection.len(),
+            &run.host,
+            &run.model,
+        );
+        let sheet = run.sheet("draft_confirm", &line, "", "", false, "Send draft", true);
+        queue_sheet(queue, sheet);
+        return;
+    }
+    run.draft_call = Some(call_id);
+    if !spawn_weekly_draft(store, run, call_id, queue, tx) {
+        run.draft_call = None;
+    }
+}
+
+fn weekly_draft_send(
+    store: &Store,
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    queue: &CxxQtThread<Journal>,
+    tx: &Sender<Job>,
+) {
+    let Some(active) = worker.active else {
+        return;
+    };
+    let call_id = worker.token();
+    let Some(run) = worker.runs.get_mut(&active) else {
+        return;
+    };
+    if run.generation != generation
+        || run.proposal.is_none()
+        || run.draft_selection.is_none()
+        || run.draft_call.is_some()
+    {
+        return;
+    }
+    run.draft_call = Some(call_id);
+    if !spawn_weekly_draft(store, run, call_id, queue, tx) {
+        run.draft_call = None;
+    }
+}
+
+fn weekly_draft_cancel(worker: &mut WeeklyWorker, generation: u64, queue: &CxxQtThread<Journal>) {
+    let Some(active) = worker.active else {
+        return;
+    };
+    let Some(run) = worker.runs.get_mut(&active) else {
+        return;
+    };
+    if run.generation != generation || run.draft_call.is_some() {
+        return;
+    }
+    run.draft_selection = None;
+    let sheet = run.sheet("result", "", "", "", false, "", false);
+    queue_sheet(queue, sheet);
+}
+
+fn weekly_draft_selection_changed(
+    worker: &mut WeeklyWorker,
+    generation: u64,
+    queue: &CxxQtThread<Journal>,
+) {
+    let Some(active) = worker.active else {
+        return;
+    };
+    let Some(run) = worker.runs.get_mut(&active) else {
+        return;
+    };
+    if run.generation != generation {
+        return;
+    }
+    if let Some(draft) = run.draft.as_mut()
+        && !draft.stale
+    {
+        draft.stale = true;
+        run.draft_revision = run.draft_revision.wrapping_add(1);
+        let sheet = run.sheet("result", "", "", "", false, "", false);
+        queue_sheet(queue, sheet);
+    }
+}
+
+fn weekly_cancel(worker: &mut WeeklyWorker, generation: u64) {
+    if let Some(active) = worker.active
+        && worker
+            .runs
+            .get(&active)
+            .is_some_and(|run| run.generation == generation)
+    {
+        worker.runs.remove(&active);
+        worker.active = None;
+    }
+}
+
 fn truncate_raw(text: &str) -> String {
     const LIMIT: usize = 8 * 1024;
     if text.len() <= LIMIT {
@@ -3964,6 +5559,7 @@ fn parse_accepted_indices(raw: &str) -> std::collections::BTreeSet<usize> {
 fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
     let mut store: Option<Store> = None;
     let mut day_close = DayCloseWorker::default();
+    let mut weekly = WeeklyWorker::default();
     // Diagrams are drawn and images materialised here, off the GUI thread, remembered by hash.
     let mut diagrams = WorkerArt::default();
     // The latest view the app asked for. An agent write refreshes that view after it lands.
@@ -4033,6 +5629,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                             );
                         }
                         let _ = sweep_scheduled_day_close(&mut opened, &mut day_close, &tx, &queue);
+                        let _ = sweep_scheduled_weekly(&mut opened, &mut weekly, &tx, &queue);
                         let ai_data = ai::store_state(&opened);
                         store = Some(opened);
                         let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
@@ -4517,6 +6114,72 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                         let sheet = ai::pending_sheet(store, id, generation);
                         let pending = store.ai_pending_run(id).ok().flatten();
                         match pending {
+                            Some(pending) if pending.feature == weekly_review::FEATURE_ID => {
+                                if let Some(payload) =
+                                    weekly_review::WeeklyPayload::decode(&pending.payload)
+                                {
+                                    let proposal = payload.proposal();
+                                    let roots = weekly_review::week_roots(store, &payload.week)
+                                        .unwrap_or_default();
+                                    let old_root = if roots.len() == 1 {
+                                        roots.first().copied()
+                                    } else {
+                                        None
+                                    };
+                                    let warning = old_root.and_then(|root_id| {
+                                        weekly_review::replacement_warning(
+                                            store,
+                                            &payload.week,
+                                            root_id,
+                                        )
+                                        .ok()
+                                        .flatten()
+                                    });
+                                    let token = weekly.token();
+                                    let settings =
+                                        weekly_review::WeeklyReviewSettings::from_store(store)
+                                            .unwrap_or_default();
+                                    let (host, model) =
+                                        ai::feature_destination(store, weekly_review::FEATURE_ID);
+                                    weekly.runs.insert(
+                                        token,
+                                        WeeklyRun {
+                                            token,
+                                            generation,
+                                            kind: "pending",
+                                            week: weekly_review::parse_week_label(&payload.week)
+                                                .unwrap_or_else(|| {
+                                                    weekly_review::WeekRange::from_date(
+                                                        chrono::Local::now().date_naive(),
+                                                    )
+                                                }),
+                                            week_choice: String::new(),
+                                            scheduled: true,
+                                            sent: true,
+                                            scope: None,
+                                            settings,
+                                            proposal: Some(proposal),
+                                            run_id: Some(pending.run_id),
+                                            pending_id: Some(pending.id),
+                                            old_root,
+                                            warning,
+                                            sentence: payload.sentence,
+                                            partial_notice: payload.partial_notice,
+                                            partial_always: payload.partial_always,
+                                            draft: None,
+                                            draft_error: None,
+                                            draft_revision: 0,
+                                            draft_selection: None,
+                                            draft_call: None,
+                                            host,
+                                            model,
+                                        },
+                                    );
+                                    weekly.active = Some(token);
+                                } else {
+                                    weekly.active = None;
+                                }
+                            }
                             Some(pending)
                                 if pending.feature == lognotes_core::ai::day_close::FEATURE_ID =>
                             {
@@ -4572,12 +6235,15 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                                         },
                                     );
                                     day_close.active = Some(token);
+                                    weekly.active = None;
                                 } else {
                                     day_close.active = None;
+                                    weekly.active = None;
                                 }
                             }
                             _ => {
                                 day_close.active = None;
+                                weekly.active = None;
                             }
                         }
                         sheet
@@ -4600,6 +6266,15 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                         day_close.runs.remove(&active);
                         day_close.active = None;
                     }
+                    if let Some(active) = weekly.active
+                        && weekly
+                            .runs
+                            .get(&active)
+                            .is_some_and(|run| run.pending_id == Some(id))
+                    {
+                        weekly.runs.remove(&active);
+                        weekly.active = None;
+                    }
                     let data = ai::store_state(store);
                     let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
                         journal.as_mut().apply_ai_store_data(data);
@@ -4611,6 +6286,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                 if let Some(store) = store.as_mut() {
                     let _ = store.expire_ai_pending(&ai::now_utc_string());
                     let _ = sweep_scheduled_day_close(store, &mut day_close, &tx, &queue);
+                    let _ = sweep_scheduled_weekly(store, &mut weekly, &tx, &queue);
                     let data = ai::store_state(store);
                     let _ = queue.queue(move |mut journal: Pin<&mut Journal>| {
                         journal.as_mut().apply_ai_store_data(data);
@@ -4835,6 +6511,103 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                     day_close.runs.remove(&active);
                     day_close.active = None;
                 }
+            }
+            Job::WeeklyStart { generation, queue } => {
+                if !weekly.can_start_manual() {
+                    continue;
+                }
+                if let Some(store) = store.as_mut() {
+                    start_weekly_manual(store, &mut weekly, generation, &queue, &tx);
+                }
+            }
+            Job::WeeklySelectWeek {
+                generation,
+                choice,
+                queue,
+            } => {
+                if let Some(store) = store.as_mut() {
+                    weekly_select_week(store, &mut weekly, generation, &choice, &queue);
+                }
+            }
+            Job::WeeklySend { generation, queue } => {
+                if let Some(store) = store.as_mut() {
+                    weekly_send(store, &mut weekly, generation, &queue, &tx);
+                }
+            }
+            Job::WeeklyFinish {
+                token,
+                generation,
+                call,
+                queue,
+            } => {
+                if let Some(store) = store.as_mut() {
+                    finish_weekly(store, &mut weekly, token, generation, call, &queue);
+                }
+            }
+            Job::WeeklyAccept {
+                generation,
+                accepted,
+                include_draft,
+                queue,
+            } => {
+                let Some(store) = store.as_mut() else {
+                    continue;
+                };
+                match weekly_accept_core(
+                    store,
+                    &mut weekly,
+                    generation,
+                    &accepted,
+                    include_draft,
+                    &queue,
+                ) {
+                    WeeklyAcceptResult::Written { data, closed } => {
+                        let outcome = snapshot(
+                            store,
+                            &current_dates,
+                            &current_mode,
+                            &mut diagrams,
+                            current_remote_calendar_offset,
+                        );
+                        let _ = queue.clone().queue(move |mut journal: Pin<&mut Journal>| {
+                            journal.as_mut().apply(outcome);
+                            journal.as_mut().apply_ai_store_data(data);
+                            journal.as_mut().apply_ai_sheet(closed);
+                        });
+                    }
+                    WeeklyAcceptResult::Done => {}
+                }
+            }
+            Job::WeeklyDraftStart {
+                generation,
+                accepted,
+                queue,
+            } => {
+                if let Some(store) = store.as_ref() {
+                    weekly_draft_start(store, &mut weekly, generation, &accepted, &queue, &tx);
+                }
+            }
+            Job::WeeklyDraftSend { generation, queue } => {
+                if let Some(store) = store.as_ref() {
+                    weekly_draft_send(store, &mut weekly, generation, &queue, &tx);
+                }
+            }
+            Job::WeeklyDraftCancel { generation, queue } => {
+                weekly_draft_cancel(&mut weekly, generation, &queue);
+            }
+            Job::WeeklyDraftSelectionChanged { generation, queue } => {
+                weekly_draft_selection_changed(&mut weekly, generation, &queue);
+            }
+            Job::WeeklyDraftFinish {
+                call_id,
+                generation,
+                call,
+                queue,
+            } => {
+                finish_weekly_draft(&mut weekly, generation, call_id, call, &queue);
+            }
+            Job::WeeklyCancel { generation } => {
+                weekly_cancel(&mut weekly, generation);
             }
             Job::AiFixturePending { queue } => {
                 if let Some(store) = store.as_mut() {
@@ -7399,6 +9172,11 @@ mod tests {
             include_str!("../qml/RemoteCalendar.qml"),
             include_str!("../qml/RemoteStrip.qml"),
             include_str!("../qml/SettingsPage.qml"),
+            include_str!("../qml/AiPendingStrip.qml"),
+            include_str!("../qml/AiReviewDialog.qml"),
+            include_str!("../qml/TreeLineBody.qml"),
+            include_str!("../qml/WeeklyWeekSelector.qml"),
+            include_str!("../qml/WeeklyDraftPanel.qml"),
         ]
         .concat();
         let qml = qml_owned.as_str();

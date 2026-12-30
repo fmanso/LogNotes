@@ -17,7 +17,9 @@ Item {
     signal selectionChanged()
     signal acceptRequested()
     signal rejectRequested()
+    signal lineToggled(int index)
 
+    property bool compact: false
     implicitHeight: treeList.height
 
     ListModel {
@@ -79,6 +81,7 @@ Item {
         checked = next
         selectedCount = countChecked(next)
         selectionChanged()
+        lineToggled(index)
     }
 
     function acceptedIndices() {
@@ -125,7 +128,7 @@ Item {
         id: treeList
         objectName: body.listObjectName
         width: parent.width
-        height: Math.min(contentHeight, theme.dvalue(380))
+        height: Math.min(contentHeight, theme.dvalue(compact ? 260 : 380))
         clip: true
         focus: true
         model: treeModel

@@ -1502,11 +1502,66 @@ ApplicationWindow {
     property string aiSheetStatusText: ""
     property int aiCopySeenNonce: 0
     property int aiSheetSeenGeneration: -1
+    property int aiTreeGeneration: -1
+    property bool weeklyIncludeDraft: false
+    property int weeklyDraftRevision: -1
+    property bool weeklyDraftWasStale: false
+    property int weeklyStaleAnnounceCount: 0
+    property string aiSheetFocusMode: ""
+    property int aiSheetFocusGeneration: -1
 
     function dayCloseAvailable() {
         return root.aiState && root.aiState.enabled === true
                 && root.aiFeatureEnabled("day_close")
                 && root.aiState.provider && root.aiState.provider.status === "valid"
+    }
+
+    function weeklyReviewAvailable() {
+        return root.aiState && root.aiState.enabled === true
+                && root.aiFeatureEnabled("weekly_review")
+                && root.aiState.provider && root.aiState.provider.status === "valid"
+    }
+
+    function weeklyDraftButtonEnabled() {
+        if (!root.aiFeatureEnabled("weekly_review")) return false
+        return root.aiFeatureSetting("weekly_review", "draft_button") === true
+    }
+
+    function startWeeklyReview(opener) {
+        if (!root.weeklyReviewAvailable()) return
+        const candidate = (opener !== undefined && opener !== null)
+                ? opener : root.activeFocusItem
+        root.aiSheetReturnItem = (candidate && typeof candidate.forceActiveFocus === "function")
+                ? candidate : null
+        journal.weekly_review()
+    }
+
+    function selectWeeklyWeek(choice) {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "weekly_review") return
+        journal.weekly_select_week(sheet.generation || 0, choice)
+    }
+
+    function retryWeeklyDraft() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "weekly_review") return
+        journal.weekly_draft_start(sheet.generation || 0,
+                                   JSON.stringify(aiFixtureTree.acceptedIndices()))
+    }
+
+    function handleWeeklyTreeToggle() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "weekly_review" || sheet.mode !== "result") return
+        if (sheet.draft !== null && sheet.draft !== undefined) {
+            journal.weekly_draft_selection_changed(sheet.generation || 0)
+        }
+    }
+
+    function copyPlainText(text, message) {
+        standupClipboard.text = text === undefined || text === null ? "" : String(text)
+        standupClipboard.selectAll()
+        standupClipboard.copy()
+        if (message && message !== "") standupClipboard.announce(message)
     }
 
     function aiFeatureSetting(id, key) {
@@ -1628,10 +1683,40 @@ ApplicationWindow {
                 root.aiSheetCopied = false
                 root.aiSheetStatusText = ""
             }
-            if (sheet.body === "tree") {
-                aiFixtureTree.setLines(sheet.lines || [])
+            if (sheet.feature === "weekly_review") {
+                const draft = sheet.draft === undefined ? null : sheet.draft
+                const revision = draft !== null ? (draft.revision || 0) : -1
+                if (revision !== root.weeklyDraftRevision) {
+                    root.weeklyDraftRevision = revision
+                    root.weeklyIncludeDraft = false
+                }
+                if (draft !== null && draft.stale === true) {
+                    root.weeklyIncludeDraft = false
+                    if (!root.weeklyDraftWasStale && draft.text && draft.text !== "") {
+                        root.weeklyDraftWasStale = true
+                        root.weeklyStaleAnnounceCount += 1
+                        standupClipboard.announce(
+                            qsTr("The update draft is out of date. Draft it again before including it."))
+                    }
+                } else if (draft !== null) {
+                    root.weeklyDraftWasStale = false
+                }
+                if (sheet.body === "tree" && sheet.mode === "result"
+                        && root.aiTreeGeneration !== generation) {
+                    root.aiTreeGeneration = generation
+                    aiFixtureTree.setLines(sheet.lines || [])
+                }
             } else {
-                aiFixtureTree.setLines([])
+                root.weeklyIncludeDraft = false
+                root.weeklyDraftRevision = -1
+                root.weeklyDraftWasStale = false
+                if (sheet.body === "tree") {
+                    root.aiTreeGeneration = generation
+                    aiFixtureTree.setLines(sheet.lines || [])
+                } else {
+                    root.aiTreeGeneration = -1
+                    aiFixtureTree.setLines([])
+                }
             }
             if (!aiReviewDialog.opened) {
                 if (root.aiSheetReturnItem === null) {
@@ -1639,8 +1724,23 @@ ApplicationWindow {
                 }
                 aiReviewDialog.open()
             }
-            aiSheetFocus.restart()
+            const mode = sheet.mode || ""
+            if (!aiReviewDialog.opened || generation !== root.aiSheetFocusGeneration
+                    || mode !== root.aiSheetFocusMode) {
+                root.aiSheetFocusGeneration = generation
+                root.aiSheetFocusMode = mode
+                if (!aiReviewDialog.preferExtraActionFocus) {
+                    aiSheetFocus.restart()
+                }
+            }
         } else {
+            root.aiTreeGeneration = -1
+            root.weeklyIncludeDraft = false
+            root.weeklyDraftRevision = -1
+            root.weeklyDraftWasStale = false
+            root.aiSheetFocusMode = ""
+            root.aiSheetFocusGeneration = -1
+            aiFixtureTree.setLines([])
             if (aiReviewDialog.opened) {
                 aiReviewDialog.close()
             }
@@ -2605,6 +2705,28 @@ ApplicationWindow {
         journal: appJournal
     }
 
+    Component {
+        id: weeklyWeekSelectorComponent
+
+        WeeklyWeekSelector {
+            host: root
+            theme: appTheme
+            weekChoice: root.aiSheet && root.aiSheet.week_choice
+                        ? root.aiSheet.week_choice : "current"
+        }
+    }
+
+    Component {
+        id: weeklyDraftPanelComponent
+
+        WeeklyDraftPanel {
+            host: root
+            theme: appTheme
+            draft: root.aiSheet && root.aiSheet.draft !== undefined
+                   ? root.aiSheet.draft : null
+        }
+    }
+
     AiReviewDialog {
         id: aiReviewDialog
         host: root
@@ -2616,10 +2738,26 @@ ApplicationWindow {
         generation: root.aiSheet && root.aiSheet.generation ? root.aiSheet.generation : 0
         sentenceText: root.aiSheet && root.aiSheet.sentence ? root.aiSheet.sentence : ""
         confirmVisible: root.aiSheet && root.aiSheet.active === true
-                        && root.aiSheet.mode === "confirm"
+                        && (root.aiSheet.mode === "confirm"
+                            || root.aiSheet.mode === "draft_confirm")
         confirmLine: root.aiSheet && root.aiSheet.confirm_line ? root.aiSheet.confirm_line : ""
-        busyVisible: root.aiSheet && root.aiSheet.active === true && root.aiSheet.mode === "busy"
-        busyText: qsTr("Sending…")
+        confirmBackOnCancel: root.aiSheet && root.aiSheet.confirm_back === true
+        confirmSendText: root.aiSheet && root.aiSheet.confirm_send_label
+                         && root.aiSheet.confirm_send_label !== ""
+                         ? root.aiSheet.confirm_send_label : qsTr("Send")
+        confirmExtraComponent: root.aiSheet && root.aiSheet.active === true
+                               && root.aiSheet.feature === "weekly_review"
+                               && (root.aiSheet.mode === "confirm"
+                                   || (root.aiSheet.mode === "error"
+                                       && root.aiSheet.hint === true
+                                       && root.aiSheet.week_switch === true))
+                               ? weeklyWeekSelectorComponent : null
+        hintExtraVisible: root.aiSheet && root.aiSheet.hint === true
+                          && root.aiSheet.week_switch === true
+        busyVisible: root.aiSheet && root.aiSheet.active === true
+                     && (root.aiSheet.mode === "busy" || root.aiSheet.mode === "draft_busy")
+        busyText: root.aiSheet && root.aiSheet.mode === "draft_busy"
+                  ? qsTr("Drafting update…") : qsTr("Sending…")
         busyCancellable: false
         errorText: root.aiSheet && root.aiSheet.active === true && root.aiSheet.mode === "error"
                    ? (root.aiSheet.error || "") : ""
@@ -2661,19 +2799,53 @@ ApplicationWindow {
                            ? root.aiSheet.accept_confirm_label : ""
         extraActionText: {
             const sheet = root.aiSheet
-            if (!sheet || sheet.standup !== true || !root.dayCloseStandupEnabled()) return ""
+            if (!sheet || !sheet.active) return ""
+            if (sheet.feature === "weekly_review") {
+                if (sheet.mode !== "result" || sheet.body !== "tree") return ""
+                if (!root.weeklyDraftButtonEnabled()) return ""
+                if (aiReviewDialog.confirmingAccept) return ""
+                return sheet.draft !== null && sheet.draft !== undefined && sheet.draft.text
+                       ? qsTr("Draft again") : qsTr("Draft update")
+            }
+            if (sheet.standup !== true || !root.dayCloseStandupEnabled()) return ""
             if (aiReviewDialog.confirmingAccept) return ""
             return root.aiSheetCopied ? qsTr("Copied") : qsTr("Copy standup")
         }
+        extraActionEnabled: root.aiSheet && root.aiSheet.feature === "weekly_review"
+                            ? aiFixtureTree.selectedCount > 0 : true
+        extraActionDisabledReason: root.aiSheet && root.aiSheet.feature === "weekly_review"
+                                   ? qsTr("Select at least one line first.") : ""
+        extraPanelComponent: weeklyDraftPanelComponent
+        extraPanelVisible: root.aiSheet && root.aiSheet.active === true
+                           && root.aiSheet.feature === "weekly_review"
+                           && root.aiSheet.mode === "result"
+                           && root.aiSheet.draft !== undefined
+                           && root.aiSheet.draft !== null
         statusText: root.aiSheetStatusText
         bodyFocusTarget: root.aiSheet && root.aiSheet.body === "tree"
                          ? aiFixtureTree.list : aiFixtureBody
 
+        onConfirmBackRequested: {
+            if (!root.aiSheet || root.aiSheet.feature !== "weekly_review"
+                    || root.aiSheet.mode !== "draft_confirm") {
+                return
+            }
+            aiReviewDialog.preferExtraActionFocus = true
+            journal.weekly_draft_cancel(root.aiSheet.generation || 0)
+        }
         onAcceptRequested: {
             if (!root.aiSheet || root.aiSheet.active !== true) {
                 return
             }
             const accepted = JSON.stringify(aiFixtureTree.acceptedIndices())
+            if (root.aiSheet.feature === "weekly_review") {
+                const drafting = root.aiSheet.draft !== null
+                                 && root.aiSheet.draft !== undefined
+                                 && root.aiSheet.draft.stale !== true
+                journal.weekly_accept(root.aiSheet.generation || 0, accepted,
+                                      drafting && root.weeklyIncludeDraft === true)
+                return
+            }
             if (root.aiSheet.feature === "day_close") {
                 root.aiSheetAccept(root.aiSheet.generation || 0, accepted)
                 return
@@ -2696,24 +2868,39 @@ ApplicationWindow {
         }
         onSendRequested: {
             if (!root.aiSheet) return
-            if (root.aiSheet.feature === "day_close") {
+            if (root.aiSheet.feature === "weekly_review") {
+                if (root.aiSheet.mode === "draft_confirm") {
+                    journal.weekly_draft_send(root.aiSheet.generation || 0)
+                } else {
+                    journal.weekly_send(root.aiSheet.generation || 0)
+                }
+            } else if (root.aiSheet.feature === "day_close") {
                 journal.ai_sheet_send(root.aiSheet.generation || 0)
             } else {
                 journal.ai_fixture_send(root.aiSheet.generation || 0)
             }
         }
-        onExtraActionRequested: root.copyDayCloseStandupFromSheet()
+        onExtraActionRequested: {
+            if (root.aiSheet && root.aiSheet.feature === "weekly_review") {
+                journal.weekly_draft_start(root.aiSheet.generation || 0,
+                                           JSON.stringify(aiFixtureTree.acceptedIndices()))
+            } else {
+                root.copyDayCloseStandupFromSheet()
+            }
+        }
 
         TreeLineBody {
             id: aiFixtureTree
             width: parent.width
             theme: aiReviewDialog.theme
             visible: root.aiSheet && root.aiSheet.body === "tree"
+            compact: aiReviewDialog.extraPanelVisible
             listObjectName: "aiTreeList"
             checkObjectName: "aiTreeCheck"
             hitObjectName: "aiTreeCheckHit"
             onAcceptRequested: aiReviewDialog.accept()
             onRejectRequested: aiReviewDialog.cancelAction()
+            onLineToggled: root.handleWeeklyTreeToggle()
         }
 
         FixtureBody {

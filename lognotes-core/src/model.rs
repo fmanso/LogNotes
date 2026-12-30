@@ -91,6 +91,15 @@ pub struct Page {
     pub journal_date: Option<String>,
 }
 
+/// A page with the catalog facts context selection needs: when it was last updated and whether it
+/// is a board. Journal days and boards are never context candidates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatalogPage {
+    pub page: Page,
+    pub updated_at: String,
+    pub is_board: bool,
+}
+
 /// What a page rename changed, for the note the user sees.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Renamed {

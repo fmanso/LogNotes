@@ -275,6 +275,9 @@ pub(crate) fn empty_store_state() -> String {
 }
 
 fn format_period_label(feature_id: &str, period: &str) -> String {
+    if feature_id == lognotes_core::ai::weekly_review::FEATURE_ID {
+        return period.to_string();
+    }
     if let Ok(date) = NaiveDate::parse_from_str(period, "%Y-%m-%d") {
         let month = month_label(date.month());
         return format!("{} {month} {}", date.day(), date.year());
@@ -314,6 +317,161 @@ fn month_label(month: u32) -> &'static str {
 
 pub(crate) fn day_close_title(date: &str) -> String {
     format!("Day close · {}", format_period_label("day_close", date))
+}
+
+pub(crate) fn weekly_review_title(week: &str) -> String {
+    format!(
+        "{} · {}",
+        lognotes_core::ai::feature_by_id(lognotes_core::ai::weekly_review::FEATURE_ID)
+            .map(|feature| feature.title)
+            .unwrap_or("Weekly review"),
+        week
+    )
+}
+
+pub(crate) fn feature_destination(store: &Store, feature_id: &str) -> (String, String) {
+    let provider = provider_view();
+    let model_override = settings::load(store)
+        .ok()
+        .and_then(|loaded| loaded.features.get(feature_id).map(|f| f.model.clone()))
+        .unwrap_or_default();
+    let model = if model_override.trim().is_empty() {
+        provider.model
+    } else {
+        model_override.trim().to_string()
+    };
+    (provider.host, model)
+}
+
+pub(crate) struct WeeklyDraftView {
+    pub text: String,
+    pub stale: bool,
+    pub error: String,
+    pub raw: String,
+    pub revision: u64,
+}
+
+pub(crate) struct WeeklySheetView<'a> {
+    pub kind: &'a str,
+    pub generation: u64,
+    pub mode: &'a str,
+    pub week: &'a str,
+    pub week_choice: &'a str,
+    pub sentence: &'a str,
+    pub confirm_line: &'a str,
+    pub confirm_send_label: &'a str,
+    pub confirm_back: bool,
+    pub error: &'a str,
+    pub raw: &'a str,
+    pub hint: bool,
+    pub week_switch: bool,
+    pub lines: &'a [lognotes_core::ai::weekly_review::WeeklySheetLine],
+    pub dropped: usize,
+    pub capped_output: usize,
+    pub truncated_input: lognotes_core::ai::TruncatedInput,
+    pub warning: Option<lognotes_core::ai::weekly_review::WeeklyReplaceWarning>,
+    pub partial_notice: &'a str,
+    pub partial_always: bool,
+    pub draft: Option<WeeklyDraftView>,
+    pub pending_id: Option<i64>,
+    pub pending_meta: Option<PendingSheetMeta>,
+    pub host: &'a str,
+    pub model: &'a str,
+}
+
+impl WeeklySheetView<'_> {
+    pub fn to_json(&self) -> String {
+        let lines: Vec<Value> = self
+            .lines
+            .iter()
+            .map(|line| {
+                json!({
+                    "index": line.index,
+                    "depth": line.depth,
+                    "text": line.text,
+                    "marker": "",
+                    "scheduled": "",
+                    "badge": line.badge,
+                    "citations": line.citations,
+                })
+            })
+            .collect();
+        let has_lines = !self.lines.is_empty();
+        let body = if self.mode == "result" && has_lines {
+            "tree"
+        } else {
+            ""
+        };
+        let warning_text = self
+            .warning
+            .map(|warning| warning.sentence(self.week))
+            .unwrap_or_default();
+        let accept_confirm_label = if self.warning.is_some() {
+            lognotes_core::ai::weekly_review::REPLACE_CONFIRM_LABEL
+        } else {
+            ""
+        };
+        let draft_json = self
+            .draft
+            .as_ref()
+            .map(|draft| {
+                json!({
+                    "text": draft.text,
+                    "stale": draft.stale,
+                    "error": draft.error,
+                    "raw": draft.raw,
+                    "revision": draft.revision,
+                })
+            })
+            .unwrap_or(Value::Null);
+        let mut value = json!({
+            "active": true,
+            "kind": self.kind,
+            "generation": self.generation,
+            "mode": self.mode,
+            "title": weekly_review_title(self.week),
+            "week": self.week,
+            "week_choice": self.week_choice,
+            "sentence": self.sentence,
+            "confirm_line": self.confirm_line,
+            "confirm_send_label": self.confirm_send_label,
+            "confirm_back": self.confirm_back,
+            "error": self.error,
+            "raw": self.raw,
+            "hint": self.hint,
+            "week_switch": self.week_switch,
+            "counters": {
+                "dropped": self.dropped,
+                "capped_output": self.capped_output,
+                "truncated_blocks": self.truncated_input.blocks,
+                "truncated_days": self.truncated_input.days,
+            },
+            "body": body,
+            "body_kind": if self.kind == "pending" { "pending" } else { "" },
+            "fixture_text": "",
+            "lines": lines,
+            "selected_count": self.lines.len(),
+            "total_count": self.lines.len(),
+            "accept_label": "Accept",
+            "cancel_label": "Cancel",
+            "pending_id": self.pending_id,
+            "feature": lognotes_core::ai::weekly_review::FEATURE_ID,
+            "warning_text": warning_text,
+            "accept_confirm_label": accept_confirm_label,
+            "partial_notice": self.partial_notice,
+            "partial_always": self.partial_always,
+            "draft": draft_json,
+            "host": self.host,
+            "model": self.model,
+        });
+        if let (Some(object), Some(meta)) = (value.as_object_mut(), &self.pending_meta) {
+            object.insert("created_at".to_string(), json!(meta.created_at));
+            object.insert("expires_at".to_string(), json!(meta.expires_at));
+            object.insert("ready_label".to_string(), json!(meta.ready_label));
+            object.insert("expires_label".to_string(), json!(meta.expires_label));
+        }
+        value.to_string()
+    }
 }
 
 pub(crate) struct PendingSheetMeta {
@@ -763,6 +921,61 @@ pub(crate) fn pending_sheet(store: &Store, id: i64, generation: u64) -> String {
             standup,
             pending_id: Some(pending.id),
             pending_meta: Some(meta),
+        }
+        .to_json();
+    }
+    if pending.feature == lognotes_core::ai::weekly_review::FEATURE_ID
+        && let Some(payload) =
+            lognotes_core::ai::weekly_review::WeeklyPayload::decode(&pending.payload)
+    {
+        let roots =
+            lognotes_core::ai::weekly_review::week_roots(store, &payload.week).unwrap_or_default();
+        let warning = if roots.len() == 1 {
+            lognotes_core::ai::weekly_review::replacement_warning(store, &payload.week, roots[0])
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let proposal = payload.proposal();
+        let lines = proposal.sheet_lines();
+        let (host, model) =
+            feature_destination(store, lognotes_core::ai::weekly_review::FEATURE_ID);
+        let meta = PendingSheetMeta {
+            created_at: pending.created_at.clone(),
+            expires_at: pending.expires_at.clone(),
+            ready_label: format!("Ready {}", relative_past(&pending.created_at, now)),
+            expires_label: expires_phrase(&pending.expires_at, now),
+        };
+        return WeeklySheetView {
+            kind: "pending",
+            generation,
+            mode: "result",
+            week: &payload.week,
+            week_choice: "",
+            sentence: &payload.sentence,
+            confirm_line: "",
+            confirm_send_label: "",
+            confirm_back: false,
+            error: "",
+            raw: "",
+            hint: false,
+            week_switch: false,
+            lines: &lines,
+            dropped: payload.dropped,
+            capped_output: payload.capped_output,
+            truncated_input: lognotes_core::ai::TruncatedInput {
+                blocks: payload.truncated_input_blocks,
+                days: payload.truncated_input_days,
+            },
+            warning,
+            partial_notice: &payload.partial_notice,
+            partial_always: payload.partial_always,
+            draft: None,
+            pending_id: Some(pending.id),
+            pending_meta: Some(meta),
+            host: &host,
+            model: &model,
         }
         .to_json();
     }

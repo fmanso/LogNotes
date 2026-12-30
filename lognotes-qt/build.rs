@@ -20,6 +20,8 @@ fn main() {
         "qml/AiSettingControl.qml",
         "qml/AiPendingStrip.qml",
         "qml/AiPendingChooser.qml",
+        "qml/WeeklyWeekSelector.qml",
+        "qml/WeeklyDraftPanel.qml",
         "qml/DumpDialog.qml",
         "qml/SettingsPage.qml",
         "qml/FontDialog.qml",

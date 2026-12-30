@@ -37,7 +37,7 @@ pub use export::{ImportMode, Moved, export_markdown, import_markdown};
 #[cfg(feature = "driver")]
 pub use legacy_seed::seed_legacy_doing_database;
 pub use model::{
-    AgendaRow, BlockHit, BlockRow, CompletionMatches, DayMode, JournalDay, Marker,
+    AgendaRow, BlockHit, BlockRow, CatalogPage, CompletionMatches, DayMode, JournalDay, Marker,
     NOTE_SIZE_DEFAULT, NOTE_SIZE_MAX, NOTE_SIZE_MIN, NewBlock, Page, PageKind,
     REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind, ReferenceRow, RemoteCalendar,
     RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast, RemoteQuarter, Renamed, SearchResults,

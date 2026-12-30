@@ -1709,6 +1709,18 @@ function saveEditor() {
                             wrapMode: Text.WordWrap
                         }
 
+                        QuietButton {
+                            id: weeklyReviewFeatureButton
+                            objectName: "aiWeeklyReviewButton"
+                            visible: featureData && featureData.id === "weekly_review"
+                                     && host.weeklyReviewAvailable()
+                            text: qsTr("Weekly review")
+                            height: theme.dvalue(28)
+                            Accessible.name: qsTr("Weekly review")
+                            Accessible.description: qsTr("With AI. Reviews a week of your journal in a sheet.")
+                            onClicked: host.startWeeklyReview(weeklyReviewFeatureButton)
+                        }
+
                         Label {
                             objectName: featureData ? "aiFeatureStatus_" + featureData.id : ""
                             width: parent.width

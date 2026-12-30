@@ -13,6 +13,7 @@ pub mod request;
 pub mod schedule;
 pub mod settings;
 pub mod validation;
+pub mod weekly_review;
 
 pub use client::{ChatRequest, FetchError, Message, Role, complete};
 pub use composite::{CompositeOp, CompositeOutcome, PageRef};

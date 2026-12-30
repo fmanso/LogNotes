@@ -228,6 +228,27 @@ fn day_close_schedule_spec() -> SettingSpec {
     spec
 }
 
+fn weekly_review_schedule_spec() -> SettingSpec {
+    let mut spec = SettingSpec::new(
+        "schedule",
+        SettingKind::Schedule,
+        "Schedule",
+        json!({"mode": "manual", "day": "fri", "time": "17:00"}),
+    )
+    .description("Runs weekly on the chosen day and sends without asking.");
+    spec.options = vec![
+        EnumOption {
+            value: "manual".to_string(),
+            label: "Manual".to_string(),
+        },
+        EnumOption {
+            value: "weekly".to_string(),
+            label: "Weekly".to_string(),
+        },
+    ];
+    spec
+}
+
 pub fn schedule_mode_options() -> Vec<EnumOption> {
     vec![
         EnumOption {
@@ -377,13 +398,58 @@ pub fn canonical_features() -> Vec<Feature> {
         feature(
             "weekly_review",
             "Weekly review",
-            "Looks back over the week's days and draws out what changed.",
-            "the week's journal pages and blocks.",
-            "A stronger model gives a better weekly synthesis.",
+            "Reviews a week of journal days by project: what moved, achievements, recurring blockers, open commitments and next week.",
+            "the week's journal days (or their complete day closes), open agenda rows due by the week's Sunday, and up to 300 page names.",
+            "This is the feature that benefits from a stronger model.",
             BadgeSource::PendingRun,
             Some(Cadence::Weekly),
             WEEKLY_REVIEW_PROMPT,
-            vec![schedule_spec(Cadence::Weekly)],
+            vec![
+                weekly_review_schedule_spec(),
+                SettingSpec::new("week", SettingKind::Enum, "Week", json!("current"))
+                    .description("Which week a manual review reads. On a Monday with nothing written yet this week, the sheet starts on Last complete week; you can change it before sending. With Confirm before sending off the run uses this setting.")
+                    .options(&[("current", "This week"), ("last_complete", "Last complete week")]),
+                SettingSpec::new("budget_kib", SettingKind::Number, "Input budget", json!(64))
+                    .description("Largest scope sent: days, agenda and page names. Above it the oldest days are left out, or the review stops and sends nothing.")
+                    .range(16.0, 256.0, 8.0)
+                    .unit("KiB"),
+                SettingSpec::new("max_pages", SettingKind::Number, "Page names sent", json!(300))
+                    .description("Most known page names sent with the week, so the model can name projects.")
+                    .range(10.0, 1000.0, 25.0),
+                SettingSpec::new("progress", SettingKind::Bool, "Per-project progress", json!(true))
+                    .description("Include this section in the review."),
+                SettingSpec::new("achievements", SettingKind::Bool, "Achievements", json!(true))
+                    .description("Include this section in the review."),
+                SettingSpec::new(
+                    "recurring_blockers",
+                    SettingKind::Bool,
+                    "Recurring blockers",
+                    json!(true),
+                )
+                .description("Include this section in the review."),
+                SettingSpec::new(
+                    "open_commitments",
+                    SettingKind::Bool,
+                    "Open commitments",
+                    json!(true),
+                )
+                .description("Include this section in the review."),
+                SettingSpec::new("next_week", SettingKind::Bool, "Next week", json!(true))
+                    .description("Include this section in the review."),
+                SettingSpec::new(
+                    "draft_button",
+                    SettingKind::Bool,
+                    "Manager update draft",
+                    json!(false),
+                )
+                .description("Offer Draft update in the review sheet."),
+                SettingSpec::new("draft_tone", SettingKind::Enum, "Update tone", json!("plain"))
+                    .description("Tone of the manager update draft.")
+                    .options(&[("plain", "Plain"), ("formal", "Formal"), ("brief", "Brief")]),
+                SettingSpec::new("max_items", SettingKind::Number, "Items per section", json!(7))
+                    .description("Most lines the model may return in each section.")
+                    .range(1.0, 20.0, 1.0),
+            ],
         ),
         feature(
             "project_digest",
