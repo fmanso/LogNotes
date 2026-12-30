@@ -47,6 +47,25 @@ fn refused(assembly: WeeklyAssembly) -> weekly_review::BudgetStop {
     }
 }
 
+fn weekly_due(
+    schedule: &ScheduleConfig,
+    rows: &[ai::RunLogRow],
+    hash: &str,
+    now: chrono::NaiveDateTime,
+) -> ai::DueDecision {
+    ai::due(&DueContext {
+        feature_id: weekly_review::FEATURE_ID,
+        cadence: ai::Cadence::Weekly,
+        schedule,
+        local_now: now,
+        utc_now: now.and_utc(),
+        subject_id: None,
+        rows,
+        current_source_hash: Some(hash),
+        live_pending_for_slot: false,
+    })
+}
+
 fn accept_complete_close(store: &mut Store, day: &str) {
     let scope = DayCloseScope::assemble(store, day).expect("close scope");
     assert!(!scope.sources.is_empty(), "a close needs a citable source");
@@ -1195,6 +1214,140 @@ fn empty_week_resolves_locally_with_chunk_hash_and_reopens_on_material() {
         "new material changes the chunk and reopens the slot"
     );
     assert_eq!(run, rows[0].id);
+}
+
+#[test]
+fn empty_week_hash_is_stable_across_days_and_consumes_the_slot() {
+    let mut store = Store::open_in_memory().expect("store");
+    let week = week_range("2026-12-21");
+    let settings = WeeklyReviewSettings::default();
+    let friday =
+        ready(WeeklyScope::assemble(&store, &week, date("2026-12-25"), &settings).expect("friday"));
+    let saturday = ready(
+        WeeklyScope::assemble(&store, &week, date("2026-12-26"), &settings).expect("saturday"),
+    );
+    let sunday =
+        ready(WeeklyScope::assemble(&store, &week, date("2026-12-27"), &settings).expect("sunday"));
+    let monday =
+        ready(WeeklyScope::assemble(&store, &week, date("2026-12-28"), &settings).expect("monday"));
+    assert!(friday.is_empty());
+    assert_eq!(friday.anchor, "2026-12-25");
+    assert_eq!(saturday.anchor, "2026-12-26");
+    assert_eq!(sunday.anchor, "2026-12-27");
+    assert_eq!(monday.anchor, "2026-12-27");
+    let empty_hash = friday.source_hash.clone();
+    for scope in [&friday, &saturday, &sunday, &monday] {
+        assert_eq!(
+            scope.source_hash, empty_hash,
+            "an empty week's chunk hash must not move with today's date"
+        );
+    }
+    store
+        .record_ai_run(&NewRunLog {
+            feature: weekly_review::FEATURE_ID,
+            period: "2026-W52",
+            schedule_period: Some("2026-W52"),
+            subject_id: None,
+            started_at: Some("2026-12-25T17:02:00Z"),
+            outcome: RunOutcome::Empty,
+            billed: false,
+            sentence: &weekly_review::empty_local_sentence("2026-W52"),
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash: Some(&empty_hash),
+            output_hash: None,
+        })
+        .expect("empty row");
+    let rows = store.ai_run_log().expect("rows");
+    let schedule = ScheduleConfig {
+        mode: ScheduleMode::Weekly,
+        day: DayOfWeek::Friday,
+        time: "17:00".to_string(),
+    };
+    for (day, hour) in [
+        ("2026-12-25", 18),
+        ("2026-12-26", 10),
+        ("2026-12-27", 10),
+        ("2026-12-28", 10),
+    ] {
+        let day = date(day);
+        let scope = ready(WeeklyScope::assemble(&store, &week, day, &settings).expect("assemble"));
+        assert_eq!(scope.source_hash, empty_hash);
+        let now = day.and_hms_opt(hour, 0, 0).expect("time");
+        let slot = schedule.latest_slot_date(now).expect("slot");
+        assert_eq!(ai::schedule_period(ai::Cadence::Weekly, slot), "2026-W52");
+        let decision = weekly_due(&schedule, &rows, &scope.source_hash, now);
+        assert!(
+            !decision.due,
+            "the local empty row consumes the slot on {day}"
+        );
+        assert_eq!(
+            decision.reason,
+            OtherReason::NotDue(NotDueReason::SlotConsumed)
+        );
+    }
+}
+
+#[test]
+fn billed_empty_week_hash_is_stable_across_days_and_consumes_the_slot() {
+    let mut store = Store::open_in_memory().expect("store");
+    let week = week_range("2026-12-21");
+    let settings = WeeklyReviewSettings::default();
+    let friday =
+        ready(WeeklyScope::assemble(&store, &week, date("2026-12-25"), &settings).expect("friday"));
+    let saturday = ready(
+        WeeklyScope::assemble(&store, &week, date("2026-12-26"), &settings).expect("saturday"),
+    );
+    let sunday =
+        ready(WeeklyScope::assemble(&store, &week, date("2026-12-27"), &settings).expect("sunday"));
+    let monday =
+        ready(WeeklyScope::assemble(&store, &week, date("2026-12-28"), &settings).expect("monday"));
+    let empty_hash = friday.source_hash.clone();
+    for scope in [&friday, &saturday, &sunday, &monday] {
+        assert_eq!(scope.source_hash, empty_hash);
+    }
+    store
+        .record_ai_run(&NewRunLog {
+            feature: weekly_review::FEATURE_ID,
+            period: "2026-W52",
+            schedule_period: Some("2026-W52"),
+            subject_id: None,
+            started_at: Some("2026-12-25T17:02:00Z"),
+            outcome: RunOutcome::Empty,
+            billed: true,
+            sentence: &weekly_review::empty_billed_sentence("2026-W52"),
+            dropped: 0,
+            capped_output: 0,
+            truncated_input_blocks: 0,
+            truncated_input_days: 0,
+            source_hash: Some(&empty_hash),
+            output_hash: None,
+        })
+        .expect("billed empty row");
+    let rows = store.ai_run_log().expect("rows");
+    let schedule = ScheduleConfig {
+        mode: ScheduleMode::Weekly,
+        day: DayOfWeek::Friday,
+        time: "17:00".to_string(),
+    };
+    for (day, hour) in [("2026-12-26", 10), ("2026-12-27", 10), ("2026-12-28", 10)] {
+        let day = date(day);
+        let scope = ready(WeeklyScope::assemble(&store, &week, day, &settings).expect("assemble"));
+        assert_eq!(scope.source_hash, empty_hash);
+        let now = day.and_hms_opt(hour, 0, 0).expect("time");
+        let decision = weekly_due(&schedule, &rows, &scope.source_hash, now);
+        assert!(
+            !decision.due,
+            "a billed empty row must not re-invoke the provider on {day}"
+        );
+        assert_eq!(
+            decision.reason,
+            OtherReason::NotDue(NotDueReason::SlotConsumed)
+        );
+        assert_eq!(decision.billed_attempts, 1);
+    }
 }
 
 #[test]

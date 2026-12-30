@@ -379,7 +379,8 @@ fn push_source(out: &mut String, source: &WeeklySource) {
 
 /// Canonical hash of the scope actually sent: the week range, the agenda anchor, the sorted
 /// selected page names, each kept day in order with its full blocks or close lines, and the deduped
-/// agenda rows. Every variable part of the sent user message is covered.
+/// agenda rows. Every variable part of the sent user message is covered. An empty scope has no
+/// sent message, so its hash anchors at the week end instead of the moving `today` anchor.
 pub fn source_hash(
     week: &WeekRange,
     anchor: &str,
@@ -391,8 +392,13 @@ pub fn source_hash(
     push_field(&mut out, SOURCE_HASH_VERSION);
     push_field(&mut out, &week.label);
     push_field(&mut out, &week.start_string());
-    push_field(&mut out, &week.end_string());
-    push_field(&mut out, anchor);
+    let week_end = week.end_string();
+    push_field(&mut out, &week_end);
+    if days.is_empty() && agenda.is_empty() {
+        push_field(&mut out, &week_end);
+    } else {
+        push_field(&mut out, anchor);
+    }
     push_field(&mut out, &page_names.len().to_string());
     for name in page_names {
         push_field(&mut out, name);
