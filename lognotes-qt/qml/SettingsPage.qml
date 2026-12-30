@@ -1903,8 +1903,9 @@ function saveEditor() {
                                       ? "▾" : "▸")
                             Accessible.name: featureData
                                              ? qsTr("Settings for %1").arg(featureData.title) : ""
-                            Accessible.expanded: featureData
-                                                 ? settingsPage.aiExpandedFor(featureData.id) : false
+                            Accessible.description: featureData
+                                                    && settingsPage.aiExpandedFor(featureData.id)
+                                                    ? qsTr("Expanded") : qsTr("Collapsed")
                             onClicked: settingsPage.toggleAiExpanded(
                                            featureData ? featureData.id : "")
                         }
