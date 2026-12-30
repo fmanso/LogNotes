@@ -226,6 +226,198 @@ app; the rest stays native.
 - The canvas owns its undo. The app's undo stack does not cross into a stroke, and saving the document is
   not an app undo step; deleting the page is one step that carries the document.
 
+The rules below complement the list above: each is a behaviour a change must not break, even
+when no single module owns it. Where a module spec states the mechanism, this list states the rule.
+They were distilled from the former OpenSpec contracts when that process was retired (2026-12);
+the full text remains in Git history.
+
+### Never lose text
+
+- Pending editor text is flushed before anything that could strand it: a structural key, undo/redo,
+  leaving the destination, an action that navigates, and closing the window. Closing waits for the
+  worker to commit; it never races process exit with a debounced save outstanding.
+- Leaving a board drains the canvas's debounced document save before the canvas is destroyed, on
+  navigation and on close alike.
+- A menu that hangs from the caret (slash commands, `[[`/`#` completion) holds the debounced save
+  while it is open and never takes focus from the editor. `Esc` leaves the typed token as ordinary
+  text; cancelling a dialog a slash command opened writes the token back. No exit path eats typing.
+- A refused action changes nothing and says why, in the note line rather than the error pane when
+  the notes themselves opened fine. Validation happens before the first write, never partway.
+- A no-op command records no undo step, and an empty effective agent reply writes nothing and does
+  not advance any marker.
+- Reading never writes: scrolling the journal, opening an unwritten day, and looking a day up create
+  no page row. A row appears only when something is actually written to that day or page.
+
+### Storage, backup, and corruption
+
+- The database is never overwritten in place by a copy: a backup is prepared under a temporary name
+  and swapped in only when complete, so a failed copy leaves the previous one untouched.
+- A copy is checked with `quick_check` before it is trusted — a fresh daily backup before pruning,
+  and the staged restore copy before any live file is touched. A restore that fails its check is
+  refused with the live database unchanged and the user told nothing changed.
+- Restoring first saves the current database aside as a pre-restore copy; restoring from the
+  error pane keeps the unopenable database and its sidecars beside the backups. A failed restore
+  always leaves the previous notes recoverable.
+- While a backup-check failure stands, pruning of older copies is frozen — across restarts — and
+  the failed copy stays listed with Restore disabled. Only a later freshly written copy that
+  passes clears the freeze; new backups keep being written meanwhile.
+- Retention is per kind, so one kind cannot evict another, and the folder byte ceiling removes
+  only daily/weekly copies, never the newest daily and never manual or safety copies.
+- `VACUUM` runs only at open, only after that day's backup was written and verified, and never
+  mid-session; its failure is logged and never blocks opening the notes.
+- An unreadable database shows the error pane, never an empty journal; a failed backup, export, or
+  import likewise never blanks the app. An unreadable size is shown as unavailable, never as zero.
+- A schema newer than the binary is refused, not opened; each migration step commits with its
+  `user_version`, and if the pre-migration copy cannot be written the upgrade does not run.
+
+### Pages, links, and tasks
+
+- Explicit references are the only references: `[[links]]` and `#tags` create the page they name
+  and are rewritten on rename; plain mentions create nothing, are never rewritten, do not block
+  deletion, and are counted and reported when a rename leaves them behind.
+- Nothing inside inline code or a fence is a link, a tag, or an image: a code sample never creates
+  a page. Renaming rewrites references outside code only, and a `#tag` whose new name cannot be
+  written as one token becomes a `[[link]]` rather than a broken tag.
+- Completion offers only names writable in that form — a spaced page is never offered under `#` —
+  and never offers to create a page beside a matching one. Ranking and limits are core's query,
+  never a filter in QML, and candidates come from the current graph.
+- A page is an address: creating one is outside undo, deleting one is refused while any block
+  still links to it (with the count), and journal days are never renamed or deleted. Navigation
+  history that names a deleted page skips it and never recreates it.
+- There are exactly two task states, `TODO` and `DONE`; `DOING` is never offered, displayed, or
+  written, and a stored `DOING` reads as an open task. A dated block is always a task: scheduling
+  a plain block marks it `TODO` in the same step, and removing the task clears its date with it.
+- Done and overdue never read by colour alone: a done task is ticked, struck through, and dimmed
+  together, and an overdue open task says `Overdue · <date>` in words.
+
+### Markdown portability
+
+- The folder is the escape hatch, so export writes the shape Logseq 0.x reads and import accepts
+  the shapes a real Logseq folder holds; neither direction invents a private dialect for blocks.
+- Export asks before replacing a folder that already holds notes. Import's mode — merge or
+  replace all — is chosen explicitly; neither mode silently appends duplicates, and re-importing
+  the same folder in merge mode is idempotent.
+- Import reads and parses every file before writing, then applies the whole folder — blocks,
+  board documents, day modes, image bytes — in one transaction and one undo step. One unreadable
+  or refused file rejects the whole folder and leaves the graph untouched.
+- Both directions report what moved — pages, days, blocks, images — and how many referenced
+  images were missing or refused; an error names the file or folder that caused it. A missing or
+  refused image keeps its original text and is counted, never fatal.
+- An asset path from a folder is percent-decoded and then refused unless it is one flat file name,
+  so no spelling walks out of `assets/`. A dangling `asset:` reference exports unchanged.
+- A board marker is read before the block parser: a marked page with bullets refuses the whole
+  import, a marked page without a document file opens empty, and a marker in a journal file is
+  ignored — a journal day never becomes a board. Same-graph export/import restores a board
+  document byte-for-byte; block cards are local references and may read `Missing block` in another
+  graph, which the export confirmation says out loud.
+
+### Images
+
+- Images are accepted by magic bytes, never by extension: PNG, JPEG, WebP, and GIF only, SVG
+  refused, with size and pixel caps. A refusal is a named error and changes neither block nor
+  store; attaching several images validates all of them before writing any.
+- The reference in the text is the truth and the bytes are content-addressed, so the same image
+  pasted twice is one row. Alt text is searchable; the hash never is. A reference with no stored
+  bytes stays editable and renders as its alt; a remote `http(s)` image renders as its alt and is
+  never fetched.
+- A clipboard holding both image and text pastes the text. Orphaned assets are swept only on
+  startup, never mid-session, so undoing a delete always restores its images; the materialised
+  cache is derived, bounded, and only ever drops files that regenerate on demand.
+
+### Undo boundaries
+
+- Outside undo, deliberately: folding, starring, recording a visit, theme and font changes, a
+  manual day-mode mark, page and board creation, the board document save (the canvas owns its
+  history), and navigation history. An import's day modes are the exception: they undo with its
+  blocks. Undo never unfolds, unstars, or unmarks anything as a side effect.
+
+### Keyboard and accessibility
+
+- Exactly one handler acts on a shortcut press: delegate and window shortcut claim through the
+  shared claim, so a press never both toggles and edits, and never falls through to the editor's
+  own binding (`Ctrl+K` deleting a line, `Ctrl+B` bolding — bold is typed `**`).
+- Shortcuts stand down behind a modal dialog, and a shortcut that needs a current block never
+  invents a target row: with no valid row it does nothing, or refuses in the note line. The one
+  documented gap is the embedded board canvas holding keyboard focus; the canvas keeps its keys.
+- `Tab` indents inside a block editor and traverses shell controls only outside one; `?` opens
+  help only outside text entry so it still types; menus own `Up`/`Down` while open, and a
+  selection keeps them for extending itself. `Esc` closes a dialog or help without writing and
+  returns focus to what held it, or to the block row when that item is gone.
+- Every custom control announces a written name and a role — never its glyph — with the name for
+  its current state and action, its checked state where it has one, and disabled reported as
+  disabled and kept out of the Tab chain. A board row says it is a board; a task box is named by
+  the block's plain text; an image is one element named by its alt.
+- Keyboard focus is visible in either theme, distinct from hover. Every custom target is at least
+  24 DIP without moving the drawn glyph or stealing a neighbour's press. Long collections are one
+  Tab station with arrow movement, never one stop per row, and calendar focus follows the date,
+  never a cell index.
+- State never rests on colour alone — task, remote switch, calendar cell, and theme contrast all
+  carry a second encoding, and a theme whose text contrast is very weak cannot be saved. A broken
+  theme setting falls back to Light in memory and leaves what is stored untouched.
+
+### Agent bridge and generated content
+
+- The bridge exists only while the app runs, binds loopback only, requires the per-launch token
+  (user-only file, never logged, stale after exit), and exposes only its named operations: no SQL,
+  generic block editing, page deletion, settings, backup/restore, or file access. The MCP adapter
+  never opens the database; the app is the only writer.
+- An agent write is refused while a block editor holds the caret, and any malformed, oversized,
+  timed-out, or unauthorized request leaves the notes unchanged. Each applied consolidation is
+  logged with project, through date, and task counts — never the credential.
+- Generated content is marked and excluded: `[ai]` and `[agent]` roots and the
+  `(auto-generated)` digest, decisions, and learnings sections are pruned from human notes,
+  journal sources, source children, and human open tasks, so generated output never feeds itself.
+  A linking block inside a generated subtree is not a source; a plain mention is not a source.
+- `[agent]` and `[ai]` are not interchangeable: agent tasks are `[agent]`-owned only, and only a
+  task inside an `[agent]` root may be closed by the agent — never a human task, never by
+  rewriting text or deleting. Removing the marker makes a block ordinary content again.
+- Agent tasks carry provenance or are refused: each links its source journal day, is deduplicated
+  by normalized text, project, and source day across all days (a done one is never recreated),
+  carries no scheduled date — scheduling is a human decision — and no empty task root is created.
+- A consolidation writes only the one digest section's subtree and leaves every human block
+  byte-for-byte alone; two digest sections, a self-link, a journal day or board target, a future
+  or backwards `through`, and a stale or malformed expected base are all refused before writing.
+  Claims cite their source days or are marked unsourced; the timeline holds one entry per day.
+- An empty brief keeps the living brief byte-for-byte, ids included; only an explicit clear flag
+  removes it. A prepared pending sheet goes stale when its base or chunk hash no longer matches,
+  while sources after `through` wait for the next refresh instead of staling it.
+- In-app refresh budgets whole days: fixed context plus complete source days, oldest first, and
+  `through` advances only over fully sent days. Over budget means refuse before sending — zero
+  provider calls, no partial send. Reply citations are validated against the ids actually sent,
+  the app derives dates and chooses `through` itself, and failed items are dropped and counted.
+- Scheduled-refresh opt-in stores page ids, not names, so it survives a rename; a missing id is
+  dropped and reported on load, never silently kept or recreated.
+
+### Remote work
+
+- Effective mode is office unless a remote mode is saved — there is no unclassified bucket in any
+  count — and planned versus done is read from the date, never stored. Marking a day never creates
+  its page row.
+- Two write rules, each deliberate: the journal switch and its shortcut write remote or no saved
+  mode, while the statistics calendar writes the contrary of the effective mode and is the only
+  route that creates an explicit office day. A press always flips the day; no drawn switch is a
+  no-op.
+- Only written days count toward the fact, and only up to today; a future day written ahead is
+  planned until its date arrives. The forecast counts each known date once, and the calendar
+  paints the core query's echo — never a local count or clock — so surfaces cannot disagree.
+
+### Boards
+
+- The canvas is offline and narrow: bundled locally, no network, and the app-to-canvas channel
+  carries only the block map, document saves, block opens, add/relink requests, and the theme.
+  Pan, zoom, and selection are view state and are never written to the store.
+- Canvas content that is not a block card stays on the canvas: it creates no blocks, is not
+  searchable, creates no backlinks, and is not exported as note blocks. Saved elements keep their
+  colours when the theme changes; only new cards take the palette.
+
+### App lifecycle
+
+- The log beside the database records startup, store failures, migrations, backups, restores,
+  imports, exports, applied consolidations, and panics; it rotates with a short history, and a log
+  that cannot be written never prevents the app from starting.
+- The version shown is read from the build, never typed into the view, and a release whose tag
+  does not match the package version fails before any artifact is built.
+
 ## Storage
 
 SQLite through `rusqlite`, in WAL mode, one connection owned by the worker thread. Schema changes are
