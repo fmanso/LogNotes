@@ -83,6 +83,8 @@ fn request(through: &str, older: &str) -> ConsolidationRequest {
             source_day: older.to_string(),
         }],
         task_updates: Vec::new(),
+        clear_brief: false,
+        expected_base: None,
     }
 }
 
@@ -518,6 +520,8 @@ fn closing_an_agent_task_changes_only_its_marker() {
             block_id: task.id,
             marker: Marker::Done,
         }],
+        clear_brief: false,
+        expected_base: None,
     };
     let result = store.apply_consolidation(&req).expect("a close");
     assert_eq!(result.tasks_closed, 1);
@@ -563,6 +567,8 @@ fn human_tasks_cannot_be_closed_by_an_agent() {
             block_id: human,
             marker: Marker::Done,
         }],
+        clear_brief: false,
+        expected_base: None,
     };
     assert!(matches!(
         store.apply_consolidation(&req),
@@ -602,6 +608,8 @@ fn a_board_is_not_a_project() {
         timeline_entries: Vec::new(),
         tasks_to_create: Vec::new(),
         task_updates: Vec::new(),
+        clear_brief: false,
+        expected_base: None,
     };
     let error = store
         .apply_consolidation(&req)
@@ -683,6 +691,8 @@ fn noop_does_not_create_a_digest() {
         timeline_entries: Vec::new(),
         tasks_to_create: Vec::new(),
         task_updates: Vec::new(),
+        clear_brief: false,
+        expected_base: None,
     };
     let result = store
         .apply_consolidation(&req)

@@ -157,6 +157,16 @@ Rectangle {
         aiExpanded = ({})
         aiFocusFeatureId = ""
         journal.clear_ai_test()
+        const features = host.aiState && host.aiState.features ? host.aiState.features : []
+        for (let i = 0; i < features.length; i++) {
+            if (features[i].id === "project_digest"
+                    && (features[i].reconciliation_removed || 0) > 0) {
+                const count = features[i].reconciliation_removed
+                Accessible.announce(count === 1
+                    ? qsTr("1 opted-in project no longer exists and was removed")
+                    : qsTr("%1 opted-in projects no longer exist and were removed").arg(count))
+            }
+        }
         aiBackFocusTimer.restart()
     }
 
@@ -1709,6 +1719,157 @@ function saveEditor() {
                             wrapMode: Text.WordWrap
                         }
 
+                        Column {
+                            id: projectDigestRow
+                            width: parent.width
+                            spacing: theme.dvalue(8)
+                            visible: featureData && featureData.id === "project_digest"
+
+                            readonly property var opted: featureData
+                                                          && featureData.opted_in_projects
+                                                          ? featureData.opted_in_projects : []
+                            readonly property bool available: host.projectDigestAvailable
+                                                              ? host.projectDigestAvailable() : false
+
+                            QuietButton {
+                                id: digestRefreshAllButton
+                                objectName: "aiProjectDigestRefreshAll"
+                                height: theme.dvalue(28)
+                                text: qsTr("Refresh all opted-in projects")
+                                visible: projectDigestRow.available
+                                enabled: projectDigestRow.opted.length > 0
+                                Accessible.name: qsTr("Refresh all opted-in projects")
+                                Accessible.description: enabled
+                                    ? qsTr("With AI. One request per opted-in project; each project is reviewed on its own.")
+                                    : qsTr("No projects are opted in. Opt a project in from its Refresh digest menu.")
+                                onClicked: host.startRefreshAllDigest()
+                            }
+
+                            Column {
+                                width: parent.width
+                                spacing: theme.dvalue(5)
+
+                                Row {
+                                    width: parent.width
+                                    spacing: theme.dvalue(6)
+                                    visible: featureData
+                                             && (featureData.reconciliation_removed || 0) > 0
+
+                                    Label {
+                                        text: "\u26A0"
+                                        color: theme.warning
+                                        font.pixelSize: theme.scaled(12)
+                                        Accessible.ignored: true
+                                    }
+
+                                    Label {
+                                        objectName: "digestReconciliationNotice"
+                                        width: parent.width - digestReconciliationDismiss.width
+                                                 - theme.dvalue(30)
+                                        text: {
+                                            const count = featureData
+                                                          ? (featureData.reconciliation_removed || 0) : 0
+                                            return count === 1
+                                                ? qsTr("1 opted-in project no longer exists and was removed")
+                                                : qsTr("%1 opted-in projects no longer exist and were removed").arg(count)
+                                        }
+                                        color: theme.warning
+                                        font.pixelSize: theme.scaled(12)
+                                        wrapMode: Text.WordWrap
+                                        Accessible.name: text
+                                    }
+
+                                    QuietButton {
+                                        id: digestReconciliationDismiss
+                                        objectName: "digestReconciliationDismiss"
+                                        height: theme.dvalue(24)
+                                        text: qsTr("Dismiss")
+                                        Accessible.name: qsTr("Dismiss")
+                                        onClicked: host.dismissDigestReconciliation()
+                                    }
+                                }
+
+                                Label {
+                                    text: qsTr("Opted-in projects")
+                                    color: theme.text
+                                    font.pixelSize: theme.scaled(12)
+                                    font.bold: true
+                                }
+
+                                Label {
+                                    objectName: "digestNoOptedProjects"
+                                    width: parent.width
+                                    visible: projectDigestRow.opted.length === 0
+                                    text: qsTr("No projects opted in. Opt a project in from its Refresh digest menu.")
+                                    color: theme.textFaint
+                                    font.pixelSize: theme.scaled(12)
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                Repeater {
+                                    model: projectDigestRow.opted
+
+                                    Column {
+                                        width: parent.width
+                                        spacing: theme.dvalue(3)
+
+                                        Label {
+                                            objectName: "digestOptedName"
+                                            width: parent.width
+                                            text: modelData.name
+                                            color: theme.text
+                                            font.pixelSize: theme.scaled(13)
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Label {
+                                            objectName: "digestOptedHistory"
+                                            width: parent.width
+                                            text: modelData.history || qsTr("No refreshes yet.")
+                                            color: theme.textMuted
+                                            font.pixelSize: theme.scaled(12)
+                                            wrapMode: Text.WordWrap
+                                        }
+
+                                        Row {
+                                            spacing: theme.dvalue(6)
+
+                                            QuietButton {
+                                                objectName: "digestOptedRefresh"
+                                                height: theme.dvalue(26)
+                                                text: qsTr("Refresh")
+                                                enabled: projectDigestRow.available
+                                                Accessible.name: qsTr("Refresh %1").arg(modelData.name)
+                                                Accessible.description: enabled ? ""
+                                                    : qsTr("Turn on Project digest and configure a provider to refresh.")
+                                                onClicked: host.startProjectDigest(modelData.name, false, digestOptedRefresh)
+                                            }
+
+                                            QuietButton {
+                                                objectName: "digestOptedFull"
+                                                height: theme.dvalue(26)
+                                                text: qsTr("Full re-synthesis…")
+                                                enabled: projectDigestRow.available
+                                                Accessible.name: qsTr("Full re-synthesis for %1").arg(modelData.name)
+                                                Accessible.description: enabled ? ""
+                                                    : qsTr("Turn on Project digest and configure a provider to refresh.")
+                                                onClicked: host.startProjectDigest(modelData.name, true, digestOptedFull)
+                                            }
+
+                                            QuietButton {
+                                                objectName: "digestOptedRemove"
+                                                height: theme.dvalue(26)
+                                                text: qsTr("Remove")
+                                                Accessible.name: qsTr("Remove %1").arg(modelData.name)
+                                                onClicked: journal.digest_remove_opt_in(modelData.id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         QuietButton {
                             id: weeklyReviewFeatureButton
                             objectName: "aiWeeklyReviewButton"
@@ -1880,6 +2041,7 @@ function saveEditor() {
                             objectName: featureData
                                         ? "aiFeatureHistory_" + featureData.id : ""
                             width: parent.width
+                            visible: featureData && featureData.id !== "project_digest"
                             text: settingsPage.featureHistoryLine(featureData)
                             color: theme.textMuted
                             font.pixelSize: theme.scaled(12)

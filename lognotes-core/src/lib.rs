@@ -46,6 +46,6 @@ pub use model::{
 pub use order::key_between;
 pub use project::{
     BlockRef, Brief, BriefItem, ConsolidationRequest, ConsolidationResult, DigestInfo,
-    ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate, TimelineEntry,
+    ExpectedBase, ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate, TimelineEntry,
 };
 pub use store::{ReplaceBlock, Replaced, Store, is_date_name, quarter_of};

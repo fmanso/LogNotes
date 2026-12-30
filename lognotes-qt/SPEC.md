@@ -860,7 +860,10 @@ the port. Closing the app closes the listener; the MCP binary then reports “Lo
 
 The only write tool is `apply_project_consolidation`; reads are `get_project_context`, `search_notes`,
 `get_page`, `get_day`, `get_agenda`, and `get_backlinks`. There is no SQL, generic block edit, page delete,
-settings change, backup, restore, or file access in the bridge.
+settings change, backup, restore, or file access in the bridge. The tool names and JSON shapes are unchanged;
+`project_context` returns the narrower #104 scope (generated content excluded), and
+`apply_project_consolidation` accepts the additive optional `clear_brief` boolean and `expected_base`
+object (`last_consolidated` plus `digest_hash`, or absent/null for no check).
 
 A consolidation is refused with `editor_busy` while a block editor owns the caret. The QML editor reports
 focus through `set_agent_busy`; the bridge checks it before dispatching a write. Reads remain available.

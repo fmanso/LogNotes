@@ -38,6 +38,7 @@ Item {
                 "marker": line.marker || "",
                 "scheduled": line.scheduled || "",
                 "badge": line.badge || "",
+                "note": line.note || "",
                 "citations": citationLinks(line.citations || [])
             })
             next[i] = true
@@ -60,6 +61,27 @@ Item {
 
     function selectionCount() {
         return countChecked(checked)
+    }
+
+    function isLineChecked(index) {
+        return checked[index] === true
+    }
+
+    function setLineChecked(index, value, silent) {
+        if (index < 0 || index >= treeModel.count) {
+            return
+        }
+        if (checked[index] === value) {
+            return
+        }
+        const next = Object.assign({}, checked)
+        next[index] = value
+        checked = next
+        selectedCount = countChecked(next)
+        selectionChanged()
+        if (!silent) {
+            lineToggled(index)
+        }
     }
 
     function toggle(index) {
@@ -114,6 +136,7 @@ Item {
         if (line.marker !== "") parts.push(line.marker)
         if (line.scheduled !== "") parts.push(line.scheduled)
         if (line.badge !== "") parts.push(line.badge)
+        if (line.note !== "") parts.push(line.note)
         if (line.citations !== "") {
             parts.push(line.citations)
         }
@@ -152,7 +175,7 @@ Item {
             id: treeRow
             objectName: body.rowObjectName
             width: treeList.width
-            height: model.citations !== ""
+            height: (model.citations !== "" || model.note !== "")
                     ? theme.dvalue(46) : theme.dvalue(30)
 
             Accessible.role: Accessible.ListItem
@@ -164,7 +187,7 @@ Item {
                 id: treeCheck
                 objectName: body.checkObjectName
                 x: 4 + model.depth * 18
-                y: model.citations !== ""
+                y: (model.citations !== "" || model.note !== "")
                    ? theme.dvalue(13) : (parent.height - height) / 2
                 width: theme.dvalue(16)
                 height: theme.dvalue(16)
@@ -264,15 +287,32 @@ Item {
                     }
                 }
 
-                Label {
-                    id: treeCitations
-                    objectName: "aiTreeCitations"
-                    visible: model.citations !== ""
+                Row {
+                    id: treeSecondLine
                     width: parent.width
-                    text: model.citations
-                    color: theme.textMuted
-                    font.pixelSize: theme.scaled(11)
-                    wrapMode: Text.WordWrap
+                    spacing: theme.dvalue(6)
+                    visible: model.note !== "" || model.citations !== ""
+
+                    Label {
+                        id: treeNote
+                        objectName: "aiTreeNote"
+                        visible: model.note !== ""
+                        text: model.note
+                        color: theme.textMuted
+                        font.pixelSize: theme.scaled(11)
+                        wrapMode: Text.NoWrap
+                    }
+
+                    Label {
+                        id: treeCitations
+                        objectName: "aiTreeCitations"
+                        visible: model.citations !== ""
+                        width: parent.width - (treeNote.visible ? treeNote.width + treeSecondLine.spacing : 0)
+                        text: model.citations
+                        color: theme.textMuted
+                        font.pixelSize: theme.scaled(11)
+                        wrapMode: Text.WordWrap
+                    }
                 }
             }
         }

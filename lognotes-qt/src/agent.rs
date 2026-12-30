@@ -7,7 +7,7 @@
 use chrono::Local;
 use lognotes_core::project::{
     BlockRef, Brief, BriefItem, ConsolidationRequest, ConsolidationResult, DigestInfo,
-    ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate, TimelineEntry,
+    ExpectedBase, ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate, TimelineEntry,
 };
 use lognotes_core::{BlockRow, Marker, Page, PageKind, ReferenceRow, SearchResults, Store};
 use serde_json::{Value, json};
@@ -233,6 +233,12 @@ fn consolidation_request(params: &Value) -> Result<ConsolidationRequest, String>
             Ok(TaskUpdate { block_id, marker })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let clear_brief = match params.get("clear_brief") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("clear_brief must be true or false".to_string()),
+    };
+    let expected_base = parse_expected_base(params.get("expected_base"))?;
     Ok(ConsolidationRequest {
         page,
         through,
@@ -240,7 +246,62 @@ fn consolidation_request(params: &Value) -> Result<ConsolidationRequest, String>
         timeline_entries,
         tasks_to_create,
         task_updates,
+        clear_brief,
+        expected_base,
     })
+}
+
+fn parse_expected_base(value: Option<&Value>) -> Result<Option<ExpectedBase>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(object) = value.as_object() else {
+        return Err("malformed expected_base: it must be an object".to_string());
+    };
+    let Some(last_value) = object.get("last_consolidated") else {
+        return Err(
+            "malformed expected_base: it needs both last_consolidated and digest_hash".to_string(),
+        );
+    };
+    let Some(hash_value) = object.get("digest_hash") else {
+        return Err(
+            "malformed expected_base: it needs both last_consolidated and digest_hash".to_string(),
+        );
+    };
+    let last_consolidated = match last_value {
+        Value::Null => None,
+        Value::String(text) => {
+            if lognotes_core::is_date_name(text) {
+                Some(text.clone())
+            } else {
+                return Err(
+                    "malformed expected_base: last_consolidated must be a date or null".to_string(),
+                );
+            }
+        }
+        _ => {
+            return Err(
+                "malformed expected_base: last_consolidated must be a date or null".to_string(),
+            );
+        }
+    };
+    let digest_hash = match hash_value {
+        Value::Null => None,
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        _ => {
+            return Err("malformed expected_base: digest_hash must be text or null".to_string());
+        }
+    };
+    if object.len() != 2 {
+        return Err("malformed expected_base: unknown fields".to_string());
+    }
+    Ok(Some(ExpectedBase {
+        last_consolidated,
+        digest_hash,
+    }))
 }
 
 fn brief_items(brief: &Value, key: &str) -> Result<Vec<BriefItem>, String> {
@@ -456,6 +517,163 @@ mod tests {
         assert!(line.contains("tasks_created=2"));
         assert!(line.contains("tasks_closed=1"));
         assert!(!line.contains("secret"));
+    }
+
+    #[test]
+    fn mcp_project_context_keeps_its_shape_with_the_narrower_scope() {
+        let mut store = Store::open_in_memory().expect("store");
+        let project = store.ensure_page("Project Alpha").expect("project");
+        store
+            .insert_block(project, None, "Human note visible")
+            .expect("human");
+        let generated = store
+            .insert_block(project, None, "## Decisions (auto-generated)")
+            .expect("generated");
+        let generated_child = store
+            .insert_block(project, Some(generated), "Generated decision")
+            .expect("generated child");
+        store.indent(generated_child).expect("indent");
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let journal = store.ensure_journal_page(&day).expect("journal");
+        store
+            .insert_block(journal, None, "Linked [[Project Alpha]]")
+            .expect("source");
+        let outcome = handle(
+            &mut store,
+            "project_context",
+            &json!({"page": "Project Alpha", "since": null, "full": false}),
+        );
+        let result = outcome.result.expect("context answer");
+        let value: Value = serde_json::from_str(&result).expect("json");
+        let keys: Vec<&str> = value
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        for key in [
+            "project",
+            "digest",
+            "sources",
+            "agent_tasks",
+            "human_open_tasks",
+            "nothing_new",
+        ] {
+            assert!(keys.contains(&key), "missing {key} in {keys:?}");
+        }
+        assert_eq!(keys.len(), 6, "shape stayed unchanged: {keys:?}");
+        let notes = value["digest"]["human_notes"].to_string();
+        assert!(notes.contains("Human note visible"));
+        assert!(!notes.contains("Generated decision"));
+        assert_eq!(value["sources"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn mcp_expected_base_clear_flag_and_backwards_through_follow_the_contract() {
+        let mut store = Store::open_in_memory().expect("store");
+        let project = store.ensure_page("Project Alpha").expect("project");
+        let today = chrono::Local::now()
+            .date_naive()
+            .format("%Y-%m-%d")
+            .to_string();
+        let earlier = (chrono::Local::now().date_naive() - chrono::Days::new(1))
+            .format("%Y-%m-%d")
+            .to_string();
+        let brief_params = json!({
+            "page": "Project Alpha",
+            "through": today,
+            "brief": {"current_state": [{"text": "State", "sources": [earlier]}]},
+            "expected_base": null
+        });
+        let first = handle(&mut store, "project_consolidation", &brief_params);
+        assert!(first.result.is_ok(), "{:?}", first.result);
+        let (last, hash) = store.digest_base(project).expect("base");
+        assert_eq!(last.as_deref(), Some(today.as_str()));
+        assert!(hash.is_some());
+
+        // A present partial or malformed expected_base is refused and writes nothing.
+        for malformed in [
+            json!({"last_consolidated": last}),
+            json!({"last_consolidated": null}),
+            json!({"last_consolidated": "not-a-date", "digest_hash": hash}),
+            json!({"last_consolidated": last, "digest_hash": 5}),
+            json!("nope"),
+        ] {
+            let params = json!({
+                "page": "Project Alpha",
+                "through": today,
+                "timeline_entries": [{"date": today, "text": "Should not land"}],
+                "expected_base": malformed
+            });
+            let outcome = handle(&mut store, "project_consolidation", &params);
+            assert!(outcome.result.is_err(), "malformed base accepted: {params}");
+            assert!(!outcome.changed);
+        }
+
+        // A mismatched well-formed base is refused.
+        let mismatch = json!({
+            "page": "Project Alpha",
+            "through": today,
+            "timeline_entries": [{"date": today, "text": "Should not land"}],
+            "expected_base": {"last_consolidated": last, "digest_hash": "wrong"}
+        });
+        let outcome = handle(&mut store, "project_consolidation", &mismatch);
+        assert!(outcome.result.is_err());
+        assert!(!outcome.changed);
+
+        // A backwards through is refused even with expected_base absent.
+        let backwards = json!({
+            "page": "Project Alpha",
+            "through": earlier,
+            "timeline_entries": [{"date": earlier, "text": "Backwards"}]
+        });
+        let outcome = handle(&mut store, "project_consolidation", &backwards);
+        assert!(outcome.result.is_err());
+        assert!(!outcome.changed);
+
+        // Absent expected_base applies (existing agents unchanged); empty brief keeps the brief.
+        let keep = json!({
+            "page": "Project Alpha",
+            "through": today,
+            "timeline_entries": [{"date": today, "text": "Timeline only"}]
+        });
+        let outcome = handle(&mut store, "project_consolidation", &keep);
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+        assert!(outcome.changed);
+        let blocks = store.page_blocks_all(project).expect("blocks");
+        assert!(blocks.iter().any(|block| block.content.contains("State")));
+
+        // Explicit clear_brief removes the brief; omitted flag cannot.
+        let clear = json!({
+            "page": "Project Alpha",
+            "through": today,
+            "clear_brief": true
+        });
+        let outcome = handle(&mut store, "project_consolidation", &clear);
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+        let blocks = store.page_blocks_all(project).expect("blocks");
+        assert!(
+            !blocks
+                .iter()
+                .any(|block| block.content == "### Current state")
+        );
+        assert!(
+            blocks
+                .iter()
+                .any(|block| block.content.contains("Timeline only"))
+        );
+
+        // With a matching explicit expected_base the write succeeds.
+        let (last_now, hash_now) = store.digest_base(project).expect("base");
+        let matching = json!({
+            "page": "Project Alpha",
+            "through": today,
+            "timeline_entries": [{"date": today, "text": "Matched base"}],
+            "expected_base": {"last_consolidated": last_now, "digest_hash": hash_now}
+        });
+        let outcome = handle(&mut store, "project_consolidation", &matching);
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+        assert!(outcome.changed);
     }
 
     // Scenario: agent-bridge / Bridge use is local and auditable / Applied consolidation is logged

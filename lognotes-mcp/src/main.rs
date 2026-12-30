@@ -280,7 +280,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "get_project_context",
-            "description": "Read a named project page, its agent digest, its human notes, and every explicit journal source root with its children and ancestor framing. The app must be running.",
+            "description": "Read a named project page, its agent digest, its human notes, and every explicit journal source root with its children and ancestor framing. Generated roots and sections are excluded from human notes, sources and human open tasks. The app must be running.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -293,7 +293,7 @@ fn tools() -> Value {
         },
         {
             "name": "apply_project_consolidation",
-            "description": "Write one project digest, timeline, and agent tasks as a single undoable action. Only the agent-owned digest section and the marked agent task block are touched. The app must be running.",
+            "description": "Write one project digest, timeline, and agent tasks as a single undoable action. An empty brief keeps the existing brief; clear_brief: true removes it explicitly. expected_base optionally guards the marker and digest hash. Only the agent-owned digest section and the marked agent task block are touched. The app must be running.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -309,7 +309,17 @@ fn tools() -> Value {
                     },
                     "timeline_entries": {"$ref": "#/definitions/timeline_entries"},
                     "tasks_to_create": {"$ref": "#/definitions/tasks"},
-                    "task_updates": {"$ref": "#/definitions/task_updates"}
+                    "task_updates": {"$ref": "#/definitions/task_updates"},
+                    "clear_brief": {"type": "boolean", "description": "Remove the existing brief, keeping the marker and timeline. Omit to keep it when the proposed brief is empty."},
+                    "expected_base": {
+                        "type": "object",
+                        "description": "Optional stale-write guard: both last_consolidated (date or null) and digest_hash (text or null) must match the current digest. Omit or null for no check.",
+                        "properties": {
+                            "last_consolidated": {"type": ["string", "null"]},
+                            "digest_hash": {"type": ["string", "null"]}
+                        },
+                        "required": ["last_consolidated", "digest_hash"]
+                    }
                 },
                 "required": ["page", "through"],
                 "definitions": {

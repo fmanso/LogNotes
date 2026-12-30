@@ -474,6 +474,19 @@ impl WeeklySheetView<'_> {
     }
 }
 
+pub(crate) fn pending_sheet_meta(
+    created_at: &str,
+    expires_at: &str,
+    now: DateTime<Local>,
+) -> PendingSheetMeta {
+    PendingSheetMeta {
+        created_at: created_at.to_string(),
+        expires_at: expires_at.to_string(),
+        ready_label: format!("Ready {}", relative_past(created_at, now)),
+        expires_label: expires_phrase(expires_at, now),
+    }
+}
+
 pub(crate) struct PendingSheetMeta {
     pub created_at: String,
     pub expires_at: String,
@@ -575,6 +588,146 @@ impl DayCloseSheetView<'_> {
             "standup": self.standup,
         });
         if let (Some(object), Some(meta)) = (value.as_object_mut(), &self.pending_meta) {
+            object.insert("created_at".to_string(), json!(meta.created_at));
+            object.insert("expires_at".to_string(), json!(meta.expires_at));
+            object.insert("ready_label".to_string(), json!(meta.ready_label));
+            object.insert("expires_label".to_string(), json!(meta.expires_label));
+        }
+        value.to_string()
+    }
+}
+
+pub(crate) struct ProjectDigestSheetView<'a> {
+    pub kind: &'a str,
+    pub generation: u64,
+    pub title: &'a str,
+    pub page_name: &'a str,
+    pub full_warning: &'a str,
+    pub mode: &'a str,
+    pub sentence: &'a str,
+    pub confirm_line: &'a str,
+    pub confirm_send_label: &'a str,
+    pub confirm_back: bool,
+    pub error: &'a str,
+    pub raw: &'a str,
+    pub hint: bool,
+    pub full: bool,
+    pub lines: &'a [lognotes_core::ai::project_digest::DigestSheetLine],
+    pub dropped: usize,
+    pub capped_output: usize,
+    pub truncated_input: lognotes_core::ai::TruncatedInput,
+    pub warning_text: &'a str,
+    pub accept_confirm_label: &'a str,
+    pub stale: bool,
+    pub stale_sentence: &'a str,
+    pub empty_reply: bool,
+    pub deferred_notice: &'a str,
+    pub has_existing_brief: bool,
+    pub brief_off: bool,
+    pub brief_line_indices: &'a [usize],
+    pub total_days: usize,
+    pub pending_id: Option<i64>,
+    pub pending_meta: Option<&'a PendingSheetMeta>,
+    pub extra_action_text: &'a str,
+    pub extra_action_enabled: bool,
+    pub close_enabled: bool,
+    pub close_disabled_reason: &'a str,
+    pub host: &'a str,
+    pub model: &'a str,
+    pub batch: Option<Value>,
+    pub batch_confirm: bool,
+}
+
+impl ProjectDigestSheetView<'_> {
+    pub fn to_json(&self) -> String {
+        let lines: Vec<Value> = self
+            .lines
+            .iter()
+            .map(|line| {
+                json!({
+                    "index": line.index,
+                    "depth": line.depth,
+                    "text": line.text,
+                    "marker": "",
+                    "scheduled": "",
+                    "badge": line.badge,
+                    "citations": line.citations,
+                    "note": line.note,
+                })
+            })
+            .collect();
+        let body = if self.mode == "result"
+            && !self.lines.is_empty()
+            && !self.stale
+            && !self.empty_reply
+            && self.batch.is_none()
+        {
+            "tree"
+        } else {
+            ""
+        };
+        let mut value = json!({
+            "active": true,
+            "kind": self.kind,
+            "feature": lognotes_core::ai::project_digest::FEATURE_ID,
+            "generation": self.generation,
+            "mode": self.mode,
+            "title": self.title,
+            "page_name": self.page_name,
+            "full_warning": self.full_warning,
+            "sentence": self.sentence,
+            "confirm_line": self.confirm_line,
+            "confirm_send_label": self.confirm_send_label,
+            "confirm_back": self.confirm_back,
+            "error": self.error,
+            "raw": self.raw,
+            "hint": self.hint,
+            "full": self.full,
+        });
+        let counters = json!({
+            "dropped": self.dropped,
+            "capped_output": self.capped_output,
+            "truncated_blocks": self.truncated_input.blocks,
+            "truncated_days": self.truncated_input.days,
+        });
+        let tail = json!({
+            "body": body,
+            "body_kind": if self.kind == "pending" { "pending" } else { "" },
+            "fixture_text": "",
+            "lines": lines,
+            "selected_count": self.lines.len(),
+            "total_count": self.lines.len(),
+            "accept_label": "Accept",
+            "cancel_label": "Cancel",
+            "pending_id": self.pending_id,
+            "warning_text": self.warning_text,
+            "accept_confirm_label": self.accept_confirm_label,
+            "stale": self.stale,
+            "stale_sentence": self.stale_sentence,
+            "empty_reply": self.empty_reply,
+            "deferred_notice": self.deferred_notice,
+            "has_existing_brief": self.has_existing_brief,
+            "brief_off": self.brief_off,
+            "brief_line_indices": self.brief_line_indices,
+            "total_days": self.total_days,
+            "extra_action_text": self.extra_action_text,
+            "extra_action_enabled": self.extra_action_enabled,
+            "close_enabled": self.close_enabled,
+            "close_disabled_reason": self.close_disabled_reason,
+            "batch": self.batch,
+            "batch_confirm": self.batch_confirm,
+            "host": self.host,
+            "model": self.model,
+        });
+        if let Some(object) = value.as_object_mut() {
+            object.insert("counters".to_string(), counters);
+            if let Some(tail_object) = tail.as_object() {
+                for (key, item) in tail_object {
+                    object.insert(key.clone(), item.clone());
+                }
+            }
+        }
+        if let (Some(object), Some(meta)) = (value.as_object_mut(), self.pending_meta) {
             object.insert("created_at".to_string(), json!(meta.created_at));
             object.insert("expires_at".to_string(), json!(meta.expires_at));
             object.insert("ready_label".to_string(), json!(meta.ready_label));
@@ -782,11 +935,34 @@ pub(crate) fn store_state(store: &Store) -> String {
                             .cloned()
                             .unwrap_or_else(|| spec.default.clone())
                     };
-                    spec.to_json(value)
+                    let mut item = spec.to_json(value);
+                    if feature.id == lognotes_core::ai::project_digest::FEATURE_ID
+                        && spec.kind == lognotes_core::ai::SettingKind::Schedule
+                        && let Some(object) = item.as_object_mut()
+                    {
+                        let mode = feature_settings
+                            .schedule
+                            .as_ref()
+                            .map(|schedule| schedule.mode);
+                        let description = match mode {
+                            Some(lognotes_core::ai::ScheduleMode::Daily) => {
+                                "Runs daily at the chosen time and sends without asking."
+                            }
+                            Some(lognotes_core::ai::ScheduleMode::Weekly) => {
+                                "Runs weekly on the chosen day and sends without asking."
+                            }
+                            _ => "Runs only when you start it.",
+                        };
+                        object.insert(
+                            "description".to_string(),
+                            json!(description),
+                        );
+                    }
+                    item
                 })
                 .collect();
             let schedule = schedule_json(feature, &feature_settings);
-            json!({
+            let mut value = json!({
                 "id": feature.id,
                 "title": feature.title,
                 "blurb": feature.blurb,
@@ -809,7 +985,29 @@ pub(crate) fn store_state(store: &Store) -> String {
                     "last_success": history.last_success,
                     "line": history_line(&history, now_local),
                 },
-            })
+            });
+            if feature.id == lognotes_core::ai::project_digest::FEATURE_ID {
+                let ids = lognotes_core::ai::project_digest::opt_in_ids(store).unwrap_or_default();
+                let projects: Vec<Value> = ids
+                    .iter()
+                    .filter_map(|id| store.page(*id).ok())
+                    .map(|page| {
+                        json!({
+                            "id": page.id,
+                            "name": page.name,
+                            "history": lognotes_core::ai::project_digest::history_line(&runs, page.id),
+                        })
+                    })
+                    .collect();
+                let removed = lognotes_core::ai::project_digest::reconciled_removed(store)
+                    .unwrap_or(0);
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("opted_in_projects".to_string(), json!(projects));
+                    object.insert("reconciliation_removed".to_string(), json!(removed));
+                    object.insert("projects_setting".to_string(), json!(ids));
+                }
+            }
+            value
         })
         .collect();
 

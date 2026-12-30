@@ -213,6 +213,13 @@ other text to keep a human note in sources. A human block added as a child under
 inside the generated section: it is excluded from sources, and a feature refreshing that section may
 replace it. Exclusion alone never deletes or rewrites a block.
 
+**Project context scope (#104):** `Store::project_context` honours both predicates for every caller.
+`human_notes` is the page outside generated roots/sections; a linking block inside a generated subtree is
+not a journal source; generated descendants of a human source are pruned from its children; and
+`human_open_tasks` excludes generated roots/sections, `[ai]` tasks included. `agent_tasks` stays
+`[agent]`-owned only. The MCP tool names and JSON shape do not change, but external agents receive this
+strictly narrower scope: generated content is no longer fed back as human notes.
+
 **Task ownership** is separate: `project::is_agent_root` still matches only `[agent]`, so `[agent]`
 tasks belong to the external MCP agent and `[ai]` tasks belong to in-app features. `closable_agent_tasks`
 keeps refusing `[ai]` tasks; MCP can never close an in-app task and vice versa. Human blocks are never
@@ -322,9 +329,10 @@ run-log rows.
 Copy, fixed-order validation counters, generation guard, focus handling, keyboard operation and
 accessible names. Bodies plug into the frame:
 
-- `TreeLineBody.qml` — flat `{ index, depth, text, marker, scheduled, badge, citations }` lines with
-  checkboxes, parent-uncheck cascading, muted badge chips and `[[YYYY-MM-DD]]` citation lines. Used only
-  by `/dump` and day close/weekly review/project digest (#102/#103/#104).
+- `TreeLineBody.qml` — flat `{ index, depth, text, marker, scheduled, badge, citations, note }` lines
+  with checkboxes, parent-uncheck cascading, muted badge chips and `[[YYYY-MM-DD]]` citation lines. The
+  optional `note` is muted second-line text before the citations and is part of the row's accessible name
+  (#104). Used only by `/dump` and day close/weekly review/project digest (#102/#103/#104).
 - Feature-owned bodies for #105–#111 (answer, brief, inbox, triage, minutes, decisions, learnings) live
   in the same frame; the tree-line schema deliberately grows no editable fields, pickers or disabled
   rows. `FixtureBody.qml` is the #101 test/livetest fixture.
@@ -601,3 +609,92 @@ Settings rows from the registry schema: `Schedule` (`Manual`/`Weekly`, day Mon�
 `Manager update draft` (off), `Update tone` (`Plain`/`Formal`/`Brief`), `Items per section` (7), and
 the model/session overrides. The schedule summary reads `Runs weekly on Friday at 17:00 and sends
 without asking.` in weekly mode and `Runs only when you start it.` in manual mode.
+
+## Project digest refresh (#104)
+
+**Project digest** refreshes a named project page's living brief, timeline and `[agent]` tasks from the
+journal blocks that explicitly link it, without an external agent. It is off by default and works through
+the shared `ai::complete` path, `apply_consolidation`, composite undo and persistence tables.
+
+### Entry points and availability
+
+Available means the master switch and the feature switch are on and `lognotes-ai.json` is valid. On any
+named non-date page `PageHeader` shows **Refresh digest** and a `▾` menu (**Expand** menu: `Refresh digest`,
+`Full re-synthesis…`, checkable `Include in scheduled refresh`). `/digest`, listed in the slash menu and
+shortcuts help only when available on a named page, clears the token like `/close` and opens the sheet with
+the block row as focus return. The AI sub-view's Project digest row shows **Refresh all opted-in projects**
+and an **Opted-in projects** block (page names, per-project run-log history, Refresh / Full re-synthesis… /
+Remove); adding is only from the page menu. Invalid core targets show the journal-day, board or missing-page
+hint sentences and write nothing.
+
+### Scope, budget and stale protection
+
+The confirm line names the project, the complete source-day range that fits, that page notes, current digest
+and open tasks are included, and `host · model` (never headers, key or path). What leaves the machine is
+exactly `Store::project_context`: explicit journal sources (framing, root and human descendants), the page's
+human notes, current digest and both task lists. Generated content is never a source; agent tasks alone get
+short ids `t1…`, human open tasks none.
+
+`ai.feature.project_digest.budget_kib` (default 64, 16–256, step 8) counts fixed context plus complete source
+days oldest-first; the next whole day that does not fit and all later days are deferred (named in the sheet
+and counted as `truncated_input {blocks, days}`), never a partial day. `through` is the latest fully sent
+day, chosen by the app. Fixed context alone over budget, a single day over budget and full re-synthesis over
+budget stop before sending with zero provider calls, explain size/composition and the budget setting, and log
+a `refused` row attributed to the current `schedule_period` slot and `subject_id` = page id (backoff applies;
+no pending sheet; no billed-cap count). `through` never advances over unsent days.
+
+The reply is validated JSON:
+
+```json
+{"brief":{"current_state":[{"text":"…","citations":["b1"]}],"decisions":[],"open_questions":[]},
+ "timeline":[{"text":"…","citations":["b1"]}],
+ "tasks":[{"text":"…","citations":["b2","b3"]}],
+ "close_tasks":[{"id":"t2"}]}
+```
+
+The app drops items citing unsent ids, multi-day timeline items (timeline cites exactly one day), unknown
+`t`-ids and duplicates, counts `dropped`/`capped_output` (with `max_tasks`), derives each task's `source_day`
+as the newest cited day, keeps all cited days for brief items and renders `[[YYYY-MM-DD]]` links. Close tasks
+map `t`-ids to `block_id` locally; no fuzzy text matching. An empty proposed brief keeps the existing brief
+byte-identical; timeline-only, task-only and close-only runs apply their changes and advance the marker.
+Only the unchecked-by-default **Clear the existing brief** control (or the additive MCP `clear_brief: true`)
+removes the brief; auto mode never clears. A fully empty effective reply applies nothing, leaves the marker,
+logs outcome `empty` (billed), and prepares a pending sheet whose explicit **Mark consolidated through …**
+button advances only the marker via the core advance-only path (creating the section when missing, inserting
+a missing marker, refusing duplicate sections/markers, refusing non-advancing targets, one undo).
+
+Pending sheets capture the base `last_consolidated`, digest subtree hash and the exact sent chunk hash; on
+open and accept the current digest and recomputed chunk are checked, marking the sheet stale and refusing
+accept/advance-only when anything changed, while sources after `through` do not stale it. `apply_consolidation`
+and the advance-only path reject a backwards `through` for every caller; the MCP `expected_base` object is
+optional (absent/null = no check; present must carry both `last_consolidated` and `digest_hash`, else
+malformed and refused). Accepting updates the run row with `accepted_at`, `output_hash` over the resulting
+digest subtree, `complete` only when no days were deferred and nothing was dropped/capped/omitted; freshness
+is the latest accepted row for `(project_digest, through, page id)`. A hand-edited digest or an existing one
+with no recorded hash warns and requires the second **Replace the digest** confirmation.
+
+### Modes, schedules, batch refresh and Settings
+
+`ai.feature.project_digest.mode` is `review` (default) or `auto` (apply one undo step without a sheet, still
+logged, never clears the brief; manual auto runs report on the note line with `Ctrl+Z undoes it.`). Full
+re-synthesis always confirms with its larger scope, even with confirm off or auto. `Refresh all opted-in
+projects` makes one provider call per project sequentially with per-project progress and independent failures,
+preparing one pending sheet per ready project in review mode; a project that is nothing-new, refused or failed
+does not block the rest.
+
+`ai.feature.project_digest.projects` is a JSON list of page ids reconciled on load (missing ids dropped and
+reported until Dismiss). Cadence is global (`schedule.mode` `manual`/`daily`/`weekly`, `.schedule.day`,
+`.schedule.time` default 08:00) and due runs use `schedule_period` slots (daily date or ISO week `YYYY-Www`)
+keyed by page id, distinct from the semantic `through` period: `success` consumes the slot (deferred days
+included), `empty` holds it only for its recomputed chunk hash, `refused`/`failure` retry after backoff, a
+live pending sheet for the slot makes the project not due, and a not-due tick writes no row and makes no
+call. Local nothing-new runs write a local `empty` row with the fixed-context-plus-zero-days chunk hash and no
+provider call, holding the slot only for that hash. Review-mode scheduled runs prepare pending sheets behind
+the strip/chooser; auto applies behind the scenes. Turning the feature or master switch off purges pending
+digest sheets with the shared warning; expiry/purge are logged.
+
+Settings rows rendered from the registry: `Schedule`, `Mode`, `Input budget` (64 KiB), `Brief`, `Timeline`,
+`Tasks created`, `Tasks to close`, `Tasks per refresh` (5), plus the model/session overrides. The generic
+feature history line is hidden; per-project history lines read `ai_run_log` by `subject_id` (`Last refresh
+YYYY-MM-DD: applied, through …, N tasks created` / `marked consolidated through …` / `nothing to consolidate
+from N source days` / `nothing new since …` / `refused, …` / `failed`, or `No refreshes yet.`).

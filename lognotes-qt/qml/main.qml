@@ -927,6 +927,14 @@ ApplicationWindow {
             root.handleAiCopy()
         }
 
+        function onAi_announceChanged() {
+            const message = journal.ai_announce
+            if (message !== "") {
+                standupClipboard.announce(message)
+                journal.clear_ai_announce()
+            }
+        }
+
         function onRevisionChanged() {
             // `rebuilding` stays up for the rest of this turn: the delegate that was just destroyed
             // reports its blur *after* this handler, and that blur must not render the block the
@@ -1509,6 +1517,10 @@ ApplicationWindow {
     property int weeklyStaleAnnounceCount: 0
     property string aiSheetFocusMode: ""
     property int aiSheetFocusGeneration: -1
+    property bool digestClearBrief: false
+    property string digestTreeSignature: ""
+    property bool digestStaleAnnounced: false
+    property bool digestSettledFocused: false
 
     function dayCloseAvailable() {
         return root.aiState && root.aiState.enabled === true
@@ -1525,6 +1537,190 @@ ApplicationWindow {
     function weeklyDraftButtonEnabled() {
         if (!root.aiFeatureEnabled("weekly_review")) return false
         return root.aiFeatureSetting("weekly_review", "draft_button") === true
+    }
+
+    function projectDigestAvailable() {
+        return root.aiState && root.aiState.enabled === true
+                && root.aiFeatureEnabled("project_digest")
+                && root.aiState.provider && root.aiState.provider.status === "valid"
+    }
+
+    function projectDigestSlashAvailable() {
+        return root.projectDigestAvailable()
+                && journal.view === "page"
+                && !root.isDateName(journal.page_name || "")
+    }
+
+    function projectDigestFeature() {
+        const features = root.aiState && root.aiState.features ? root.aiState.features : []
+        for (let i = 0; i < features.length; i++) {
+            if (features[i].id === "project_digest") return features[i]
+        }
+        return null
+    }
+
+    function projectDigestOptedIn(pageName) {
+        if (!pageName) return false
+        const feature = root.projectDigestFeature()
+        const opted = feature && feature.opted_in_projects ? feature.opted_in_projects : []
+        for (let i = 0; i < opted.length; i++) {
+            if (opted[i].name === pageName) return true
+        }
+        return false
+    }
+
+    function startProjectDigest(pageName, full, opener) {
+        if (!pageName || !root.projectDigestAvailable()) return
+        const candidate = (opener !== undefined && opener !== null)
+                ? opener : root.activeFocusItem
+        root.aiSheetReturnItem = (candidate && typeof candidate.forceActiveFocus === "function")
+                ? candidate : null
+        root.digestClearBrief = false
+        root.digestTreeSignature = ""
+        root.digestStaleAnnounced = false
+        root.digestSettledFocused = false
+        journal.project_digest(pageName, full === true)
+    }
+
+    function toggleDigestOptIn(pageName, opted) {
+        if (!pageName) return
+        journal.digest_set_opt_in(pageName, opted === true)
+    }
+
+    function projectDigestFull() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "project_digest" || sheet.batch) return
+        journal.digest_full(sheet.generation || 0)
+    }
+
+    function digestClearAvailable() {
+        const sheet = root.aiSheet
+        return sheet && sheet.active === true
+                && sheet.feature === "project_digest"
+                && sheet.mode === "result"
+                && sheet.body === "tree"
+                && sheet.has_existing_brief === true
+                && sheet.empty_reply !== true
+                && sheet.stale !== true
+    }
+
+    function digestBriefLineIndices() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "project_digest") return []
+        return sheet.brief_line_indices || []
+    }
+
+    function digestBriefUnchecked() {
+        const indices = root.digestBriefLineIndices()
+        for (let i = 0; i < indices.length; i++) {
+            if (aiFixtureTree.isLineChecked(indices[i])) return false
+        }
+        return indices.length > 0
+    }
+
+    function digestSelectionHasBriefOrTimeline() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.body !== "tree") return false
+        const lines = sheet.lines || []
+        for (let i = 0; i < lines.length; i++) {
+            const badge = lines[i].badge || ""
+            if (badge === "Current state" || badge === "Decisions"
+                    || badge === "Open questions" || badge === "Timeline") {
+                if (aiFixtureTree.isLineChecked(lines[i].index)) return true
+            }
+        }
+        return false
+    }
+
+    function hasUncheckedDigestLine() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.body !== "tree") return false
+        return aiFixtureTree.selectedCount < aiFixtureTree.lineCount
+    }
+
+    function digestNoticeText() {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "project_digest") return ""
+        if (sheet.mode !== "result") return ""
+        if (sheet.stale === true || sheet.empty_reply === true) return ""
+        if (sheet.body !== "tree") return ""
+        const parts = []
+        if (sheet.deferred_notice && sheet.deferred_notice !== "") {
+            parts.push(sheet.deferred_notice)
+        }
+        const keepExisting = sheet.has_existing_brief === true
+        const briefOff = sheet.brief_off === true
+        const briefLines = sheet.brief_line_indices || []
+        const allBriefUnchecked = briefLines.length > 0 && root.digestBriefUnchecked()
+        const clearTicked = root.digestClearBrief === true
+        const existingKept = keepExisting && !clearTicked
+                && (briefLines.length === 0 || allBriefUnchecked)
+        if (existingKept) {
+            parts.push(qsTr("The existing brief will be kept; unchecked brief lines are not written."))
+        }
+        if (briefOff) {
+            parts.push(qsTr("Brief is off in Settings; the existing brief will be kept."))
+        }
+        let unchecked = []
+        if (root.hasUncheckedDigestLine()) {
+            for (let i = 0; i < aiFixtureTree.lineCount; i++) {
+                if (!aiFixtureTree.isLineChecked(i)) unchecked.push(i)
+            }
+        }
+        let uncheckedBriefOnly = unchecked.length > 0
+        for (let i = 0; i < unchecked.length; i++) {
+            if (briefLines.indexOf(unchecked[i]) < 0) uncheckedBriefOnly = false
+        }
+        if (unchecked.length > 0
+                && !(existingKept && uncheckedBriefOnly)
+                && !(clearTicked && uncheckedBriefOnly)) {
+            parts.push(qsTr("This refresh will be partial; unchecked lines are not written."))
+        }
+        if (clearTicked) {
+            parts.push(qsTr("The existing brief will be cleared; proposed brief lines will not be written."))
+        }
+        return parts.join(" ")
+    }
+
+    function handleDigestClearToggle(checked) {
+        if (root.digestClearBrief === checked) return
+        root.digestClearBrief = checked
+        if (checked) {
+            const indices = root.digestBriefLineIndices()
+            for (let i = 0; i < indices.length; i++) {
+                aiFixtureTree.setLineChecked(indices[i], false, true)
+            }
+            standupClipboard.announce(
+                qsTr("The existing brief will be cleared. Proposed brief lines will not be written."))
+        }
+    }
+
+    function handleDigestTreeToggle(index) {
+        const sheet = root.aiSheet
+        if (!sheet || sheet.feature !== "project_digest") return
+        if (root.digestClearBrief === true && aiFixtureTree.isLineChecked(index)
+                && (sheet.brief_line_indices || []).indexOf(index) >= 0) {
+            root.digestClearBrief = false
+        }
+    }
+
+    function startRefreshAllDigest() {
+        if (!root.projectDigestAvailable()) return
+        root.aiSheetReturnItem = root.activeFocusItem
+        root.digestClearBrief = false
+        journal.digest_refresh_all()
+    }
+
+    function openDigestBatchReview(pendingId) {
+        if (!pendingId) return
+        if (root.aiSheetReturnItem === null) {
+            root.aiSheetReturnItem = aiPendingStrip
+        }
+        journal.review_ai_pending(pendingId)
+    }
+
+    function dismissDigestReconciliation() {
+        journal.digest_dismiss_reconciliation()
     }
 
     function startWeeklyReview(opener) {
@@ -1678,12 +1874,44 @@ ApplicationWindow {
         root.aiSheet = sheet
         if (sheet.active) {
             const generation = sheet.generation || 0
-            if (generation !== root.aiSheetSeenGeneration) {
+            const newGeneration = generation !== root.aiSheetSeenGeneration
+            if (newGeneration) {
                 root.aiSheetSeenGeneration = generation
                 root.aiSheetCopied = false
                 root.aiSheetStatusText = ""
+                root.digestStaleAnnounced = false
+                root.digestSettledFocused = false
             }
-            if (sheet.feature === "weekly_review") {
+            if (sheet.feature === "project_digest") {
+                root.weeklyIncludeDraft = false
+                root.weeklyDraftRevision = -1
+                root.weeklyDraftWasStale = false
+                if (sheet.mode === "result" && sheet.body === "tree") {
+                    const signature = JSON.stringify(sheet.lines || [])
+                    if (generation !== root.aiTreeGeneration
+                            || signature !== root.digestTreeSignature) {
+                        root.aiTreeGeneration = generation
+                        root.digestTreeSignature = signature
+                        aiFixtureTree.setLines(sheet.lines || [])
+                        root.digestClearBrief = false
+                    }
+                } else if (newGeneration && sheet.mode !== "confirm") {
+                    root.aiTreeGeneration = -1
+                    root.digestTreeSignature = ""
+                    aiFixtureTree.setLines([])
+                    root.digestClearBrief = false
+                }
+                if (sheet.stale === true && !root.digestStaleAnnounced) {
+                    root.digestStaleAnnounced = true
+                    standupClipboard.announce(sheet.stale_sentence
+                        || qsTr("The digest or its sources changed since this sheet was prepared; re-run the refresh."))
+                }
+                if (sheet.batch && sheet.batch.settled === true
+                        && sheet.mode === "result" && !root.digestSettledFocused) {
+                    root.digestSettledFocused = true
+                    aiSheetFocus.restart()
+                }
+            } else if (sheet.feature === "weekly_review") {
                 const draft = sheet.draft === undefined ? null : sheet.draft
                 const revision = draft !== null ? (draft.revision || 0) : -1
                 if (revision !== root.weeklyDraftRevision) {
@@ -1735,11 +1963,15 @@ ApplicationWindow {
             }
         } else {
             root.aiTreeGeneration = -1
+            root.digestTreeSignature = ""
             root.weeklyIncludeDraft = false
             root.weeklyDraftRevision = -1
             root.weeklyDraftWasStale = false
             root.aiSheetFocusMode = ""
             root.aiSheetFocusGeneration = -1
+            root.digestClearBrief = false
+            root.digestStaleAnnounced = false
+            root.digestSettledFocused = false
             aiFixtureTree.setLines([])
             if (aiReviewDialog.opened) {
                 aiReviewDialog.close()
@@ -1866,6 +2098,7 @@ ApplicationWindow {
         { name: "Time", description: qsTr("Insert the current time"), match: "time now clock", action: "time" },
         { name: "Dump and sort", description: qsTr("Turn this block into a tree"), match: "dump sort tidy ai", action: "dump" },
         { name: "Close the day", description: qsTr("Draft this day's close with AI"), match: "close day", action: "close-day", needsDate: true },
+        { name: "Refresh digest", description: qsTr("Refresh this page's digest with AI"), match: "digest refresh project", action: "digest", needsNamedPage: true },
         { name: "Fold/Unfold block", description: qsTr("Fold or unfold this block"), match: "fold unfold collapse expand", action: "fold" },
         { name: "Delete block", description: qsTr("Delete this block and its children"), match: "delete remove", action: "delete" },
         { name: "Indent block", description: qsTr("Indent this block"), match: "indent nest", action: "indent" },
@@ -1890,6 +2123,7 @@ ApplicationWindow {
         return root.blockCommands.filter(function (command) {
             if (command.action === "dump") return root.aiFeatureActive("dump")
             if (command.action === "close-day") return root.dayCloseAvailable()
+            if (command.action === "digest") return root.projectDigestSlashAvailable()
             return true
         })
     }
@@ -1916,6 +2150,7 @@ ApplicationWindow {
         for (let i = 0; i < commands.length; i++) {
             const command = commands[i]
             if (command.needsDate === true && !root.isDateName(date || "")) continue
+            if (command.needsNamedPage === true && !root.projectDigestSlashAvailable()) continue
             const words = (command.name + " " + command.match).toLowerCase().split(" ")
             for (let w = 0; w < words.length; w++) {
                 if (words[w].startsWith(needle)) {
@@ -2420,6 +2655,24 @@ ApplicationWindow {
         } else if (action === "indent" || action === "outdent") {
             root.moveSlashBlock(action, row, item, editor)
             return
+        } else if (action === "digest") {
+            if (!root.projectDigestSlashAvailable()) return
+            const pageName = journal.page_name || ""
+            if (pageName === "") return
+            const rewrittenDigest = root.slashRewrite("")
+            const blockIdDigest = item ? item.rowBlockId : -1
+            root.dropUnsavedRow(row)
+            root.dropSlash()
+            root.editingRow = row
+            root.focusRow = row
+            root.focusCursor = start
+            root.wantsFocus = true
+            root.rebuilding = true
+            journal.edit(row, rewrittenDigest)
+            if (editor) editor.text = rewrittenDigest
+            root.dayCloseReturn = { "kind": "editor", "row": row, "blockId": blockIdDigest }
+            root.startProjectDigest(pageName, false, null)
+            return
         } else if (action === "close-day") {
             const date = item ? (item.rowDate || "") : ""
             if (!root.dayCloseAvailable()) return
@@ -2727,6 +2980,33 @@ ApplicationWindow {
         }
     }
 
+    Component {
+        id: digestPanelComponent
+
+        ProjectDigestPanel {
+            host: root
+            theme: appTheme
+        }
+    }
+
+    Component {
+        id: digestBatchPanelComponent
+
+        ProjectDigestBatchList {
+            host: root
+            theme: appTheme
+        }
+    }
+
+    Component {
+        id: digestConfirmExtraComponent
+
+        ProjectDigestConfirmExtra {
+            host: root
+            theme: appTheme
+        }
+    }
+
     AiReviewDialog {
         id: aiReviewDialog
         host: root
@@ -2746,13 +3026,18 @@ ApplicationWindow {
                          && root.aiSheet.confirm_send_label !== ""
                          ? root.aiSheet.confirm_send_label : qsTr("Send")
         confirmExtraComponent: root.aiSheet && root.aiSheet.active === true
-                               && root.aiSheet.feature === "weekly_review"
-                               && (root.aiSheet.mode === "confirm"
-                                   || (root.aiSheet.mode === "error"
-                                       && root.aiSheet.hint === true
-                                       && root.aiSheet.week_switch === true))
-                               ? weeklyWeekSelectorComponent : null
-        hintExtraVisible: root.aiSheet && root.aiSheet.hint === true
+                               && root.aiSheet.feature === "project_digest"
+                               ? (root.aiSheet.batch ? digestBatchPanelComponent
+                                                     : digestConfirmExtraComponent)
+                               : (root.aiSheet && root.aiSheet.active === true
+                                  && root.aiSheet.feature === "weekly_review"
+                                  && (root.aiSheet.mode === "confirm"
+                                      || (root.aiSheet.mode === "error"
+                                          && root.aiSheet.hint === true
+                                          && root.aiSheet.week_switch === true))
+                                  ? weeklyWeekSelectorComponent : null)
+        hintExtraVisible: root.aiSheet && root.aiSheet.feature === "weekly_review"
+                          && root.aiSheet.hint === true
                           && root.aiSheet.week_switch === true
         busyVisible: root.aiSheet && root.aiSheet.active === true
                      && (root.aiSheet.mode === "busy" || root.aiSheet.mode === "draft_busy")
@@ -2786,20 +3071,51 @@ ApplicationWindow {
                     ? root.aiSheet.accept_label : qsTr("Accept")
         cancelText: root.aiSheet && root.aiSheet.cancel_label
                     ? root.aiSheet.cancel_label : qsTr("Cancel")
-        warningText: root.aiSheet && root.aiSheet.warning_text
-                     ? root.aiSheet.warning_text : ""
+        warningText: {
+            const sheet = root.aiSheet
+            if (!sheet) return ""
+            if (sheet.feature === "project_digest") {
+                if (sheet.stale === true || sheet.empty_reply === true) return ""
+                return root.digestSelectionHasBriefOrTimeline()
+                    ? (sheet.warning_text || "") : ""
+            }
+            return sheet.warning_text ? sheet.warning_text : ""
+        }
         noticeText: {
             const sheet = root.aiSheet
-            if (!sheet || !sheet.partial_notice || sheet.partial_notice === "") return ""
+            if (!sheet || !sheet.active) return ""
+            if (sheet.feature === "project_digest") return root.digestNoticeText()
+            if (!sheet.partial_notice || sheet.partial_notice === "") return ""
             const unchecked = sheet.body === "tree"
                               && aiFixtureTree.selectedCount < aiFixtureTree.lineCount
             return (sheet.partial_always === true || unchecked) ? sheet.partial_notice : ""
         }
-        acceptConfirmText: root.aiSheet && root.aiSheet.accept_confirm_label
-                           ? root.aiSheet.accept_confirm_label : ""
+        acceptConfirmText: {
+            const sheet = root.aiSheet
+            if (!sheet) return ""
+            if (sheet.feature === "project_digest") {
+                if (sheet.stale === true || sheet.empty_reply === true) return ""
+                return root.digestSelectionHasBriefOrTimeline()
+                    ? (sheet.accept_confirm_label || "") : ""
+            }
+            return sheet.accept_confirm_label ? sheet.accept_confirm_label : ""
+        }
+        acceptWithoutSelection: root.aiSheet && root.aiSheet.feature === "project_digest"
+                                && root.digestClearBrief === true
+        acceptDisabledReason: root.aiSheet && root.aiSheet.feature === "project_digest"
+                              ? qsTr("Select at least one line or tick Clear the existing brief.")
+                              : qsTr("Nothing is selected.")
+        closeEnabled: root.aiSheet && root.aiSheet.feature === "project_digest"
+                      ? root.aiSheet.close_enabled !== false : true
+        closeDisabledReason: root.aiSheet && root.aiSheet.close_disabled_reason
+                             ? root.aiSheet.close_disabled_reason : ""
         extraActionText: {
             const sheet = root.aiSheet
             if (!sheet || !sheet.active) return ""
+            if (sheet.feature === "project_digest") {
+                if (aiReviewDialog.confirmingAccept && sheet.body === "tree") return ""
+                return sheet.extra_action_text || ""
+            }
             if (sheet.feature === "weekly_review") {
                 if (sheet.mode !== "result" || sheet.body !== "tree") return ""
                 if (!root.weeklyDraftButtonEnabled()) return ""
@@ -2811,22 +3127,41 @@ ApplicationWindow {
             if (aiReviewDialog.confirmingAccept) return ""
             return root.aiSheetCopied ? qsTr("Copied") : qsTr("Copy standup")
         }
-        extraActionEnabled: root.aiSheet && root.aiSheet.feature === "weekly_review"
-                            ? aiFixtureTree.selectedCount > 0 : true
+        extraActionEnabled: root.aiSheet && root.aiSheet.feature === "project_digest"
+                            ? root.aiSheet.extra_action_enabled !== false
+                            : (root.aiSheet && root.aiSheet.feature === "weekly_review"
+                               ? aiFixtureTree.selectedCount > 0 : true)
         extraActionDisabledReason: root.aiSheet && root.aiSheet.feature === "weekly_review"
                                    ? qsTr("Select at least one line first.") : ""
-        extraPanelComponent: weeklyDraftPanelComponent
+        extraPanelComponent: root.aiSheet && root.aiSheet.feature === "project_digest"
+                             ? (root.aiSheet.batch ? digestBatchPanelComponent
+                                                   : digestPanelComponent)
+                             : weeklyDraftPanelComponent
         extraPanelVisible: root.aiSheet && root.aiSheet.active === true
-                           && root.aiSheet.feature === "weekly_review"
-                           && root.aiSheet.mode === "result"
-                           && root.aiSheet.draft !== undefined
-                           && root.aiSheet.draft !== null
-        statusText: root.aiSheetStatusText
+                           && (root.aiSheet.feature === "weekly_review"
+                               ? (root.aiSheet.mode === "result"
+                                  && root.aiSheet.draft !== undefined
+                                  && root.aiSheet.draft !== null)
+                               : (root.aiSheet.feature === "project_digest"
+                                  && ((root.aiSheet.batch && root.aiSheet.mode === "result")
+                                      || root.digestClearAvailable())))
+        statusText: root.aiSheet && root.aiSheet.feature === "project_digest"
+                    ? (root.aiSheet.stale === true
+                       ? qsTr("Nothing was written and Accept is unavailable.")
+                       : (root.aiSheet.empty_reply === true
+                          ? qsTr("Nothing was written and Last consolidated did not change.")
+                          : root.aiSheetStatusText))
+                    : root.aiSheetStatusText
         bodyFocusTarget: root.aiSheet && root.aiSheet.body === "tree"
                          ? aiFixtureTree.list : aiFixtureBody
 
         onConfirmBackRequested: {
-            if (!root.aiSheet || root.aiSheet.feature !== "weekly_review"
+            if (!root.aiSheet) return
+            if (root.aiSheet.feature === "project_digest") {
+                journal.digest_confirm_back(root.aiSheet.generation || 0)
+                return
+            }
+            if (root.aiSheet.feature !== "weekly_review"
                     || root.aiSheet.mode !== "draft_confirm") {
                 return
             }
@@ -2838,6 +3173,11 @@ ApplicationWindow {
                 return
             }
             const accepted = JSON.stringify(aiFixtureTree.acceptedIndices())
+            if (root.aiSheet.feature === "project_digest") {
+                journal.digest_accept(root.aiSheet.generation || 0, accepted,
+                                      root.digestClearBrief === true)
+                return
+            }
             if (root.aiSheet.feature === "weekly_review") {
                 const drafting = root.aiSheet.draft !== null
                                  && root.aiSheet.draft !== undefined
@@ -2868,7 +3208,13 @@ ApplicationWindow {
         }
         onSendRequested: {
             if (!root.aiSheet) return
-            if (root.aiSheet.feature === "weekly_review") {
+            if (root.aiSheet.feature === "project_digest") {
+                if (root.aiSheet.batch) {
+                    journal.digest_batch_send(root.aiSheet.generation || 0)
+                } else {
+                    journal.digest_send(root.aiSheet.generation || 0)
+                }
+            } else if (root.aiSheet.feature === "weekly_review") {
                 if (root.aiSheet.mode === "draft_confirm") {
                     journal.weekly_draft_send(root.aiSheet.generation || 0)
                 } else {
@@ -2881,7 +3227,18 @@ ApplicationWindow {
             }
         }
         onExtraActionRequested: {
-            if (root.aiSheet && root.aiSheet.feature === "weekly_review") {
+            if (root.aiSheet && root.aiSheet.feature === "project_digest") {
+                const generation = root.aiSheet.generation || 0
+                if (root.aiSheet.stale === true) {
+                    journal.digest_stale_refresh(generation)
+                } else if (root.aiSheet.empty_reply === true
+                           && root.aiSheet.body !== "tree") {
+                    journal.digest_advance(generation)
+                } else if (root.aiSheet.mode === "result"
+                           && root.aiSheet.body === "tree") {
+                    root.projectDigestFull()
+                }
+            } else if (root.aiSheet && root.aiSheet.feature === "weekly_review") {
                 journal.weekly_draft_start(root.aiSheet.generation || 0,
                                            JSON.stringify(aiFixtureTree.acceptedIndices()))
             } else {
@@ -2900,7 +3257,10 @@ ApplicationWindow {
             hitObjectName: "aiTreeCheckHit"
             onAcceptRequested: aiReviewDialog.accept()
             onRejectRequested: aiReviewDialog.cancelAction()
-            onLineToggled: root.handleWeeklyTreeToggle()
+            onLineToggled: function(index) {
+                root.handleWeeklyTreeToggle()
+                root.handleDigestTreeToggle(index)
+            }
         }
 
         FixtureBody {
