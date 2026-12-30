@@ -450,6 +450,47 @@ pub fn set_setting(store: &mut Store, key: &str, raw: &str) -> std::result::Resu
                     .set_setting(key, normalized)
                     .map_err(|error| error.to_string());
             }
+            if feature_id == "project_digest" && suffix == "projects" {
+                let parsed: Value = serde_json::from_str(raw)
+                    .map_err(|_| "The project list is not valid JSON.".to_string())?;
+                let Value::Array(items) = parsed else {
+                    return Err("The project list must be an array of page ids.".to_string());
+                };
+                let mut ids = Vec::new();
+                for item in items {
+                    let id = match item {
+                        Value::Number(number) => number
+                            .as_i64()
+                            .ok_or_else(|| "Every project id must be an integer.".to_string())?,
+                        Value::String(text) => text
+                            .trim()
+                            .parse::<i64>()
+                            .map_err(|_| "Every project id must be an integer.".to_string())?,
+                        _ => return Err("Every project id must be an integer.".to_string()),
+                    };
+                    if id <= 0 {
+                        return Err("Every project id must be positive.".to_string());
+                    }
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                return store
+                    .set_setting(
+                        key,
+                        &serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()),
+                    )
+                    .map_err(|error| error.to_string());
+            }
+            if feature_id == "project_digest" && suffix == "reconciliation_removed" {
+                let count = raw
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| "Write a number.".to_string())?;
+                return store
+                    .set_setting(key, &count.to_string())
+                    .map_err(|error| error.to_string());
+            }
             if let Some(part) = suffix.strip_prefix("schedule.") {
                 if !feature.schedulable() {
                     return Err("This feature has no schedule.".to_string());

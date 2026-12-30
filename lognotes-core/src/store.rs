@@ -30,8 +30,8 @@ use crate::model::{
 };
 use crate::order::key_between;
 use crate::project::{
-    self, BlockRef, BriefItem, ConsolidationRequest, ConsolidationResult, DigestInfo,
-    ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate,
+    self, BlockRef, Brief, BriefItem, ConsolidationRequest, ConsolidationResult, DigestInfo,
+    ExpectedBase, ProjectContext, ProjectSource, TaskRef, TaskToCreate, TaskUpdate,
 };
 use crate::text::{extract_links, mentions_whole_words};
 
@@ -2214,7 +2214,7 @@ impl Store {
                 .map(str::to_string)
                 .or_else(|| last_consolidated.clone())
         };
-        let all_sources = self.project_sources(page.id)?;
+        let all_sources = self.project_sources(page.id, &generated_ids)?;
         let latest_day = all_sources.iter().map(|source| source.day.clone()).max();
         let nothing_new = match (effective_since.as_deref(), latest_day.as_deref()) {
             (Some(since), Some(latest)) => latest <= since,
@@ -2242,6 +2242,31 @@ impl Store {
             human_open_tasks,
             nothing_new,
         })
+    }
+
+    /// The current hash of a page's digest subtree, or `None` when it has no digest section.
+    /// Duplicate digest sections are refused rather than picking one.
+    pub fn digest_output_hash(&self, page_id: i64) -> Result<Option<String>> {
+        let blocks = blocks_of_page(&self.conn, page_id, true)?;
+        let root = digest_root_from_blocks(&blocks)?;
+        let Some(root) = root else {
+            return Ok(None);
+        };
+        Ok(Some(subtree_hash_on(&blocks, root.id)))
+    }
+
+    /// The digest's visible marker date and subtree hash, for an expected-base check.
+    pub fn digest_base(&self, page_id: i64) -> Result<(Option<String>, Option<String>)> {
+        let blocks = blocks_of_page(&self.conn, page_id, true)?;
+        let root = digest_root_from_blocks(&blocks)?;
+        let Some(root) = root else {
+            return Ok((None, None));
+        };
+        let last = digest_markers_from_blocks(&blocks, &root)
+            .first()
+            .and_then(|(_, content)| project::first_date_link(content));
+        let hash = subtree_hash_on(&blocks, root.id);
+        Ok((last, Some(hash)))
     }
 
     /// Apply one project consolidation as a single undoable action.
@@ -2282,35 +2307,95 @@ impl Store {
             })
             .collect();
         if digest_roots.len() > 1 {
-            return Err(Error::InvalidConsolidation(
-                "the project page has more than one agent digest section".to_string(),
-            ));
+            return Err(Error::InvalidConsolidation(duplicate_digest_message()));
         }
-        let previous_last = digest_roots
-            .first()
-            .map(|root| descendants_of(&blocks, root.id))
-            .unwrap_or_default()
-            .iter()
-            .find(|block| {
-                block
-                    .content
-                    .trim_start()
-                    .starts_with(project::LAST_CONSOLIDATED_PREFIX)
+        let digest_root = digest_roots.first().copied();
+        let previous_markers: Vec<(i64, String)> = digest_root
+            .map(|root| {
+                descendants_of(&blocks, root.id)
+                    .iter()
+                    .filter_map(|block| {
+                        block
+                            .content
+                            .trim_start()
+                            .starts_with(project::LAST_CONSOLIDATED_PREFIX)
+                            .then(|| {
+                                blocks
+                                    .iter()
+                                    .find(|row| row.id == block.id)
+                                    .map(|row| (row.id, row.content.clone()))
+                            })
+                            .flatten()
+                    })
+                    .collect()
             })
-            .and_then(|block| project::first_date_link(&block.content));
+            .unwrap_or_default();
+        let previous_last = previous_markers
+            .first()
+            .and_then(|(_, content)| project::first_date_link(content));
+        if let Some(previous) = previous_last.as_deref()
+            && request.through.as_str() < previous
+        {
+            return Err(Error::InvalidConsolidation(format!(
+                "Last consolidated cannot move backwards from {previous} to {}",
+                request.through
+            )));
+        }
+        if request.expected_base.is_some() {
+            let current_last = previous_last.clone();
+            let current_hash = digest_root.map(|root| subtree_hash_on(&blocks, root.id));
+            check_expected_base(
+                request.expected_base.as_ref(),
+                current_last.as_deref(),
+                current_hash.as_deref(),
+            )?;
+        }
         let source_days = self.source_days(page.id, previous_last.as_deref(), &request.through)?;
 
         let new_tasks = self.new_agent_tasks(page.id, &request.tasks_to_create)?;
         let updates = self.closable_agent_tasks(&request.task_updates)?;
-        let has_digest_content = !request.brief.is_empty() || !request.timeline_entries.is_empty();
-        if !has_digest_content && new_tasks.is_empty() && updates.is_empty() {
+        let brief = if request.clear_brief {
+            Brief::default()
+        } else {
+            request.brief.clone()
+        };
+        let brief_will_write = !request.clear_brief && !brief.is_empty();
+        let existing_brief_blocks: Vec<i64> = digest_root
+            .map(|root| {
+                let timeline_id = blocks
+                    .iter()
+                    .find(|block| {
+                        block.parent_id == Some(root.id)
+                            && block.content.trim() == project::TIMELINE_HEADING
+                    })
+                    .map(|block| block.id);
+                let marker_ids: HashSet<i64> = previous_markers.iter().map(|(id, _)| *id).collect();
+                blocks
+                    .iter()
+                    .filter(|block| {
+                        block.parent_id == Some(root.id)
+                            && Some(block.id) != timeline_id
+                            && !marker_ids.contains(&block.id)
+                    })
+                    .map(|block| block.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let clear_will_write = request.clear_brief && !existing_brief_blocks.is_empty();
+        let timeline_will_write = !request.timeline_entries.is_empty();
+        let has_effective_change = brief_will_write
+            || clear_will_write
+            || timeline_will_write
+            || !new_tasks.is_empty()
+            || !updates.is_empty();
+        if !has_effective_change {
             return Ok(ConsolidationResult {
                 applied: false,
                 through: request.through.clone(),
                 source_days,
                 tasks_created: 0,
                 tasks_closed: 0,
-                digest_block_id: digest_roots.first().map(|block| block.id),
+                digest_block_id: digest_root.map(|block| block.id),
                 task_root_block_id: None,
             });
         }
@@ -2321,28 +2406,33 @@ impl Store {
 
         let digest_id = ensure_digest_root(&tx, page.id, &mut inverses)?;
         let children = direct_children(&tx, digest_id)?;
-        let last_id = children
+        let marker_ids: Vec<i64> = children
             .iter()
-            .find(|(_, content, _)| {
+            .filter(|(_, content, _)| {
                 content
                     .trim_start()
                     .starts_with(project::LAST_CONSOLIDATED_PREFIX)
             })
-            .map(|(id, _, _)| *id);
+            .map(|(id, _, _)| *id)
+            .collect();
+        let last_id = marker_ids.first().copied();
         let timeline_id = children
             .iter()
             .find(|(_, content, _)| content.trim() == project::TIMELINE_HEADING)
             .map(|(id, _, _)| *id);
 
-        for (id, content, _) in &children {
-            let keep = Some(*id) == last_id
-                || Some(*id) == timeline_id
-                || content
+        // The brief sections are everything directly under the digest other than the marker and the
+        // timeline heading. An empty brief keeps them untouched; a non-empty brief or the explicit
+        // clear flag replaces them.
+        if brief_will_write || request.clear_brief {
+            for (id, content, _) in &children {
+                let is_marker = content
                     .trim_start()
-                    .starts_with(project::LAST_CONSOLIDATED_PREFIX)
-                || content.trim() == project::TIMELINE_HEADING;
-            if !keep {
-                inverses.push(apply_action(&tx, &Action::Delete { block_id: *id })?);
+                    .starts_with(project::LAST_CONSOLIDATED_PREFIX);
+                let is_timeline = content.trim() == project::TIMELINE_HEADING;
+                if !is_marker && !is_timeline {
+                    inverses.push(apply_action(&tx, &Action::Delete { block_id: *id })?);
+                }
             }
         }
 
@@ -2363,76 +2453,80 @@ impl Store {
         let last_key = block_record(&tx, last_id)?.order_key;
 
         let timeline_id = match timeline_id {
-            Some(id) => id,
-            None => insert_digest_child_at_end(
-                &tx,
-                page.id,
-                digest_id,
-                project::TIMELINE_HEADING,
-                &mut inverses,
-            )?,
-        };
-        let timeline_key = block_record(&tx, timeline_id)?.order_key;
-
-        // Brief sections are direct children between the last-consolidated line and the timeline.
-        let mut previous_key = last_key;
-        let mut insert_brief_section =
-            |heading: &str, items: &[BriefItem], previous_key: &mut String| -> Result<()> {
-                let key = key_between(Some(previous_key.as_str()), Some(timeline_key.as_str()))?;
-                let id = insert_block_at(
+            Some(id) => Some(id),
+            None if timeline_will_write || brief_will_write || digest_root.is_none() => {
+                Some(insert_digest_child_at_end(
                     &tx,
                     page.id,
-                    Some(digest_id),
-                    &key,
-                    heading,
-                    None,
-                    None,
+                    digest_id,
+                    project::TIMELINE_HEADING,
                     &mut inverses,
-                )?;
-                *previous_key = key;
-                for item in items {
-                    let content = project::format_brief_item(item);
-                    append_child(&tx, page.id, id, &content, None, &mut inverses)?;
-                }
-                Ok(())
-            };
-        insert_brief_section(
-            "### Current state",
-            &request.brief.current_state,
-            &mut previous_key,
-        )?;
-        insert_brief_section("### Decisions", &request.brief.decisions, &mut previous_key)?;
-        insert_brief_section(
-            "### Open questions",
-            &request.brief.open_questions,
-            &mut previous_key,
-        )?;
-        drop(insert_brief_section);
+                )?)
+            }
+            None => None,
+        };
+
+        if brief_will_write {
+            let timeline_id = timeline_id.expect("a brief writes above the timeline heading");
+            let timeline_key = block_record(&tx, timeline_id)?.order_key;
+            let mut previous_key = last_key;
+            let mut insert_brief_section =
+                |heading: &str, items: &[BriefItem], previous_key: &mut String| -> Result<()> {
+                    let key =
+                        key_between(Some(previous_key.as_str()), Some(timeline_key.as_str()))?;
+                    let id = insert_block_at(
+                        &tx,
+                        page.id,
+                        Some(digest_id),
+                        &key,
+                        heading,
+                        None,
+                        None,
+                        &mut inverses,
+                    )?;
+                    *previous_key = key;
+                    for item in items {
+                        let content = project::format_brief_item(item);
+                        append_child(&tx, page.id, id, &content, None, &mut inverses)?;
+                    }
+                    Ok(())
+                };
+            insert_brief_section("### Current state", &brief.current_state, &mut previous_key)?;
+            insert_brief_section("### Decisions", &brief.decisions, &mut previous_key)?;
+            insert_brief_section(
+                "### Open questions",
+                &brief.open_questions,
+                &mut previous_key,
+            )?;
+        }
 
         // Merge timeline entries by date: one child per day.
-        for entry in &request.timeline_entries {
-            ensure_date(&entry.date)?;
-            let content = project::format_timeline_entry(&entry.date, &entry.text);
-            let entries = direct_children(&tx, timeline_id)?;
-            let mut matches: Vec<i64> = entries
-                .iter()
-                .filter(|(_, content, _)| {
-                    project::timeline_entry_date(content).as_deref() == Some(entry.date.as_str())
-                })
-                .map(|(id, _, _)| *id)
-                .collect();
-            if let Some(first) = matches.first().copied() {
-                update_block_content(&tx, first, &content, &mut inverses)?;
-                for duplicate in matches.drain(1..) {
-                    inverses.push(apply_action(
-                        &tx,
-                        &Action::Delete {
-                            block_id: duplicate,
-                        },
-                    )?);
+        if let Some(timeline_id) = timeline_id {
+            for entry in &request.timeline_entries {
+                ensure_date(&entry.date)?;
+                let content = project::format_timeline_entry(&entry.date, &entry.text);
+                let entries = direct_children(&tx, timeline_id)?;
+                let mut matches: Vec<i64> = entries
+                    .iter()
+                    .filter(|(_, content, _)| {
+                        project::timeline_entry_date(content).as_deref()
+                            == Some(entry.date.as_str())
+                    })
+                    .map(|(id, _, _)| *id)
+                    .collect();
+                if let Some(first) = matches.first().copied() {
+                    update_block_content(&tx, first, &content, &mut inverses)?;
+                    for duplicate in matches.drain(1..) {
+                        inverses.push(apply_action(
+                            &tx,
+                            &Action::Delete {
+                                block_id: duplicate,
+                            },
+                        )?);
+                    }
+                } else {
+                    append_child(&tx, page.id, timeline_id, &content, None, &mut inverses)?;
                 }
-            } else {
-                append_child(&tx, page.id, timeline_id, &content, None, &mut inverses)?;
             }
         }
 
@@ -2486,7 +2580,124 @@ impl Store {
         })
     }
 
-    fn project_sources(&self, project_id: i64) -> Result<Vec<ProjectSource>> {
+    /// Move only the `Last consolidated` marker, creating the digest section with only the marker
+    /// when the page has none. One undo step covers the whole change.
+    pub fn advance_consolidation(
+        &mut self,
+        page_name: &str,
+        through: &str,
+        expected_base: Option<&ExpectedBase>,
+    ) -> Result<ConsolidationResult> {
+        let page = self
+            .page_by_name(page_name)?
+            .ok_or_else(|| Error::PageNotFound(page_name.to_string()))?;
+        if page.kind != PageKind::Page {
+            return Err(Error::InvalidConsolidation(
+                "a project must be a named page, not a journal day".to_string(),
+            ));
+        }
+        if read_board(&self.conn, page.id)?.is_some() {
+            return Err(Error::InvalidConsolidation(
+                "a project cannot be a board".to_string(),
+            ));
+        }
+        let through_date = ensure_date(through)?;
+        let today = Local::now().date_naive();
+        if through_date > today {
+            return Err(Error::BadDate(format!("{through} is in the future")));
+        }
+        let blocks = self.page_blocks_all(page.id)?;
+        let digest_roots: Vec<&BlockRow> = blocks
+            .iter()
+            .filter(|block| {
+                block.parent_id.is_none() && block.content.trim() == project::DIGEST_HEADING
+            })
+            .collect();
+        if digest_roots.len() > 1 {
+            return Err(Error::InvalidConsolidation(duplicate_digest_message()));
+        }
+        let digest_root = digest_roots.first().copied();
+        let markers: Vec<(i64, String)> = digest_root
+            .map(|root| {
+                descendant_rows(&blocks, root.id)
+                    .into_iter()
+                    .filter(|block| {
+                        block
+                            .content
+                            .trim_start()
+                            .starts_with(project::LAST_CONSOLIDATED_PREFIX)
+                    })
+                    .map(|block| (block.id, block.content.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if markers.len() > 1 {
+            return Err(Error::InvalidConsolidation(
+                "the digest has more than one Last consolidated line".to_string(),
+            ));
+        }
+        let current_last = markers
+            .first()
+            .and_then(|(_, content)| project::first_date_link(content));
+        if let Some(current) = current_last.as_deref()
+            && through <= current
+        {
+            return Err(Error::InvalidConsolidation(format!(
+                "Last consolidated is already {current} or later; nothing changed."
+            )));
+        }
+        if expected_base.is_some() {
+            let current_hash = digest_root.map(|root| subtree_hash_on(&blocks, root.id));
+            check_expected_base(
+                expected_base,
+                current_last.as_deref(),
+                current_hash.as_deref(),
+            )?;
+        }
+        let source_days = self.source_days(page.id, current_last.as_deref(), through)?;
+
+        let tx = self.conn.transaction()?;
+        let mut inverses: Vec<Action> = Vec::new();
+        let content = format!("{} [[{}]]", project::LAST_CONSOLIDATED_PREFIX, through);
+        let digest_id = match digest_root {
+            Some(root) => {
+                let id = root.id;
+                match markers.first().map(|(id, _)| *id) {
+                    Some(marker_id) => {
+                        update_block_content(&tx, marker_id, &content, &mut inverses)?;
+                    }
+                    None => {
+                        insert_digest_child_at_start(&tx, page.id, id, &content, &mut inverses)?;
+                    }
+                }
+                id
+            }
+            None => {
+                let id = ensure_digest_root(&tx, page.id, &mut inverses)?;
+                insert_digest_child_at_start(&tx, page.id, id, &content, &mut inverses)?;
+                id
+            }
+        };
+        tx.commit()?;
+        inverses.reverse();
+        self.undo.push(Action::Composite(inverses));
+        self.redo.clear();
+        Ok(ConsolidationResult {
+            applied: true,
+            through: through.to_string(),
+            source_days,
+            tasks_created: 0,
+            tasks_closed: 0,
+            digest_block_id: Some(digest_id),
+            task_root_block_id: None,
+        })
+    }
+
+    fn project_sources(
+        &self,
+        project_id: i64,
+        generated_ids: &HashSet<i64>,
+    ) -> Result<Vec<ProjectSource>> {
         let mut stmt = self.conn.prepare(
             "SELECT b.id, b.page_id, p.journal_date
              FROM block_link l
@@ -2532,7 +2743,10 @@ impl Store {
                 let Some(root) = blocks.iter().find(|block| block.id == root_id) else {
                     continue;
                 };
-                if project::is_generated_block_root(&root.content) {
+                if project::is_generated_block_root(&root.content)
+                    || generated_ids.contains(&root_id)
+                    || generated_ids.contains(&block_id)
+                {
                     continue;
                 }
                 // A descendant reference under a reference root is already in that root's subtree.
@@ -2548,8 +2762,14 @@ impl Store {
                 sources.push(ProjectSource {
                     day: day.clone(),
                     root: block_ref(block),
-                    ancestors: ancestors_of(blocks, block_id),
-                    children: descendants_of(blocks, block_id),
+                    ancestors: ancestors_of(blocks, block_id)
+                        .into_iter()
+                        .filter(|ancestor| !generated_ids.contains(&ancestor.id))
+                        .collect(),
+                    children: descendants_of(blocks, block_id)
+                        .into_iter()
+                        .filter(|child| !generated_ids.contains(&child.id))
+                        .collect(),
                 });
             }
         }
@@ -2567,8 +2787,9 @@ impl Store {
         since: Option<&str>,
         through: &str,
     ) -> Result<Vec<String>> {
+        let generated_ids = generated_block_ids_on(&self.conn)?;
         let mut days: Vec<String> = self
-            .project_sources(project_id)?
+            .project_sources(project_id, &generated_ids)?
             .into_iter()
             .map(|source| source.day)
             .filter(|day| day.as_str() <= through)
@@ -2603,6 +2824,7 @@ impl Store {
     }
 
     fn human_open_tasks(&self, project_id: i64) -> Result<Vec<TaskRef>> {
+        let generated_ids = generated_block_ids_on(&self.conn)?;
         let mut stmt = self.conn.prepare(
             "SELECT b.id, b.page_id, p.name, p.journal_date, b.content, b.marker
              FROM block_link l
@@ -2634,7 +2856,10 @@ impl Store {
             let Some(root) = blocks.iter().find(|block| block.id == root_id) else {
                 continue;
             };
-            if project::is_generated_block_root(&root.content) {
+            if project::is_generated_block_root(&root.content)
+                || generated_ids.contains(&block_id)
+                || generated_ids.contains(&root_id)
+            {
                 continue;
             }
             tasks.push(TaskRef {
@@ -3414,6 +3639,15 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Replace the human summary on an existing run row, after an acceptance knows the final counts.
+    pub fn update_ai_run_sentence(&mut self, run_id: i64, sentence: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ai_run_log SET sentence = ?2 WHERE id = ?1",
+            params![run_id, sentence],
+        )?;
+        Ok(())
     }
 
     /// Accept a run that has no pending payload (a manual review sheet): set `accepted_at`, the
@@ -4907,6 +5141,104 @@ fn contains_self_link(text: &str, page: &Page) -> bool {
         matches!(link.kind, LinkKind::Page | LinkKind::Tag)
             && page_key(&link.target) == page.name_key
     })
+}
+
+const DIGEST_OUTPUT_HASH_VERSION: &str = "project_digest_output_v1";
+
+fn duplicate_digest_message() -> String {
+    "the project page has more than one agent digest section".to_string()
+}
+
+fn digest_root_from_blocks(blocks: &[BlockRow]) -> Result<Option<BlockRow>> {
+    let roots: Vec<BlockRow> = blocks
+        .iter()
+        .filter(|block| {
+            block.parent_id.is_none() && block.content.trim() == project::DIGEST_HEADING
+        })
+        .cloned()
+        .collect();
+    if roots.len() > 1 {
+        return Err(Error::InvalidConsolidation(duplicate_digest_message()));
+    }
+    Ok(roots.into_iter().next())
+}
+
+fn descendant_rows(blocks: &[BlockRow], root_id: i64) -> Vec<&BlockRow> {
+    let Some(index) = blocks.iter().position(|block| block.id == root_id) else {
+        return Vec::new();
+    };
+    let depth = blocks[index].depth;
+    blocks[index + 1..]
+        .iter()
+        .take_while(|block| block.depth > depth)
+        .collect()
+}
+
+fn digest_markers_from_blocks(blocks: &[BlockRow], root: &BlockRow) -> Vec<(i64, String)> {
+    descendant_rows(blocks, root.id)
+        .into_iter()
+        .filter(|block| {
+            block
+                .content
+                .trim_start()
+                .starts_with(project::LAST_CONSOLIDATED_PREFIX)
+        })
+        .map(|block| (block.id, block.content.clone()))
+        .collect()
+}
+
+fn subtree_hash_on(blocks: &[BlockRow], root_id: i64) -> String {
+    let Some(index) = blocks.iter().position(|block| block.id == root_id) else {
+        return String::new();
+    };
+    let root_depth = blocks[index].depth;
+    let mut out = String::new();
+    let push = |out: &mut String, value: &str| {
+        out.push_str(&value.len().to_string());
+        out.push(':');
+        out.push_str(value);
+    };
+    push(&mut out, DIGEST_OUTPUT_HASH_VERSION);
+    for block in &blocks[index..] {
+        if block.id != root_id && block.depth <= root_depth {
+            break;
+        }
+        push(&mut out, &(block.depth - root_depth).to_string());
+        match block.marker {
+            Some(marker) => {
+                push(&mut out, "1");
+                push(&mut out, marker.label());
+            }
+            None => push(&mut out, "0"),
+        }
+        match block.scheduled_date.as_deref() {
+            Some(date) => {
+                push(&mut out, "1");
+                push(&mut out, date);
+            }
+            None => push(&mut out, "0"),
+        }
+        push(&mut out, &block.content);
+    }
+    crate::ai::hash_text(&out)
+}
+
+fn check_expected_base(
+    expected: Option<&ExpectedBase>,
+    current_last: Option<&str>,
+    current_hash: Option<&str>,
+) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    if expected.last_consolidated.as_deref() != current_last
+        || expected.digest_hash.as_deref() != current_hash
+    {
+        return Err(Error::InvalidConsolidation(
+            "the digest changed since the expected base".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn ensure_digest_root(conn: &Connection, page_id: i64, inverses: &mut Vec<Action>) -> Result<i64> {

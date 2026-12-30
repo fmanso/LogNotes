@@ -76,6 +76,10 @@ ThemedDialogBase {
                     ["/image", qsTr("Insert an image from a file (paste and drop work too)")]
                 ].concat(host.dayCloseAvailable && host.dayCloseAvailable()
                          ? [["/close", qsTr("Close the day of the block you are in")]]
+                         : [])
+                 .concat(host.projectDigestSlashAvailable
+                         && host.projectDigestSlashAvailable()
+                         ? [["/digest", qsTr("Refresh the digest of the page the block is on")]]
                          : []) }
             ]
 

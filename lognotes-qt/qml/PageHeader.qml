@@ -12,6 +12,10 @@ Rectangle {
         host: pageHeader.host
         theme: pageHeader.theme
     }
+    readonly property bool digestAvailable: host && host.projectDigestAvailable
+                                            ? host.projectDigestAvailable() : false
+    readonly property bool digestEligible: journal.view === "page"
+                                           && !host.isDateName(journal.page_name || "")
     objectName: "pageHeader"
     visible: host.namedPageHeaderVisible
     height: 44
@@ -21,7 +25,7 @@ Rectangle {
         id: pageHeading
         objectName: "pageHeading"
         anchors.left: parent.left
-        anchors.right: favouriteStar.left
+        anchors.right: digestControls.visible ? digestControls.left : favouriteStar.left
         anchors.verticalCenter: parent.verticalCenter
         text: journal.page_name
         color: theme.text
@@ -29,6 +33,39 @@ Rectangle {
         font.pixelSize: theme.scaled(22)
         font.bold: true
         elide: Text.ElideRight
+    }
+
+    Row {
+        id: digestControls
+        objectName: "projectDigestControls"
+        visible: pageHeader.digestAvailable && pageHeader.digestEligible
+        anchors.right: favouriteStar.left
+        anchors.rightMargin: visible ? theme.dvalue(8) : 0
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: theme.dvalue(4)
+
+        QuietButton {
+            id: digestRefreshButton
+            objectName: "projectDigestRefreshButton"
+            height: 28
+            text: qsTr("Refresh digest")
+            activeFocusOnTab: true
+            Accessible.name: qsTr("Refresh digest")
+            Accessible.description: qsTr("With AI. Updates this page's digest from linked journal entries.")
+            onClicked: pageHeader.host.startProjectDigest(journal.page_name, false, digestRefreshButton)
+        }
+
+        QuietButton {
+            id: digestMenuButton
+            objectName: "projectDigestMenuButton"
+            width: 28
+            height: 28
+            text: "\u25BE"
+            activeFocusOnTab: true
+            Accessible.name: qsTr("Digest actions for %1").arg(journal.page_name || "")
+            Accessible.description: qsTr("Scheduled refresh and full re-synthesis")
+            onClicked: digestMenu.open()
+        }
     }
 
     Item {
@@ -110,5 +147,20 @@ Rectangle {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         onClicked: journal.board_begin_pick()
+    }
+
+    ProjectDigestMenu {
+        id: digestMenu
+        host: pageHeader.host
+        theme: pageHeader.theme
+        parent: digestMenuButton
+        optedIn: pageHeader.host.projectDigestOptedIn
+                  ? pageHeader.host.projectDigestOptedIn(journal.page_name || "") : false
+        onRefreshRequested: pageHeader.host.startProjectDigest(
+                                journal.page_name, false, digestRefreshButton)
+        onFullRequested: pageHeader.host.startProjectDigest(
+                             journal.page_name, true, digestRefreshButton)
+        onOptInRequested: pageHeader.host.toggleDigestOptIn(
+                              journal.page_name, !digestMenu.optedIn)
     }
 }

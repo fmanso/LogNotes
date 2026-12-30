@@ -8,6 +8,7 @@ mod config;
 pub mod day_close;
 mod dump;
 pub mod persistence;
+pub mod project_digest;
 pub mod registry;
 pub mod request;
 pub mod schedule;

@@ -659,6 +659,8 @@ fn provenance_excludes_generated_roots_and_sections_from_sources_and_search() {
                 block_id: ai_task,
                 marker: Marker::Done,
             }],
+            clear_brief: false,
+            expected_base: None,
         })
         .expect_err("an [ai] task cannot be closed by the agent");
     assert!(matches!(error, Error::InvalidConsolidation(_)));

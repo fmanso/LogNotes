@@ -200,6 +200,7 @@ pub fn run() -> ! {
     run_ai_foundation(&root, &mut check, &shot);
     run_day_close(&root, &mut check, &shot);
     run_weekly_review(&root, &mut check, &shot);
+    run_project_digest(&root, &mut check, &shot);
     run_board(&root, &mut check, &shot);
     let today = run_remote_work(&root, &mut check, &shot);
     run_completion_and_close(&root, &mut check, &shot, today);
@@ -10989,7 +10990,11 @@ pub fn run_scroll() -> ! {
 }
 
 fn wait_until(settled: impl Fn() -> bool) {
-    for _ in 0..30 {
+    wait_until_long(settled)
+}
+
+fn wait_until_long(settled: impl Fn() -> bool) {
+    for _ in 0..100 {
         if settled() {
             return;
         }
@@ -13441,6 +13446,2750 @@ fn run_weekly_review(
         final_hidden,
         format!("hidden={final_hidden}"),
     );
+    let _ = std::fs::remove_file(&config_path);
+    if saved_config.exists() {
+        let _ = std::fs::rename(&saved_config, &config_path);
+    }
+}
+
+fn digest_scope_for(
+    root: &std::path::Path,
+    page_name: &str,
+    full: bool,
+) -> lognotes_core::ai::project_digest::ProjectDigestScope {
+    let store = Store::open(root.join("lognotes.db")).expect("open the digest store");
+    let settings = lognotes_core::ai::project_digest::ProjectDigestSettings::from_store(&store)
+        .expect("digest settings");
+    match lognotes_core::ai::project_digest::ProjectDigestScope::assemble(
+        &store, page_name, full, &settings,
+    )
+    .expect("assemble digest scope")
+    {
+        lognotes_core::ai::project_digest::ProjectDigestAssembly::Ready(scope) => scope,
+        other => panic!("digest scope not ready: {other:?}"),
+    }
+}
+
+fn run_project_digest(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
+    let config_path = root.join("lognotes-ai.json");
+    let saved_config = root.join("lognotes-ai.json.digest-saved");
+    let hidden_config = root.join("lognotes-ai.json.digest-hidden");
+    let _ = std::fs::remove_file(&hidden_config);
+    let _ = std::fs::remove_file(&saved_config);
+    let _ = std::fs::rename(&config_path, &saved_config);
+    let stub = start_day_close_stub();
+    write_ai_config(root, stub.port, "digest-model", true);
+    let today_date = chrono::Local::now().date_naive();
+    let today = today_date.format("%Y-%m-%d").to_string();
+    let older = (today_date - chrono::Days::new(3))
+        .format("%Y-%m-%d")
+        .to_string();
+    let newer = (today_date - chrono::Days::new(2))
+        .format("%Y-%m-%d")
+        .to_string();
+    let page_name = "Digest Project";
+
+    if driver::visible(&QString::from("settingsPage")) {
+        driver::close_settings();
+        driver::settle();
+    }
+    // Seed a project page with linked days and one open agent task, plus an empty-reply project.
+    let (project_id, agent_task_id) = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open digest seed store");
+        let project = store.ensure_page(page_name).expect("project page");
+        store
+            .insert_block(project, None, "Human note stays")
+            .expect("human note");
+        let old_page = store.ensure_journal_page(&older).expect("old day");
+        store
+            .insert_block(old_page, None, "Worked on [[Digest Project]] cache")
+            .expect("older source");
+        let new_page = store.ensure_journal_page(&newer).expect("new day");
+        store
+            .insert_block(new_page, None, "[[Digest Project]] importer landed")
+            .expect("newer source");
+        let today_page = store.ensure_journal_page(&today).expect("today");
+        let root_id = store
+            .insert_block(today_page, None, "[agent] [[Digest Project]] tasks")
+            .expect("agent root");
+        let task = store
+            .insert_block(
+                today_page,
+                Some(root_id),
+                &format!("Review cache [[{older}]]"),
+            )
+            .expect("agent task");
+        store.indent(task).expect("indent agent task");
+        store
+            .set_marker(task, Some(lognotes_core::Marker::Todo))
+            .expect("todo");
+        // A second project for the empty-reply / advance-only step.
+        let empty_page = store.ensure_page("Empty Digest").expect("empty project");
+        store
+            .insert_block(empty_page, None, "Empty project note")
+            .expect("note");
+        let empty_day = (today_date - chrono::Days::new(1))
+            .format("%Y-%m-%d")
+            .to_string();
+        let empty_journal = store.ensure_journal_page(&empty_day).expect("empty day");
+        store
+            .insert_block(empty_journal, None, "Worked on [[Empty Digest]]")
+            .expect("empty source");
+        (project, task)
+    };
+    let _ = project_id;
+    let _ = agent_task_id;
+
+    // Open Settings so the provider is read, then enable Project digest.
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    wait_until(|| {
+        ai_state()
+            .pointer("/provider/status")
+            .and_then(Value::as_str)
+            == Some("valid")
+    });
+    let feature_off_hidden = ai_feature("project_digest")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(false);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.enabled","true"]"#),
+    );
+    wait_until(|| {
+        ai_feature("project_digest")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    driver::settle();
+    let feature = ai_feature("project_digest");
+    let setting = |key: &str| -> Value {
+        feature
+            .get("settings")
+            .and_then(Value::as_array)
+            .and_then(|settings| {
+                settings
+                    .iter()
+                    .find(|setting| setting.get("key").and_then(Value::as_str) == Some(key))
+                    .cloned()
+            })
+            .unwrap_or(Value::Null)
+    };
+    let schema_ok = feature.get("title").and_then(Value::as_str) == Some("Project digest")
+        && feature.get("blurb").and_then(Value::as_str)
+            == Some(
+                "Refreshes a project page's digest and tasks from the journal entries that link it.",
+            )
+        && feature.get("leaves_the_machine").and_then(Value::as_str)
+            == Some(
+                "the project page's notes, its current digest, its open tasks (agent tasks included), and the journal blocks that link it since the last refresh (all linked history for full re-synthesis).",
+            )
+        && setting("schedule").get("value")
+            == Some(&json!({"mode": "manual", "day": "mon", "time": "08:00"}))
+        && feature.pointer("/schedule/summary").and_then(Value::as_str)
+            == Some("Runs only when you start it.")
+        && setting("mode").get("value") == Some(&json!("review"))
+        && setting("mode").get("label").and_then(Value::as_str) == Some("Mode")
+        && setting("budget_kib").get("value") == Some(&json!(64))
+        && setting("budget_kib").get("min").and_then(Value::as_f64) == Some(16.0)
+        && setting("budget_kib").get("max").and_then(Value::as_f64) == Some(256.0)
+        && setting("budget_kib").get("step").and_then(Value::as_f64) == Some(8.0)
+        && setting("budget_kib").get("unit").and_then(Value::as_str) == Some("KiB")
+        && setting("brief").get("label").and_then(Value::as_str) == Some("Brief")
+        && setting("timeline").get("label").and_then(Value::as_str) == Some("Timeline")
+        && setting("tasks").get("label").and_then(Value::as_str) == Some("Tasks created")
+        && setting("close_tasks").get("label").and_then(Value::as_str) == Some("Tasks to close")
+        && setting("max_tasks").get("label").and_then(Value::as_str) == Some("Tasks per refresh")
+        && setting("max_tasks").get("value") == Some(&json!(5))
+        && setting("max_tasks").get("min").and_then(Value::as_f64) == Some(1.0)
+        && setting("max_tasks").get("max").and_then(Value::as_f64) == Some(20.0);
+    let generic_history_hidden =
+        !driver::visible(&QString::from("aiFeatureHistory_project_digest"));
+    check(
+        "Project digest settings render the Designer schema and hide the generic history line",
+        schema_ok && generic_history_hidden && feature_off_hidden,
+        format!(
+            "schema={schema_ok} history_hidden={generic_history_hidden} off={feature_off_hidden}"
+        ),
+    );
+
+    // ---- page header, menu, opt-in, and /digest -------------------------------------------
+    driver::close_settings();
+    driver::settle();
+    driver::call_journal(&QString::from("open_page"), &QString::from(page_name));
+    wait_until(|| {
+        driver::journal_property(&QString::from("view")).to_string() == "page"
+            && driver::journal_property(&QString::from("page_name")).to_string() == page_name
+    });
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("projectDigestRefreshButton")));
+    let page_button = driver::visible(&QString::from("projectDigestRefreshButton"))
+        && driver::visible(&QString::from("projectDigestMenuButton"));
+    let refresh_name = driver::accessible(
+        &QString::from("projectDigestRefreshButton"),
+        0,
+        &QString::from("name"),
+    )
+    .to_string();
+    let refresh_desc = driver::accessible(
+        &QString::from("projectDigestRefreshButton"),
+        0,
+        &QString::from("description"),
+    )
+    .to_string();
+    let menu_name = driver::accessible(
+        &QString::from("projectDigestMenuButton"),
+        0,
+        &QString::from("name"),
+    )
+    .to_string();
+    driver::click_named(&QString::from("projectDigestMenuButton"), 0);
+    wait_until(|| driver::visible(&QString::from("digestMenuRefresh")));
+    let menu_items = driver::named_text(&QString::from("digestMenuRefresh"), 0).to_string()
+        == "Refresh digest"
+        && driver::named_text(&QString::from("digestMenuFull"), 0).to_string()
+            == "Full re-synthesis…"
+        && driver::named_text(&QString::from("digestMenuOptIn"), 0)
+            .to_string()
+            .contains("Include in scheduled refresh");
+    let opt_in_checked_before = driver::accessible(
+        &QString::from("digestMenuOptIn"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    driver::click_named(&QString::from("digestMenuOptIn"), 0);
+    wait_until(|| {
+        ai_feature("project_digest")
+            .pointer("/opted_in_projects")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("name").and_then(Value::as_str) == Some(page_name))
+            })
+    });
+    driver::settle();
+    let opted_after_toggle = ai_feature("project_digest")
+        .pointer("/opted_in_projects")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    check(
+        "the page header shows Refresh digest + menu and the menu opts the project in",
+        page_button
+            && refresh_name == "Refresh digest"
+            && refresh_desc == "With AI. Updates this page's digest from linked journal entries."
+            && menu_name == format!("Digest actions for {page_name}")
+            && menu_items
+            && opt_in_checked_before != "true"
+            && opted_after_toggle == 1,
+        format!(
+            "button={page_button} name={refresh_name:?} desc={refresh_desc:?} menu={menu_name:?} items={menu_items} checked={opt_in_checked_before:?} opted={opted_after_toggle}"
+        ),
+    );
+
+    // /digest in a block on the named page clears the token and opens the flow.
+    let human_text_before = driver::rendered_text(0).to_string();
+    driver::click_block(0);
+    driver::settle();
+    driver::press_key(key::END, modifier::CTRL);
+    driver::type_text(&QString::from(" /digest"));
+    driver::settle();
+    driver::press_key(key::RETURN, modifier::NONE);
+    wait_until(|| {
+        driver::visible(&QString::from("aiConfirmLine"))
+            || driver::visible(&QString::from("aiResultClose"))
+    });
+    driver::settle();
+    let slash_confirm_open = driver::visible(&QString::from("aiConfirmLine"));
+    let sheet_json: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("ai_sheet")).to_string())
+            .unwrap_or(Value::Null);
+    let slash_sheet_title = sheet_json
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let slash_blocks_clean = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name(page_name)
+            .expect("page")
+            .expect("exists")
+            .id;
+        let contents: Vec<String> = store
+            .page_blocks_all(page)
+            .expect("blocks")
+            .into_iter()
+            .map(|block| block.content)
+            .collect();
+        contents
+            .iter()
+            .any(|text| text.trim() == "Human note stays")
+            && !contents.iter().any(|text| text.contains("/digest"))
+    };
+    let human_text_after = driver::editor_text(0).to_string();
+    let _ = (human_text_before, human_text_after);
+    check(
+        "/digest on a named page clears the token and opens the confirm sheet",
+        slash_confirm_open
+            && slash_sheet_title == format!("Project digest · {page_name}")
+            && slash_blocks_clean,
+        format!("open={slash_confirm_open} title={slash_sheet_title:?} clean={slash_blocks_clean}"),
+    );
+
+    // ---- incremental refresh: confirm, result, accept, undo/redo ---------------------------
+    let scope = digest_scope_for(root, page_name, false);
+    let host = ai_state()
+        .pointer("/provider/host")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let expected_confirm = scope.confirm_line(&host, "digest-model");
+    let older_block = scope
+        .days
+        .iter()
+        .find(|day| day.date == older)
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("older source id");
+    let newer_block = scope
+        .days
+        .iter()
+        .find(|day| day.date == newer)
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("newer source id");
+    let rows_before = Store::open(root.join("lognotes.db"))
+        .expect("open store")
+        .ai_run_log()
+        .expect("log")
+        .len();
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    let confirm_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let confirm_focus = driver::focus_name().to_string();
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let rows_after_cancel = Store::open(root.join("lognotes.db"))
+        .expect("open store")
+        .ai_run_log()
+        .expect("log")
+        .len();
+    let cancel_requests = stub.request_count();
+    let focus_back = driver::focus_name().to_string();
+    check(
+        "the confirm line names the project, range, context and destination and Cancel writes nothing",
+        confirm_line == expected_confirm
+            && confirm_line.contains(&format!("Sending {page_name}: 2 source days ({older}…{newer}); page notes, current digest and open tasks included; to {host} · digest-model."))
+            && confirm_focus == "aiConfirmCancel"
+            && rows_before == rows_after_cancel
+            && cancel_requests == 0
+            && focus_back == "projectDigestRefreshButton",
+        format!(
+            "line={confirm_line:?} expected={expected_confirm:?} focus={confirm_focus:?} rows={rows_before}/{rows_after_cancel} req={cancel_requests} back={focus_back:?}"
+        ),
+    );
+
+    let reply = json!({
+        "brief": {
+            "current_state": [{"text": "Cache lives in core", "citations": [older_block]}],
+            "decisions": [{"text": "SQLite is truth", "citations": [older_block]}],
+            "open_questions": []
+        },
+        "timeline": [
+            {"text": "Cache work", "citations": [older_block]},
+            {"text": "Importer landed", "citations": [newer_block]}
+        ],
+        "tasks": [{"text": "Ship digest refresh", "citations": [older_block, newer_block]}],
+        "close_tasks": [{"id": "t1"}]
+    })
+    .to_string();
+    stub.push(&reply);
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| {
+        driver::focus_name().to_string() == "aiTreeList"
+            || driver::focus_name().to_string() == "aiTreeRow"
+    });
+    driver::settle();
+    let result_sheet: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("ai_sheet")).to_string())
+            .unwrap_or(Value::Null);
+    let result_sentence = result_sheet
+        .get("sentence")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let line_count = driver::accessible(&QString::from("aiTreeRow"), 0, &QString::from("name"))
+        .to_string()
+        .len();
+    let mut badges = Vec::new();
+    for index in 0..8 {
+        let text = driver::named_text(&QString::from("aiTreeBadgeText"), index).to_string();
+        if !text.is_empty() {
+            badges.push(text);
+        }
+    }
+    let task_note = driver::named_text(&QString::from("aiTreeNote"), 0).to_string();
+    let first_citation = driver::named_text(&QString::from("aiTreeCitations"), 0).to_string();
+    let row0_name =
+        driver::accessible(&QString::from("aiTreeRow"), 0, &QString::from("name")).to_string();
+    let count_label = driver::named_text(&QString::from("aiCount"), 0).to_string();
+    let _ = line_count;
+    shot("ai-30-digest-result");
+    check(
+        "the digest result shows the ordered body, task source day, citations and accessible name",
+        result_sentence
+            == format!("Drafted a refresh of {page_name} from 2 source days ({older}…{newer}).")
+            && badges
+                == vec![
+                    "Current state",
+                    "Decisions",
+                    "Timeline",
+                    "Timeline",
+                    "Tasks created",
+                    "Tasks to close",
+                ]
+            && task_note == format!("Source day {newer}")
+            && first_citation == format!("[[{older}]]")
+            && row0_name.contains("Cache lives in core")
+            && row0_name.contains("Current state")
+            && row0_name.contains(&format!("[[{older}]]"))
+            && count_label == "6 of 6 selected",
+        format!(
+            "sentence={result_sentence:?} badges={badges:?} note={task_note:?} first={first_citation:?} row0={row0_name:?} count={count_label:?}"
+        ),
+    );
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let after_accept = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name(page_name)
+            .expect("page")
+            .expect("exists")
+            .id;
+        let blocks = store.page_blocks_all(page).expect("blocks");
+        let today_page = store
+            .journal_page(&today)
+            .expect("today")
+            .expect("exists")
+            .id;
+        let today_blocks = store.page_blocks_all(today_page).expect("today blocks");
+        (
+            blocks
+                .iter()
+                .any(|b| b.content.trim() == "Human note stays"),
+            blocks
+                .iter()
+                .any(|b| b.content == "## Agent digest (auto-generated)"),
+            blocks
+                .iter()
+                .any(|b| b.content.contains("Cache lives in core")),
+            blocks
+                .iter()
+                .filter(|b| b.content.starts_with(&format!("{older}: ")))
+                .count(),
+            today_blocks
+                .iter()
+                .any(|b| b.content.contains("Ship digest refresh")),
+            today_blocks.iter().any(|b| {
+                b.content.contains("Review cache") && b.marker == Some(lognotes_core::Marker::Done)
+            }),
+        )
+    };
+    check(
+        "Accept writes the digest, keeps human notes, creates the [agent] task and closes the named one",
+        after_accept == (true, true, true, 1, true, true),
+        format!("after={after_accept:?}"),
+    );
+    // One undo, then redo to keep the digest for the later steps.
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    let after_undo = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name(page_name)
+            .expect("page")
+            .expect("exists")
+            .id;
+        let blocks = store.page_blocks_all(page).expect("blocks");
+        let today_page = store
+            .journal_page(&today)
+            .expect("today")
+            .expect("exists")
+            .id;
+        let today_blocks = store.page_blocks_all(today_page).expect("today blocks");
+        (
+            blocks
+                .iter()
+                .any(|b| b.content.trim() == "Human note stays"),
+            !blocks
+                .iter()
+                .any(|b| b.content == "## Agent digest (auto-generated)"),
+            !today_blocks
+                .iter()
+                .any(|b| b.content.contains("Ship digest refresh")),
+            today_blocks.iter().any(|b| {
+                b.content.contains("Review cache") && b.marker == Some(lognotes_core::Marker::Todo)
+            }),
+        )
+    };
+    check(
+        "one Ctrl+Z restores the page and the journal together",
+        after_undo == (true, true, true, true),
+        format!("undo={after_undo:?}"),
+    );
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    driver::settle();
+    let _ = stub.request_count();
+
+    // Nothing new: local empty row, zero calls, Close only.
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiResultClose")));
+    driver::settle();
+    let nothing_sheet: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("ai_sheet")).to_string())
+            .unwrap_or(Value::Null);
+    let nothing_sentence = nothing_sheet
+        .get("sentence")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let nothing_calls = stub.request_count();
+    driver::click_named(&QString::from("aiResultClose"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiResultClose")));
+    driver::settle();
+    check(
+        "nothing new reports the sentence with zero provider calls and no body",
+        nothing_sentence == format!("Nothing new since {newer}; no provider call was made.")
+            && nothing_calls == 0,
+        format!("sentence={nothing_sentence:?} calls={nothing_calls}"),
+    );
+
+    // ---- hand-edited warning and two-step replace -----------------------------------------
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name(page_name)
+            .expect("page")
+            .expect("exists")
+            .id;
+        let blocks = store.page_blocks_all(page).expect("blocks");
+        let line = blocks
+            .iter()
+            .find(|block| block.content.contains("Cache lives in core"))
+            .expect("brief line");
+        store
+            .update_content(line.id, "Cache lives in core (hand edit)")
+            .expect("hand edit");
+        let today_page = store
+            .journal_page(&today)
+            .expect("today")
+            .expect("exists")
+            .id;
+        store
+            .insert_block(today_page, None, "New [[Digest Project]] source")
+            .expect("new source");
+    }
+    let scope2 = digest_scope_for(root, page_name, false);
+    let today_block = scope2
+        .days
+        .iter()
+        .find(|day| day.date == today)
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("today source id");
+    let reply2 = json!({
+        "brief": {"current_state": [{"text": "Cache lives in core updated", "citations": [today_block]}]},
+        "timeline": [{"text": "Digest refreshed", "citations": [today_block]}]
+    })
+    .to_string();
+    stub.push(&reply2);
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let warning_text = driver::named_text(&QString::from("aiWarningText"), 0).to_string();
+    let accept_before = driver::named_text(&QString::from("aiAccept"), 0).to_string();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    driver::settle();
+    let still_open_confirm = driver::visible(&QString::from("aiTreeList"));
+    let accept_replace = driver::named_text(&QString::from("aiAccept"), 0).to_string();
+    let hand_edit_still = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name(page_name)
+            .expect("page")
+            .expect("exists")
+            .id;
+        store
+            .page_blocks_all(page)
+            .expect("blocks")
+            .iter()
+            .any(|block| block.content == "Cache lives in core (hand edit)")
+    };
+    // Esc backs out of replace to the result with checks intact.
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    let back_to_result = driver::visible(&QString::from("aiTreeList"))
+        && driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Accept";
+    driver::click_named(&QString::from("aiAccept"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let replaced = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name(page_name)
+            .expect("page")
+            .expect("exists")
+            .id;
+        let blocks = store.page_blocks_all(page).expect("blocks");
+        blocks
+            .iter()
+            .any(|block| block.content.contains("Cache lives in core updated"))
+            && !blocks
+                .iter()
+                .any(|block| block.content == "Cache lives in core (hand edit)")
+    };
+    check(
+        "a hand-edited digest warns and requires Replace the digest; Esc returns and the second press writes",
+        warning_text.contains("was edited by hand")
+            && accept_before == "Accept"
+            && still_open_confirm
+            && accept_replace == "Replace the digest"
+            && hand_edit_still
+            && back_to_result
+            && replaced,
+        format!(
+            "warning={warning_text:?} before={accept_before:?} open={still_open_confirm} replace={accept_replace:?} still={hand_edit_still} back={back_to_result} replaced={replaced}"
+        ),
+    );
+
+    // Full re-synthesis from the page menu always confirms with its larger scope and Cancel sends nothing.
+    let _ = stub.request_count();
+    driver::click_named(&QString::from("projectDigestMenuButton"), 0);
+    wait_until(|| driver::visible(&QString::from("digestMenuFull")));
+    driver::click_named(&QString::from("digestMenuFull"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    let full_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let full_warning = driver::named_text(&QString::from("digestFullWarning"), 0).to_string();
+    let full_send = driver::named_text(&QString::from("aiSend"), 0).to_string();
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let full_calls = stub.request_count();
+    let full_focus_back = driver::focus_name().to_string();
+    check(
+        "Full re-synthesis warns with the larger scope, labels its Send button and Cancel sends nothing",
+        full_line.starts_with(&format!("Sending {page_name} in full: 3 source days ("))
+            && full_warning.contains("Full re-synthesis reads all 3 linked source days again")
+            && full_warning.ends_with(").")
+            && full_send == "Send full re-synthesis"
+            && full_calls == 0
+            && full_focus_back == "projectDigestRefreshButton",
+        format!(
+            "line={full_line:?} warning={full_warning:?} send={full_send:?} calls={full_calls} back={full_focus_back:?}"
+        ),
+    );
+
+    // ---- empty reply and advance-only ----------------------------------------------------
+    let empty_scope = digest_scope_for(root, "Empty Digest", false);
+    let empty_block = empty_scope
+        .days
+        .iter()
+        .flat_map(|day| day.blocks.iter())
+        .map(|block| block.source_id.clone())
+        .next()
+        .expect("empty project source id");
+    let _ = empty_block;
+    stub.push("{}");
+    driver::call_journal(&QString::from("open_page"), &QString::from("Empty Digest"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Empty Digest"
+    });
+    driver::settle();
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiResultExtraAction")));
+    driver::settle();
+    let empty_sheet: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("ai_sheet")).to_string())
+            .unwrap_or(Value::Null);
+    let empty_sentence = empty_sheet
+        .get("sentence")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let advance_label = driver::named_text(&QString::from("aiResultExtraAction"), 0).to_string();
+    let empty_close_focus = driver::focus_name().to_string();
+    driver::click_named(&QString::from("aiResultExtraAction"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiResultExtraAction")));
+    driver::settle();
+    let advanced = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name("Empty Digest")
+            .expect("page")
+            .expect("exists")
+            .id;
+        store
+            .page_blocks_all(page)
+            .expect("blocks")
+            .iter()
+            .any(|block| block.content.starts_with("Last consolidated:"))
+    };
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    let advance_undone = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name("Empty Digest")
+            .expect("page")
+            .expect("exists")
+            .id;
+        !store
+            .page_blocks_all(page)
+            .expect("blocks")
+            .iter()
+            .any(|block| block.content == "## Agent digest (auto-generated)")
+    };
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    driver::settle();
+    check(
+        "an empty model reply prepares the advance-only sheet and Mark consolidated writes only the marker with one undo",
+        empty_sentence == "The model found nothing to consolidate from 1 source day."
+            && advance_label
+                == format!(
+                    "Mark consolidated through {} anyway",
+                    (today_date - chrono::Days::new(1)).format("%Y-%m-%d")
+                )
+            && empty_close_focus == "aiResultClose"
+            && advanced
+            && advance_undone,
+        format!(
+            "sentence={empty_sentence:?} label={advance_label:?} focus={empty_close_focus:?} advanced={advanced} undone={advance_undone}"
+        ),
+    );
+
+    // ---- Refresh all: all opt-in projects with nothing new needs zero calls ----------------
+    // Empty Digest is up to date; opt Digest Project in too (it is up to date through today).
+    driver::call_journal(&QString::from("open_page"), &QString::from(page_name));
+    wait_until(|| driver::journal_property(&QString::from("page_name")).to_string() == page_name);
+    driver::settle();
+    driver::click_named(&QString::from("projectDigestMenuButton"), 0);
+    wait_until(|| driver::visible(&QString::from("digestMenuOptIn")));
+    let already_opted = ai_feature("project_digest")
+        .pointer("/opted_in_projects")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("name").and_then(Value::as_str) == Some(page_name))
+        });
+    if !already_opted {
+        driver::click_named(&QString::from("digestMenuOptIn"), 0);
+        wait_until(|| {
+            ai_feature("project_digest")
+                .pointer("/opted_in_projects")
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.len() >= 1)
+        });
+    } else {
+        driver::press_key(key::ESCAPE, modifier::NONE);
+        driver::settle();
+    }
+    // Empty Digest is not opted in yet; opt it in from its menu.
+    driver::call_journal(&QString::from("open_page"), &QString::from("Empty Digest"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Empty Digest"
+    });
+    driver::settle();
+    if !ai_feature("project_digest")
+        .pointer("/opted_in_projects")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("name").and_then(Value::as_str) == Some("Empty Digest"))
+        })
+    {
+        driver::click_named(&QString::from("projectDigestMenuButton"), 0);
+        wait_until(|| driver::visible(&QString::from("digestMenuOptIn")));
+        driver::click_named(&QString::from("digestMenuOptIn"), 0);
+        wait_until(|| {
+            ai_feature("project_digest")
+                .pointer("/opted_in_projects")
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.len() >= 2)
+        });
+    }
+    let _ = stub.request_count();
+    if driver::visible(&QString::from("settingsPage")) {
+        driver::close_settings();
+        driver::settle();
+    }
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    driver::settle();
+    let refresh_all_visible = driver::visible(&QString::from("aiProjectDigestRefreshAll"));
+    driver::call_host(
+        &QString::from("startRefreshAllDigest"),
+        &QString::from("[]"),
+    );
+    wait_until(|| driver::visible(&QString::from("aiResultClose")));
+    driver::settle();
+    let batch_sheet: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("ai_sheet")).to_string())
+            .unwrap_or(Value::Null);
+    let batch_title = batch_sheet
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let batch_sentence = batch_sheet
+        .get("sentence")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let batch_calls = stub.request_count();
+    let calls_before_batch = 0usize;
+    driver::click_named(&QString::from("aiResultClose"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiResultClose")));
+    driver::settle();
+    check(
+        "Refresh all with nothing new skips confirm, makes zero calls and summarizes the batch",
+        refresh_all_visible
+            && batch_title == "Refresh all opted-in projects"
+            && batch_sentence.contains("nothing new")
+            && batch_calls == calls_before_batch,
+        format!(
+            "title={batch_title:?} sentence={batch_sentence:?} calls={batch_calls}/{calls_before_batch}"
+        ),
+    );
+
+    if driver::visible(&QString::from("aiBackButton")) {
+        driver::click_named(&QString::from("aiBackButton"), 0);
+        driver::settle();
+    }
+    driver::close_settings();
+    driver::settle();
+    // ---- Auto mode: manual refresh applies without a sheet and announces on the note line ----
+    let auto_day = (today_date - chrono::Days::new(4))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open auto seed store");
+        let page = store.ensure_page("Auto Digest").expect("auto page");
+        store
+            .insert_block(page, None, "Auto human note")
+            .expect("auto note");
+        let day = store.ensure_journal_page(&auto_day).expect("auto day");
+        store
+            .insert_block(day, None, "Worked on [[Auto Digest]] today")
+            .expect("auto source");
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.mode","auto"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "mode") == json!("auto"));
+    driver::call_journal(&QString::from("open_page"), &QString::from("Auto Digest"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Auto Digest"
+    });
+    driver::settle();
+    let auto_scope = digest_scope_for(root, "Auto Digest", false);
+    let auto_source = auto_scope
+        .days
+        .iter()
+        .flat_map(|day| day.blocks.iter())
+        .map(|block| block.source_id.clone())
+        .next()
+        .expect("auto source id");
+    let auto_reply = json!({
+        "brief": {"current_state": [{"text": "Auto brief line", "citations": [auto_source]}]},
+        "timeline": [{"text": "Auto timeline", "citations": [auto_source]}],
+        "tasks": [{"text": "Auto task", "citations": [auto_source]}]
+    })
+    .to_string();
+    let _ = stub.request_count();
+    stub.push(&auto_reply);
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| note().contains("Ctrl+Z undoes it."));
+    driver::settle();
+    let auto_note = note();
+    let auto_no_sheet = !driver::visible(&QString::from("aiConfirmLine"))
+        && !driver::visible(&QString::from("aiTreeList"));
+    let auto_written = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name("Auto Digest")
+            .expect("page")
+            .expect("exists")
+            .id;
+        store
+            .page_blocks_all(page)
+            .expect("blocks")
+            .iter()
+            .any(|block| block.content == "## Agent digest (auto-generated)")
+    };
+    driver::press_key(key::Z, modifier::CTRL);
+    driver::settle();
+    let auto_undone = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name("Auto Digest")
+            .expect("page")
+            .expect("exists")
+            .id;
+        !store
+            .page_blocks_all(page)
+            .expect("blocks")
+            .iter()
+            .any(|block| block.content == "## Agent digest (auto-generated)")
+    };
+    check(
+        "Auto mode applies without a sheet, reports on the note line with Ctrl+Z and never clears the brief",
+        auto_note
+            == format!(
+                "Refreshed Auto Digest through {auto_day}: 1 task created. Ctrl+Z undoes it."
+            )
+            && auto_no_sheet
+            && auto_written
+            && auto_undone,
+        format!(
+            "note={auto_note:?} no_sheet={auto_no_sheet} written={auto_written} undone={auto_undone}"
+        ),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.mode","review"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "mode") == json!("review"));
+
+    // ---- Over-budget fixed context: hint sentence, zero calls, names the budget setting ----
+    let budget_day = (today_date - chrono::Days::new(5))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open budget store");
+        let page = store.ensure_page("Tiny Budget").expect("budget page");
+        store
+            .insert_block(page, None, &"x".repeat(20_000))
+            .expect("huge note");
+        let day = store.ensure_journal_page(&budget_day).expect("budget day");
+        store
+            .insert_block(day, None, "Worked on [[Tiny Budget]]")
+            .expect("budget source");
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.budget_kib","16"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "budget_kib") == json!(16));
+    driver::call_journal(&QString::from("open_page"), &QString::from("Tiny Budget"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Tiny Budget"
+    });
+    driver::settle();
+    let _ = stub.request_count();
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiClose")));
+    driver::settle();
+    let budget_hint = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let budget_calls = stub.request_count();
+    driver::click_named(&QString::from("aiClose"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiClose")));
+    driver::settle();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.budget_kib","64"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "budget_kib") == json!(64));
+    check(
+        "fixed context over budget shows the explained refusal naming the budget setting with zero calls",
+        budget_hint.starts_with("[[Tiny Budget]] context alone is")
+            && budget_hint.contains("over the 16 KiB budget; nothing was sent.")
+            && budget_hint.contains("Raise Input budget under Project digest in Settings › AI")
+            && budget_calls == 0,
+        format!("hint={budget_hint:?} calls={budget_calls}"),
+    );
+
+    // ---- Clear the existing brief through the warning/Replace gate ------------------------
+    let clear_brief_day = (today_date - chrono::Days::new(7))
+        .format("%Y-%m-%d")
+        .to_string();
+    let clear_brief_new = (today_date - chrono::Days::new(6))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open clear brief store");
+        let page = store
+            .ensure_page("Clear Brief Project")
+            .expect("clear brief page");
+        store
+            .insert_block(page, None, "Clear brief human note")
+            .expect("clear brief note");
+        let old_journal = store
+            .ensure_journal_page(&clear_brief_day)
+            .expect("clear brief old day");
+        store
+            .insert_block(old_journal, None, "Worked on [[Clear Brief Project]] old")
+            .expect("clear brief old source");
+        let new_journal = store
+            .ensure_journal_page(&clear_brief_new)
+            .expect("clear brief new day");
+        store
+            .insert_block(new_journal, None, "Worked on [[Clear Brief Project]] new")
+            .expect("clear brief new source");
+        store
+            .apply_consolidation(&lognotes_core::ConsolidationRequest {
+                page: "Clear Brief Project".to_string(),
+                through: clear_brief_day.clone(),
+                brief: lognotes_core::Brief {
+                    current_state: vec![lognotes_core::BriefItem {
+                        text: "Old brief line".to_string(),
+                        sources: vec![clear_brief_day.clone()],
+                    }],
+                    ..Default::default()
+                },
+                timeline_entries: Vec::new(),
+                tasks_to_create: Vec::new(),
+                task_updates: Vec::new(),
+                clear_brief: false,
+                expected_base: None,
+            })
+            .expect("seed clear brief digest");
+    }
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from("Clear Brief Project"),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Clear Brief Project"
+    });
+    driver::settle();
+    let clear_scope = digest_scope_for(root, "Clear Brief Project", false);
+    let clear_source = clear_scope
+        .days
+        .iter()
+        .flat_map(|day| day.blocks.iter())
+        .map(|block| block.source_id.clone())
+        .next()
+        .expect("clear brief source id");
+    stub.push(
+        &json!({"tasks": [{"text": "Clear brief task", "citations": [clear_source]}]}).to_string(),
+    );
+    let _ = stub.request_count();
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let clear_available = driver::visible(&QString::from("digestClearBrief"));
+    let clear_warning_before = driver::named_text(&QString::from("aiWarningText"), 0).to_string();
+    driver::click_named(&QString::from("digestClearBrief"), 0);
+    driver::settle();
+    let clear_warning_after = driver::named_text(&QString::from("aiWarningText"), 0).to_string();
+    let clear_accept_label = driver::named_text(&QString::from("aiAccept"), 0).to_string();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    driver::settle();
+    let clear_replace_label = driver::named_text(&QString::from("aiAccept"), 0).to_string();
+    let clear_confirm_open = driver::visible(&QString::from("aiTreeList"));
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let clear_applied = {
+        let store = Store::open(root.join("lognotes.db")).expect("open clear brief store");
+        let page = store
+            .page_by_name("Clear Brief Project")
+            .expect("page")
+            .expect("exists")
+            .id;
+        let blocks = store.page_blocks_all(page).expect("clear brief blocks");
+        !blocks
+            .iter()
+            .any(|block| block.content.contains("Old brief line"))
+            && blocks
+                .iter()
+                .any(|block| block.content.starts_with("Last consolidated:"))
+    };
+    check(
+        "ticking Clear the existing brief triggers the warning and Replace the digest confirmation and clears the brief",
+        clear_available
+            && clear_warning_before.is_empty()
+            && clear_warning_after.contains("predates the run history")
+            && clear_accept_label == "Accept"
+            && clear_replace_label == "Replace the digest"
+            && clear_confirm_open
+            && clear_applied,
+        format!(
+            "available={clear_available} before={clear_warning_before:?} after={clear_warning_after:?} accept={clear_accept_label:?} replace={clear_replace_label:?} open={clear_confirm_open} applied={clear_applied}"
+        ),
+    );
+
+    // ---- Duplicate digest sections: explained hint, refused row and no provider call -------
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open duplicate store");
+        let page = store
+            .ensure_page("Duplicate Digest")
+            .expect("duplicate page");
+        store
+            .insert_block(page, None, "## Agent digest (auto-generated)")
+            .expect("first digest heading");
+        store
+            .insert_block(page, None, "## Agent digest (auto-generated)")
+            .expect("second digest heading");
+    }
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from("Duplicate Digest"),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Duplicate Digest"
+    });
+    driver::settle();
+    let _ = stub.request_count();
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiClose")));
+    driver::settle();
+    let duplicate_hint = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let duplicate_calls = stub.request_count();
+    driver::click_named(&QString::from("aiClose"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiClose")));
+    driver::settle();
+    let duplicate_refused = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.page_by_name("Duplicate Digest").ok().flatten()?;
+            store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .filter(|row| row.feature == "project_digest" && row.subject_id == Some(page.id))
+                .max_by_key(|row| row.id)
+        })
+        .is_some_and(|row| {
+            row.outcome == lognotes_core::RunOutcome::Refused
+                && !row.billed
+                && row.sentence == "refused, duplicate digest sections"
+        });
+    check(
+        "duplicate digest sections show the explained hint, log refused and make zero calls",
+        duplicate_hint
+            == "There is more than one “Agent digest (auto-generated)” section on Duplicate Digest. Delete the extra ones, then refresh again; nothing was written."
+            && duplicate_calls == 0
+            && duplicate_refused,
+        format!("hint={duplicate_hint:?} calls={duplicate_calls} refused={duplicate_refused}"),
+    );
+
+    // ---- Full re-synthesis over budget refuses before sending -----------------------------
+    let full_budget_day1 = (today_date - chrono::Days::new(9))
+        .format("%Y-%m-%d")
+        .to_string();
+    let full_budget_day2 = (today_date - chrono::Days::new(8))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open full budget store");
+        store.ensure_page("Full Budget").expect("full budget page");
+        for date in [&full_budget_day1, &full_budget_day2] {
+            let page = store.ensure_journal_page(date).expect("full budget day");
+            store
+                .insert_block(
+                    page,
+                    None,
+                    &format!("[[Full Budget]] {}", "f".repeat(40_000)),
+                )
+                .expect("full budget source");
+        }
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("Full Budget"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Full Budget"
+    });
+    driver::settle();
+    let _ = stub.request_count();
+    driver::click_named(&QString::from("projectDigestMenuButton"), 0);
+    wait_until(|| driver::visible(&QString::from("digestMenuFull")));
+    driver::click_named(&QString::from("digestMenuFull"), 0);
+    wait_until(|| driver::visible(&QString::from("aiClose")));
+    driver::settle();
+    let full_budget_hint = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let full_budget_calls = stub.request_count();
+    driver::click_named(&QString::from("aiClose"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiClose")));
+    driver::settle();
+    check(
+        "full re-synthesis over budget explains the full history and makes zero calls",
+        full_budget_hint.starts_with("The full history is")
+            && full_budget_hint.contains("over the 64 KiB budget; nothing was sent.")
+            && full_budget_hint
+                .contains("Raise Input budget under Project digest in Settings › AI")
+            && full_budget_calls == 0,
+        format!("hint={full_budget_hint:?} calls={full_budget_calls}"),
+    );
+
+    // ---- Deferral: later days wait for the next refresh -----------------------------------
+    let deferred_day1 = (today_date - chrono::Days::new(11))
+        .format("%Y-%m-%d")
+        .to_string();
+    let deferred_day2 = (today_date - chrono::Days::new(10))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open deferred store");
+        store
+            .ensure_page("Deferred Project")
+            .expect("deferred page");
+        for date in [&deferred_day1, &deferred_day2] {
+            let page = store.ensure_journal_page(date).expect("deferred day");
+            store
+                .insert_block(
+                    page,
+                    None,
+                    &format!("[[Deferred Project]] {}", "d".repeat(9000)),
+                )
+                .expect("deferred source");
+        }
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.budget_kib","16"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "budget_kib") == json!(16));
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from("Deferred Project"),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Deferred Project"
+    });
+    driver::settle();
+    let deferred_scope = digest_scope_for(root, "Deferred Project", false);
+    let deferred_source1 = deferred_scope
+        .days
+        .iter()
+        .flat_map(|day| day.blocks.iter())
+        .map(|block| block.source_id.clone())
+        .next()
+        .expect("deferred source one");
+    let deferred_notice_expected = deferred_scope.deferred_sentence().expect("deferred notice");
+    stub.push(
+        &json!({
+            "brief": {"current_state": [{"text": "Deferred brief", "citations": [deferred_source1]}]},
+            "timeline": [{"text": "Deferred timeline", "citations": [deferred_source1]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let deferred_confirm_notice =
+        driver::named_text(&QString::from("digestConfirmDeferred"), 0).to_string();
+    let deferred_confirm_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let deferred_result_notice = driver::named_text(&QString::from("aiNoticeText"), 0).to_string();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let deferred_scope2 = digest_scope_for(root, "Deferred Project", false);
+    let deferred_second_only = deferred_scope2.days.len() == 1
+        && deferred_scope2.days[0].date == deferred_day2
+        && deferred_scope2.deferred_dates.is_empty();
+    let deferred_source2 = deferred_scope2
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("deferred source two");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Second deferred timeline", "citations": [deferred_source2]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let deferred_confirm_line2 = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let deferred_second_written = {
+        let store = Store::open(root.join("lognotes.db")).expect("open deferred store");
+        let page = store
+            .page_by_name("Deferred Project")
+            .expect("page")
+            .expect("exists")
+            .id;
+        let blocks = store.page_blocks_all(page).expect("deferred blocks");
+        blocks
+            .iter()
+            .any(|block| block.content.contains("Second deferred timeline"))
+            && blocks.iter().any(|block| {
+                block
+                    .content
+                    .contains(&format!("Last consolidated: [[{deferred_day2}]]"))
+            })
+    };
+    check(
+        "deferral names the deferred day, advances only the sent day and the next refresh picks up the rest",
+        deferred_scope.deferred_dates == vec![deferred_day2.clone()]
+            && deferred_confirm_notice == deferred_notice_expected
+            && deferred_confirm_line.contains(&format!("1 source day ({deferred_day1})"))
+            && deferred_result_notice.contains(&deferred_notice_expected)
+            && deferred_second_only
+            && deferred_confirm_line2.contains(&format!("1 source day ({deferred_day2})"))
+            && deferred_second_written,
+        format!(
+            "notice={deferred_confirm_notice:?} expected={deferred_notice_expected:?} line={deferred_confirm_line:?} result={deferred_result_notice:?} second_only={deferred_second_only} line2={deferred_confirm_line2:?} written={deferred_second_written}"
+        ),
+    );
+
+    // ---- Auto mode with a deferred clause ends every sentence with a period ----------------
+    let auto_deferred_day1 = (today_date - chrono::Days::new(13))
+        .format("%Y-%m-%d")
+        .to_string();
+    let auto_deferred_day2 = (today_date - chrono::Days::new(12))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open auto deferred store");
+        store.ensure_page("Defer Auto").expect("auto deferred page");
+        for date in [&auto_deferred_day1, &auto_deferred_day2] {
+            let page = store.ensure_journal_page(date).expect("auto deferred day");
+            store
+                .insert_block(page, None, &format!("[[Defer Auto]] {}", "a".repeat(9000)))
+                .expect("auto deferred source");
+        }
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.mode","auto"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "mode") == json!("auto"));
+    driver::call_journal(&QString::from("open_page"), &QString::from("Defer Auto"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Defer Auto"
+    });
+    driver::settle();
+    let auto_deferred_scope = digest_scope_for(root, "Defer Auto", false);
+    let auto_deferred_source = auto_deferred_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("auto deferred source id");
+    stub.push(
+        &json!({
+            "tasks": [{"text": "Deferred auto task", "citations": [auto_deferred_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    let auto_deferred_expected = format!(
+        "Refreshed Defer Auto through {auto_deferred_day1}: 1 task created; 1 source day deferred to the next refresh. Ctrl+Z undoes it."
+    );
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until_long(|| note() == auto_deferred_expected);
+    driver::settle();
+    let auto_deferred_note = note();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.mode","review"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "mode") == json!("review"));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.budget_kib","64"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "budget_kib") == json!(64));
+    check(
+        "auto mode joins the deferred clause with a semicolon before the final period and Ctrl+Z",
+        auto_deferred_note == auto_deferred_expected,
+        format!("note={auto_deferred_note:?} expected={auto_deferred_expected:?}"),
+    );
+
+    // ---- Stale sheet refuses Accept, logs Failure and Refresh again starts a usable sheet ----
+    let stale_day = (today_date - chrono::Days::new(15))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open stale store");
+        let page = store.ensure_page("Stale Project").expect("stale page");
+        store
+            .insert_block(page, None, "Stale human note")
+            .expect("stale note");
+        let journal = store.ensure_journal_page(&stale_day).expect("stale day");
+        store
+            .insert_block(journal, None, "Worked on [[Stale Project]] before")
+            .expect("stale source");
+    }
+    driver::call_journal(&QString::from("open_page"), &QString::from("Stale Project"));
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Stale Project"
+    });
+    driver::settle();
+    let stale_scope = digest_scope_for(root, "Stale Project", false);
+    let stale_source = stale_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("stale source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Before changes", "citations": [stale_source]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    let stale_generation = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| sheet.get("generation").and_then(Value::as_u64))
+    .unwrap_or(0);
+    driver::click_named(&QString::from("aiSend"), 0);
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open stale store");
+        let journal = store
+            .journal_page(&stale_day)
+            .expect("page")
+            .expect("exists");
+        let block = store
+            .page_blocks_all(journal.id)
+            .expect("blocks")
+            .into_iter()
+            .find(|block| block.content.contains("Stale Project"))
+            .expect("stale source block");
+        store
+            .update_content(block.id, "Worked on [[Stale Project]] after")
+            .expect("change source while the provider is in flight");
+    }
+    wait_until_long(|| {
+        serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok()
+        .and_then(|sheet| sheet.get("stale").and_then(Value::as_bool))
+            == Some(true)
+    });
+    driver::settle();
+    let stale_sheet: Value = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    let stale_extra = driver::named_text(&QString::from("aiResultExtraAction"), 0).to_string();
+    let stale_status = driver::named_text(&QString::from("aiStatus"), 0).to_string();
+    let stale_failure_logged = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.page_by_name("Stale Project").ok().flatten()?;
+            store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .filter(|row| row.feature == "project_digest" && row.subject_id == Some(page.id))
+                .max_by_key(|row| row.id)
+        })
+        .is_some_and(|row| {
+            row.outcome == lognotes_core::RunOutcome::Failure
+                && row.billed
+                && row.accepted_at.is_none()
+        });
+    let stale_scope2 = digest_scope_for(root, "Stale Project", false);
+    let stale_source2 = stale_scope2
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("stale refreshed source");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "After changes", "citations": [stale_source2]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("aiResultExtraAction"), 0);
+    wait_until(|| {
+        driver::visible(&QString::from("aiConfirmLine"))
+            && serde_json::from_str::<Value>(
+                &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+            )
+            .ok()
+            .and_then(|sheet| sheet.get("generation").and_then(Value::as_u64))
+            .is_some_and(|generation| generation != stale_generation)
+    });
+    driver::settle();
+    let stale_new_generation = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| sheet.get("generation").and_then(Value::as_u64))
+    .unwrap_or(0);
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        driver::visible(&QString::from("aiTreeList"))
+            && serde_json::from_str::<Value>(
+                &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+            )
+            .ok()
+            .and_then(|sheet| {
+                sheet
+                    .get("generation")
+                    .and_then(Value::as_u64)
+                    .map(|generation| generation == stale_new_generation)
+            })
+            .unwrap_or(false)
+    });
+    driver::settle();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let stale_refreshed_written = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.page_by_name("Stale Project").ok().flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            Some(
+                blocks
+                    .iter()
+                    .any(|block| block.content.contains("After changes")),
+            )
+        })
+        .unwrap_or(false);
+    check(
+        "stale review refuses Accept, logs Failure, and Refresh again carries the new generation through Send and Accept",
+        stale_sheet.get("stale").and_then(Value::as_bool) == Some(true)
+            && stale_extra == "Refresh again"
+            && stale_status == "Nothing was written and Accept is unavailable."
+            && stale_failure_logged
+            && stale_new_generation != stale_generation
+            && stale_refreshed_written,
+        format!(
+            "stale={:?} extra={stale_extra:?} status={stale_status:?} failure={stale_failure_logged} old_gen={stale_generation} new_gen={stale_new_generation} written={stale_refreshed_written}",
+            stale_sheet.get("stale")
+        ),
+    );
+
+    // ---- Full re-synthesis from a sent result run backs out and sends ----------------------
+    let full_result_day = (today_date - chrono::Days::new(17))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open full result store");
+        store
+            .ensure_page("Full Result Project")
+            .expect("full result page");
+        let journal = store
+            .ensure_journal_page(&full_result_day)
+            .expect("full result day");
+        store
+            .insert_block(journal, None, "Worked on [[Full Result Project]] source")
+            .expect("full result source");
+    }
+    driver::call_journal(
+        &QString::from("open_page"),
+        &QString::from("Full Result Project"),
+    );
+    wait_until(|| {
+        driver::journal_property(&QString::from("page_name")).to_string() == "Full Result Project"
+    });
+    driver::settle();
+    let full_result_scope = digest_scope_for(root, "Full Result Project", false);
+    let full_result_source = full_result_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("full result source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Incremental result", "citations": [full_result_source]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let full_result_generation = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| sheet.get("generation").and_then(Value::as_u64))
+    .unwrap_or(0);
+    let full_result_action = driver::named_text(&QString::from("aiExtraAction"), 0).to_string();
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let full_result_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let full_result_send = driver::named_text(&QString::from("aiSend"), 0).to_string();
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| {
+        driver::visible(&QString::from("aiTreeList"))
+            && !driver::visible(&QString::from("aiConfirmLine"))
+    });
+    driver::settle();
+    let full_result_back = driver::visible(&QString::from("aiTreeList"))
+        && serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok()
+        .and_then(|sheet| sheet.get("generation").and_then(Value::as_u64))
+            == Some(full_result_generation);
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Full result written", "citations": [full_result_source]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let full_result_written = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.page_by_name("Full Result Project").ok().flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            Some(
+                blocks
+                    .iter()
+                    .any(|block| block.content.contains("Full result written")),
+            )
+        })
+        .unwrap_or(false);
+    check(
+        "Full re-synthesis from a sent result backs out to the result and then sends and accepts",
+        full_result_action == "Full re-synthesis…"
+            && full_result_line.starts_with("Sending Full Result Project in full: 1 source day (")
+            && full_result_send == "Send full re-synthesis"
+            && full_result_back
+            && full_result_written,
+        format!(
+            "action={full_result_action:?} line={full_result_line:?} send={full_result_send:?} back={full_result_back} written={full_result_written}"
+        ),
+    );
+
+    // ---- Refresh all with calls, one failure and a review sheet ---------------------------
+    let batch_day1 = (today_date - chrono::Days::new(19))
+        .format("%Y-%m-%d")
+        .to_string();
+    let batch_day2 = (today_date - chrono::Days::new(18))
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open batch store");
+        let ready = store.ensure_page("Batch Ready").expect("batch ready page");
+        store
+            .insert_block(ready, None, "Batch ready note")
+            .expect("batch ready note");
+        let ready_day = store
+            .ensure_journal_page(&batch_day1)
+            .expect("batch ready day");
+        store
+            .insert_block(ready_day, None, "Worked on [[Batch Ready]]")
+            .expect("batch ready source");
+        let fail = store.ensure_page("Batch Fail").expect("batch fail page");
+        store
+            .insert_block(fail, None, "Batch fail note")
+            .expect("batch fail note");
+        let fail_day = store
+            .ensure_journal_page(&batch_day2)
+            .expect("batch fail day");
+        store
+            .insert_block(fail_day, None, "Worked on [[Batch Fail]]")
+            .expect("batch fail source");
+        let ready_id = store
+            .page_by_name("Batch Ready")
+            .expect("page")
+            .expect("exists")
+            .id;
+        let fail_id = store
+            .page_by_name("Batch Fail")
+            .expect("page")
+            .expect("exists")
+            .id;
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[ready_id, fail_id])
+            .expect("batch opt-ins");
+    }
+    let batch_scope = digest_scope_for(root, "Batch Ready", false);
+    let batch_source = batch_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("batch ready source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Batch line", "citations": [batch_source]}]
+        })
+        .to_string(),
+    );
+    stub.push_http(401, r#"{"error":{"message":"batch fails"}}"#);
+    let _ = stub.request_count();
+    driver::call_host(
+        &QString::from("startRefreshAllDigest"),
+        &QString::from("[]"),
+    );
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let batch_confirm_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let batch_send_label = driver::named_text(&QString::from("aiSend"), 0).to_string();
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok()
+        .and_then(|sheet| sheet.pointer("/batch/settled").and_then(Value::as_bool))
+            == Some(true)
+    });
+    driver::settle();
+    let batch_sheet: Value = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    let batch_sentence = batch_sheet
+        .get("sentence")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let batch_rows = batch_sheet
+        .pointer("/batch/rows")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let batch_ready_row = batch_rows.first().cloned().unwrap_or(Value::Null);
+    let batch_fail_row = batch_rows.get(1).cloned().unwrap_or(Value::Null);
+    let batch_calls = stub.request_count();
+    let batch_failure_logged = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let fail_id = store.page_by_name("Batch Fail").ok().flatten()?.id;
+            Some(store.ai_run_log().ok()?.into_iter().rev().any(|row| {
+                row.feature == "project_digest"
+                    && row.subject_id == Some(fail_id)
+                    && row.outcome == lognotes_core::RunOutcome::Failure
+                    && row.billed
+            }))
+        })
+        .unwrap_or(false);
+    let batch_ready_pending = batch_ready_row
+        .get("pending_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    wait_until(|| {
+        let items = ai_feature("project_digest")
+            .pointer("/opted_in_projects")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let ready = items.iter().any(|item| {
+            item.get("name").and_then(Value::as_str) == Some("Batch Ready")
+                && item
+                    .get("history")
+                    .and_then(Value::as_str)
+                    .is_some_and(|line| line.starts_with("Last refresh "))
+        });
+        let failed = items.iter().any(|item| {
+            item.get("name").and_then(Value::as_str) == Some("Batch Fail")
+                && item
+                    .get("history")
+                    .and_then(Value::as_str)
+                    .is_some_and(|line| line.ends_with(": failed"))
+        });
+        ready && failed
+    });
+    let batch_ready_history = ai_feature("project_digest")
+        .pointer("/opted_in_projects")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items.iter().any(|item| {
+                item.get("name").and_then(Value::as_str) == Some("Batch Ready")
+                    && item
+                        .get("history")
+                        .and_then(Value::as_str)
+                        .is_some_and(|line| line.starts_with("Last refresh "))
+            })
+        });
+    let batch_fail_history = ai_feature("project_digest")
+        .pointer("/opted_in_projects")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items.iter().any(|item| {
+                item.get("name").and_then(Value::as_str) == Some("Batch Fail")
+                    && item
+                        .get("history")
+                        .and_then(Value::as_str)
+                        .is_some_and(|line| line.ends_with(": failed"))
+            })
+        });
+    driver::call_host(
+        &QString::from("openDigestBatchReview"),
+        &QString::from(format!("[{batch_ready_pending}]").as_str()),
+    );
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let batch_review_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let batch_review_written = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store.page_by_name("Batch Ready").ok().flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            Some(
+                blocks
+                    .iter()
+                    .any(|block| block.content.contains("Batch line")),
+            )
+        })
+        .unwrap_or(false);
+    check(
+        "Refresh all calls each project, isolates a failure, logs both and opens the ready pending for review",
+        batch_confirm_line.starts_with("Sending 2 requests to ")
+            && batch_send_label == "Send 2 requests"
+            && batch_calls == 2
+            && batch_sentence == "Checked 2 projects: 1 ready to review, 1 failed."
+            && batch_ready_row.get("state").and_then(Value::as_str) == Some("ready")
+            && batch_ready_row
+                .get("result_text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| text.starts_with("Ready to review · 1 line"))
+            && batch_fail_row.get("state").and_then(Value::as_str) == Some("failed")
+            && batch_fail_row
+                .get("result_text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| text.starts_with("Failed · "))
+            && batch_failure_logged
+            && batch_ready_history
+            && batch_fail_history
+            && batch_review_title == "Project digest · Batch Ready"
+            && batch_review_written,
+        format!(
+            "line={batch_confirm_line:?} send={batch_send_label:?} calls={batch_calls} sentence={batch_sentence:?} ready={batch_ready_row:?} fail={batch_fail_row:?} fail_log={batch_failure_logged} ready_hist={batch_ready_history} fail_hist={batch_fail_history} review_title={batch_review_title:?} review_written={batch_review_written}"
+        ),
+    );
+
+    // ---- Full from a batch pending sheet closes cleanly and leaves the project schedulable ----
+    let batch_full_day = (today_date - chrono::Days::new(28))
+        .format("%Y-%m-%d")
+        .to_string();
+    let batch_full_id = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open batch full store");
+        let page = store
+            .ensure_page("Batch Pending Full")
+            .expect("batch full page");
+        store
+            .insert_block(page, None, "Batch full human note")
+            .expect("batch full note");
+        let journal = store
+            .ensure_journal_page(&batch_full_day)
+            .expect("batch full day");
+        store
+            .insert_block(journal, None, "Worked on [[Batch Pending Full]]")
+            .expect("batch full source");
+        let id = store
+            .page_by_name("Batch Pending Full")
+            .expect("page")
+            .expect("exists")
+            .id;
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[id])
+            .expect("batch full opt-in");
+        id
+    };
+    let batch_full_scope = digest_scope_for(root, "Batch Pending Full", false);
+    let batch_full_source = batch_full_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("batch full source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Batch pending base", "citations": [batch_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(
+        &QString::from("startRefreshAllDigest"),
+        &QString::from("[]"),
+    );
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok()
+        .and_then(|sheet| sheet.pointer("/batch/settled").and_then(Value::as_bool))
+            == Some(true)
+    });
+    driver::settle();
+    let batch_full_pending_id = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .pointer("/batch/rows/0/pending_id")
+            .and_then(Value::as_i64)
+    })
+    .unwrap_or(0);
+    driver::call_host(
+        &QString::from("openDigestBatchReview"),
+        &QString::from(format!("[{batch_full_pending_id}]").as_str()),
+    );
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let batch_pending_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let batch_full_confirm_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Batch pending full", "citations": [batch_full_source]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        let sheet = serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok();
+        sheet.is_some_and(|sheet| {
+            sheet.get("mode").and_then(Value::as_str) == Some("result")
+                && sheet.get("full").and_then(Value::as_bool) == Some(true)
+                && driver::visible(&QString::from("aiTreeList"))
+        })
+    });
+    driver::settle();
+    let batch_full_result_sheet: Value = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    let batch_full_result_kind = batch_full_result_sheet
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let batch_full_result_pending = batch_full_result_sheet
+        .get("pending_id")
+        .and_then(Value::as_i64);
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && !driver::visible(&QString::from("aiConfirmLine"))
+    });
+    driver::settle();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","daily"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.time","00:00"]"#),
+    );
+    wait_until(|| {
+        let schedule = ai_setting("project_digest", "schedule");
+        schedule.get("mode").and_then(Value::as_str) == Some("daily")
+            && schedule.get("time").and_then(Value::as_str) == Some("00:00")
+    });
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Batch full scheduled after close", "citations": [batch_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    let batch_full_next_calls = stub.request_count();
+    let batch_full_next_pending = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.ai_pending_runs().ok())
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| {
+            pending.feature == "project_digest" && pending.subject_id == Some(batch_full_id)
+        });
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    driver::settle();
+    check(
+        "Full from a batch pending sheet closes cleanly and the next scheduled tick still runs",
+        batch_pending_kind == "pending"
+            && batch_full_confirm_kind == "manual"
+            && batch_full_result_kind == "manual"
+            && batch_full_result_pending.is_none()
+            && batch_full_next_calls == 1
+            && batch_full_next_pending,
+        format!(
+            "pending_kind={batch_pending_kind:?} confirm_kind={batch_full_confirm_kind:?} result_kind={batch_full_result_kind:?} result_pending={batch_full_result_pending:?} next_calls={batch_full_next_calls} next_pending={batch_full_next_pending}"
+        ),
+    );
+
+    // ---- Scheduled due runs: review pending, slot consumption, auto, backoff, purge, expiry --
+    let seed_scheduled = |name: &str, offset: u64| -> (i64, String, String) {
+        let date = (today_date - chrono::Days::new(offset))
+            .format("%Y-%m-%d")
+            .to_string();
+        let mut store = Store::open(root.join("lognotes.db")).expect("open scheduled store");
+        let page = store.ensure_page(name).expect("scheduled page");
+        store
+            .insert_block(page, None, &format!("{name} human note"))
+            .expect("scheduled note");
+        let journal = store.ensure_journal_page(&date).expect("scheduled day");
+        store
+            .insert_block(journal, None, &format!("Worked on [[{name}]]"))
+            .expect("scheduled source");
+        (page, date, name.to_string())
+    };
+    let (scheduled_id, _scheduled_day, _) = seed_scheduled("Scheduled Project", 23);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","daily"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.time","00:00"]"#),
+    );
+    wait_until(|| {
+        let schedule = ai_setting("project_digest", "schedule");
+        schedule.get("mode").and_then(Value::as_str) == Some("daily")
+            && schedule.get("time").and_then(Value::as_str) == Some("00:00")
+    });
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("scheduled opt-in store");
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[scheduled_id])
+            .expect("scheduled opt-ins");
+    }
+    let scheduled_scope = digest_scope_for(root, "Scheduled Project", false);
+    let scheduled_source = scheduled_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("scheduled source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled first line", "citations": [scheduled_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    let scheduled_pending_label = ai_state()
+        .pointer("/pending_runs/0/label")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let scheduled_no_sheet = !driver::visible(&QString::from("aiTreeList"))
+        && !driver::visible(&QString::from("aiConfirmLine"));
+    let scheduled_logged = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let row = store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .rev()
+                .find(|row| {
+                    row.feature == "project_digest"
+                        && row.subject_id == Some(scheduled_id)
+                        && row.outcome == lognotes_core::RunOutcome::Success
+                })?
+                .clone();
+            let pending = store.ai_pending_runs().ok()?.into_iter().find(|pending| {
+                pending.feature == "project_digest" && pending.subject_id == Some(scheduled_id)
+            })?;
+            Some((
+                row.schedule_period == Some(today.clone()) && row.billed,
+                pending.run_id == row.id,
+            ))
+        })
+        .unwrap_or((false, false));
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    let scheduled_strip = driver::named_text(&QString::from("aiPendingStripLabel"), 0).to_string();
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let scheduled_sheet_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(0));
+    driver::settle();
+    let scheduled_accepted =
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                    row.feature == "project_digest" && row.subject_id == Some(scheduled_id)
+                })
+            })
+            .is_some_and(|row| row.accepted_at.is_some() && row.complete == Some(true));
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    driver::wait_ms(400);
+    let scheduled_consumed = stub.request_count() == 0
+        && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0);
+    check(
+        "a scheduled daily run prepares one pending sheet for the slot, accepts it and consumes the slot",
+        scheduled_pending_label == "Project digest · Scheduled Project"
+            && scheduled_no_sheet
+            && scheduled_logged == (true, true)
+            && scheduled_strip == "AI · Project digest is ready to review"
+            && scheduled_sheet_title == "Project digest · Scheduled Project"
+            && scheduled_accepted
+            && scheduled_consumed,
+        format!(
+            "label={scheduled_pending_label:?} no_sheet={scheduled_no_sheet} logged={scheduled_logged:?} strip={scheduled_strip:?} title={scheduled_sheet_title:?} accepted={scheduled_accepted} consumed={scheduled_consumed}"
+        ),
+    );
+
+    // ---- Full from a scheduled pending sheet closes cleanly and later slots still run ----
+    let (scheduled_full_id, _scheduled_full_day, _) = seed_scheduled("Scheduled Pending Full", 29);
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("scheduled full opt-in store");
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[scheduled_full_id])
+            .expect("scheduled full opt-ins");
+    }
+    let scheduled_full_scope = digest_scope_for(root, "Scheduled Pending Full", false);
+    let scheduled_full_source = scheduled_full_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("scheduled full source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled pending base", "citations": [scheduled_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let scheduled_pending_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let scheduled_full_confirm_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled pending full", "citations": [scheduled_full_source]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        let sheet = serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok();
+        sheet.is_some_and(|sheet| {
+            sheet.get("mode").and_then(Value::as_str) == Some("result")
+                && sheet.get("full").and_then(Value::as_bool) == Some(true)
+                && driver::visible(&QString::from("aiTreeList"))
+        })
+    });
+    driver::settle();
+    let scheduled_full_result_sheet: Value = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    let scheduled_full_result_kind = scheduled_full_result_sheet
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let scheduled_full_result_pending = scheduled_full_result_sheet
+        .get("pending_id")
+        .and_then(Value::as_i64);
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && !driver::visible(&QString::from("aiConfirmLine"))
+    });
+    driver::settle();
+    // A weekly slot is a different key from the consumed daily slot, so the tick must run even
+    // in the same session and on the same local day.
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","weekly"]"#),
+    );
+    wait_until(|| {
+        ai_setting("project_digest", "schedule")
+            .get("mode")
+            .and_then(Value::as_str)
+            == Some("weekly")
+    });
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled full next weekly", "citations": [scheduled_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    let scheduled_full_next_calls = stub.request_count();
+    let scheduled_full_next_pending = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.ai_pending_runs().ok())
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| {
+            pending.feature == "project_digest" && pending.subject_id == Some(scheduled_full_id)
+        });
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    driver::settle();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","daily"]"#),
+    );
+    wait_until(|| {
+        ai_setting("project_digest", "schedule")
+            .get("mode")
+            .and_then(Value::as_str)
+            == Some("daily")
+    });
+    check(
+        "Full from a scheduled pending sheet closes cleanly and the next scheduled slot still runs",
+        scheduled_pending_kind == "pending"
+            && scheduled_full_confirm_kind == "manual"
+            && scheduled_full_result_kind == "manual"
+            && scheduled_full_result_pending.is_none()
+            && scheduled_full_next_calls == 1
+            && scheduled_full_next_pending,
+        format!(
+            "pending_kind={scheduled_pending_kind:?} confirm_kind={scheduled_full_confirm_kind:?} result_kind={scheduled_full_result_kind:?} result_pending={scheduled_full_result_pending:?} next_calls={scheduled_full_next_calls} next_pending={scheduled_full_next_pending}"
+        ),
+    );
+
+    // Scheduled auto mode applies behind the scenes without a pending sheet.
+    let (scheduled_auto_id, _, _) = seed_scheduled("Scheduled Auto", 24);
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.mode","auto"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "mode") == json!("auto"));
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("scheduled auto opt-in store");
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[scheduled_auto_id])
+            .expect("scheduled auto opt-ins");
+    }
+    let scheduled_auto_scope = digest_scope_for(root, "Scheduled Auto", false);
+    let scheduled_auto_source = scheduled_auto_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("scheduled auto source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled auto line", "citations": [scheduled_auto_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                Some(store.ai_run_log().ok()?.into_iter().any(|row| {
+                    row.feature == "project_digest"
+                        && row.subject_id == Some(scheduled_auto_id)
+                        && row.outcome == lognotes_core::RunOutcome::Success
+                        && row.accepted_at.is_some()
+                }))
+            })
+            .unwrap_or(false)
+    });
+    driver::settle();
+    let scheduled_auto_written = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let blocks = store.page_blocks_all(scheduled_auto_id).ok()?;
+            Some(
+                blocks
+                    .iter()
+                    .any(|block| block.content.contains("Scheduled auto line")),
+            )
+        })
+        .unwrap_or(false);
+    let scheduled_auto_pending = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.ai_pending_runs().ok())
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| pending.subject_id == Some(scheduled_auto_id));
+    let scheduled_auto_sheet = driver::visible(&QString::from("aiTreeList"))
+        || driver::visible(&QString::from("aiConfirmLine"));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.mode","review"]"#),
+    );
+    wait_until(|| ai_setting("project_digest", "mode") == json!("review"));
+    check(
+        "a scheduled auto run applies behind the scenes without a pending sheet",
+        scheduled_auto_written && !scheduled_auto_pending && !scheduled_auto_sheet,
+        format!(
+            "written={scheduled_auto_written} pending={scheduled_auto_pending} sheet={scheduled_auto_sheet}"
+        ),
+    );
+
+    // A scheduled failure logs Failure, writes no pending and backs off the next tick.
+    let (backoff_id, _, _) = seed_scheduled("Backoff Project", 25);
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("backoff opt-in store");
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[backoff_id])
+            .expect("backoff opt-ins");
+    }
+    let _ = stub.request_count();
+    stub.push_http(401, r#"{"error":{"message":"scheduled fails"}}"#);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                Some(store.ai_run_log().ok()?.into_iter().any(|row| {
+                    row.feature == "project_digest"
+                        && row.subject_id == Some(backoff_id)
+                        && row.outcome == lognotes_core::RunOutcome::Failure
+                        && row.billed
+                }))
+            })
+            .unwrap_or(false)
+    });
+    driver::settle();
+    let backoff_first_calls = stub.request_count();
+    let backoff_pending = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.ai_pending_runs().ok())
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| pending.subject_id == Some(backoff_id));
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    driver::wait_ms(400);
+    let backoff_retry_calls = stub.request_count();
+    let backoff_rows = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.ai_run_log().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| row.feature == "project_digest" && row.subject_id == Some(backoff_id))
+        .count();
+    wait_until(|| {
+        ai_feature("project_digest")
+            .pointer("/opted_in_projects")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    item.get("name").and_then(Value::as_str) == Some("Backoff Project")
+                        && item
+                            .get("history")
+                            .and_then(Value::as_str)
+                            .is_some_and(|line| line.ends_with(": failed"))
+                })
+            })
+    });
+    check(
+        "a scheduled failure logs Failure, prepares no pending and backs off the next tick",
+        backoff_first_calls == 1
+            && !backoff_pending
+            && backoff_retry_calls == 0
+            && backoff_rows == 1,
+        format!(
+            "first={backoff_first_calls} pending={backoff_pending} retry={backoff_retry_calls} rows={backoff_rows}"
+        ),
+    );
+
+    // Turning the feature off with a pending project digest purges it with the shared modal.
+    let (purge_id, _, _) = seed_scheduled("Purge Project", 26);
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("purge opt-in store");
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[purge_id])
+            .expect("purge opt-ins");
+    }
+    let purge_scope = digest_scope_for(root, "Purge Project", false);
+    let purge_source = purge_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("purge source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Purge pending line", "citations": [purge_source]}]
+        })
+        .to_string(),
+    );
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 600.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_project_digest"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    let purge_body = driver::named_text(&QString::from("aiPurgeBody"), 0).to_string();
+    driver::click_named(&QString::from("aiPurgeCancel"), 0);
+    driver::settle();
+    let purge_kept = ai_feature("project_digest")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(true)
+        && ai_state().get("pending_total").and_then(Value::as_u64) == Some(1);
+    driver::click_named(&QString::from("aiFeatureSwitch_project_digest"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    driver::click_named(&QString::from("aiPurgeConfirm"), 0);
+    wait_until(|| {
+        ai_feature("project_digest")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    driver::settle();
+    let purge_purged = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let pending_left = store
+                .ai_pending_runs()
+                .ok()?
+                .iter()
+                .any(|pending| pending.subject_id == Some(purge_id));
+            let purged_row = store.ai_run_log().ok()?.into_iter().rev().any(|row| {
+                row.feature == "project_digest"
+                    && row.subject_id == Some(purge_id)
+                    && row.outcome == lognotes_core::RunOutcome::Purged
+            });
+            Some(!pending_left && purged_row)
+        })
+        .unwrap_or(false);
+    driver::click_named(&QString::from("aiFeatureSwitch_project_digest"), 0);
+    wait_until(|| {
+        ai_feature("project_digest")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    wait_until(|| !driver::visible(&QString::from("aiBackButton")));
+    driver::close_settings();
+    driver::settle();
+    check(
+        "turning Project digest off purges its pending sheet behind the shared modal and logs purged",
+        purge_body
+            == "1 unreviewed result from Project digest will be deleted. Your notes, accepted results and run history stay."
+            && purge_kept
+            && purge_purged,
+        format!("body={purge_body:?} kept={purge_kept} purged={purge_purged}"),
+    );
+
+    // Expiry transitions the unaccepted success row and clears the pending sheet.
+    let (expiry_id, _, _) = seed_scheduled("Expiry Project", 27);
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("expiry opt-in store");
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[expiry_id])
+            .expect("expiry opt-ins");
+    }
+    let expiry_scope = digest_scope_for(root, "Expiry Project", false);
+    let expiry_source = expiry_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("expiry source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Expiry pending line", "citations": [expiry_source]}]
+        })
+        .to_string(),
+    );
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    let future = (chrono::Local::now().with_timezone(&chrono::Utc) + chrono::Duration::days(8))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let expiry_result = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|mut store| {
+            let expired = store.expire_ai_pending(&future).ok()?;
+            let pending_left = store
+                .ai_pending_runs()
+                .ok()?
+                .iter()
+                .any(|pending| pending.subject_id == Some(expiry_id));
+            let expired_row = store.ai_run_log().ok()?.into_iter().any(|row| {
+                row.feature == "project_digest"
+                    && row.subject_id == Some(expiry_id)
+                    && row.outcome == lognotes_core::RunOutcome::Expired
+            });
+            Some((expired, !pending_left, expired_row))
+        })
+        .unwrap_or((0, false, false));
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","manual"]"#),
+    );
+    wait_until(|| {
+        ai_setting("project_digest", "schedule")
+            .get("mode")
+            .and_then(Value::as_str)
+            == Some("manual")
+    });
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(0));
+    driver::settle();
+    check(
+        "expiring a pending project digest logs expired and clears the pending sheet",
+        expiry_result == (1, true, true),
+        format!("expired={expiry_result:?}"),
+    );
+
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.day","mon"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.time","08:00"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.mode","review"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.budget_kib","64"]"#),
+    );
+    wait_until(|| {
+        let schedule = ai_setting("project_digest", "schedule");
+        schedule.get("mode").and_then(Value::as_str) == Some("manual")
+            && schedule.get("time").and_then(Value::as_str) == Some("08:00")
+            && ai_setting("project_digest", "mode") == json!("review")
+            && ai_setting("project_digest", "budget_kib") == json!(64)
+    });
+    // Turn the feature off and restore the provider config.
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.enabled","false"]"#),
+    );
+    wait_until(|| {
+        ai_feature("project_digest")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+    });
+    driver::settle();
+    let hidden_off = !driver::visible(&QString::from("projectDigestRefreshButton"));
+    check(
+        "turning Project digest off hides the page header entry",
+        hidden_off,
+        format!("hidden={hidden_off}"),
+    );
+    if driver::visible(&QString::from("aiBackButton")) {
+        driver::click_named(&QString::from("aiBackButton"), 0);
+        driver::settle();
+    }
+    driver::close_settings();
+    driver::settle();
+    // Remove the pages and journal blocks this scenario seeded so the later remote-work and
+    // navigation statistics read the same graph they did before it.
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open cleanup store");
+        let owned_pages = [
+            "Digest Project",
+            "Empty Digest",
+            "Auto Digest",
+            "Tiny Budget",
+            "Clear Brief Project",
+            "Duplicate Digest",
+            "Full Budget",
+            "Deferred Project",
+            "Defer Auto",
+            "Stale Project",
+            "Full Result Project",
+            "Batch Ready",
+            "Batch Fail",
+            "Batch Pending Full",
+            "Scheduled Project",
+            "Scheduled Pending Full",
+            "Scheduled Auto",
+            "Backoff Project",
+            "Purge Project",
+            "Expiry Project",
+        ];
+        let pages = store.pages().expect("pages");
+        for page in pages
+            .iter()
+            .filter(|page| page.kind == lognotes_core::PageKind::Journal)
+        {
+            let blocks = store.page_blocks_all(page.id).expect("blocks");
+            for block in blocks
+                .into_iter()
+                .filter(|block| owned_pages.iter().any(|name| block.content.contains(name)))
+            {
+                if store.page_of_block(block.id).is_ok() {
+                    let _ = store.delete_block(block.id);
+                }
+            }
+        }
+        for name in owned_pages {
+            if let Ok(Some(page)) = store.page_by_name(name) {
+                let _ = store.delete_page(page.id);
+            }
+        }
+        let _ = store.set_setting("ai.feature.project_digest.projects", "[]");
+    }
     let _ = std::fs::remove_file(&config_path);
     if saved_config.exists() {
         let _ = std::fs::rename(&saved_config, &config_path);

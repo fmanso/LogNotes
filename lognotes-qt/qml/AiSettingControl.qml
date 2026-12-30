@@ -397,9 +397,8 @@ Column {
 
         Label {
             width: parent.width
-            visible: control.feature && control.feature.schedule
-            text: control.feature && control.feature.schedule
-                  ? control.feature.schedule.summary : ""
+            visible: spec && spec.description !== ""
+            text: spec ? spec.description : ""
             color: theme.textMuted
             font.pixelSize: theme.scaled(11)
             wrapMode: Text.WordWrap

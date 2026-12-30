@@ -54,8 +54,13 @@ ThemedDialogBase {
     property bool extraPanelVisible: false
     property bool hintExtraVisible: false
     property bool preferExtraActionFocus: false
+    // Generic additions for #104: accept with zero selected when a feature's explicit clear control is
+    // ticked, and a Close button that can be disabled with a reason while a batch request is in flight.
+    property bool acceptWithoutSelection: false
+    property bool closeEnabled: true
+    property string closeDisabledReason: ""
     readonly property bool fieldFocused: rawEdit.activeFocus
-    readonly property bool canAccept: selectedCount > 0
+    readonly property bool canAccept: selectedCount > 0 || acceptWithoutSelection
     readonly property bool canSend: true
 
     default property alias bodyContent: bodySlot.data
@@ -87,7 +92,7 @@ ThemedDialogBase {
             return busyCancellable ? busyCancel : null
         }
         if (resultVisible && !bodyVisible) {
-            return resultCloseButton
+            return closeEnabled ? resultCloseButton : null
         }
         if (resultVisible && bodyVisible && confirmingAccept) {
             return cancelButton
@@ -167,6 +172,9 @@ ThemedDialogBase {
             } else {
                 cancelRequested(generation)
             }
+            return
+        }
+        if (resultVisible && !closeEnabled) {
             return
         }
         cancelRequested(generation)
@@ -507,13 +515,29 @@ ThemedDialogBase {
                 height: theme.dvalue(32)
                 visible: !aiDialog.bodyVisible
 
-                QuietButton {
-                    id: resultCloseButton
+                Row {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    objectName: aiDialog.idPrefix + "ResultClose"
-                    text: qsTr("Close")
-                    onClicked: aiDialog.cancelAction()
+                    spacing: theme.dvalue(8)
+
+                    QuietButton {
+                        id: resultExtraButton
+                        objectName: aiDialog.idPrefix + "ResultExtraAction"
+                        visible: aiDialog.extraActionText !== ""
+                        text: aiDialog.extraActionText
+                        enabled: aiDialog.extraActionEnabled
+                        Accessible.description: enabled ? "" : aiDialog.extraActionDisabledReason
+                        onClicked: aiDialog.extraActionRequested()
+                    }
+
+                    QuietButton {
+                        id: resultCloseButton
+                        objectName: aiDialog.idPrefix + "ResultClose"
+                        text: qsTr("Close")
+                        enabled: aiDialog.closeEnabled
+                        Accessible.description: enabled ? "" : aiDialog.closeDisabledReason
+                        onClicked: aiDialog.cancelAction()
+                    }
                 }
             }
         }
@@ -582,6 +606,8 @@ ThemedDialogBase {
                     anchors.verticalCenter: parent.verticalCenter
                     objectName: aiDialog.idPrefix + "Close"
                     text: qsTr("Close")
+                    enabled: aiDialog.closeEnabled
+                    Accessible.description: enabled ? "" : aiDialog.closeDisabledReason
                     onClicked: aiDialog.cancelAction()
                 }
             }

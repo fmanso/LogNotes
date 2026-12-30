@@ -133,6 +133,16 @@ pub struct TaskUpdate {
     pub marker: Marker,
 }
 
+/// The digest base a caller expects to replace, when it wants a stale-write check.
+///
+/// Both components are optional only because a page may have no digest or no marker yet; an MCP
+/// caller that supplies an `expected_base` object must supply both keys (either may be null).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExpectedBase {
+    pub last_consolidated: Option<String>,
+    pub digest_hash: Option<String>,
+}
+
 /// One consolidation, as the bridge receives it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConsolidationRequest {
@@ -142,11 +152,18 @@ pub struct ConsolidationRequest {
     pub timeline_entries: Vec<TimelineEntry>,
     pub tasks_to_create: Vec<TaskToCreate>,
     pub task_updates: Vec<TaskUpdate>,
+    /// Explicitly remove the living brief, keeping the marker and timeline. The additive MCP flag
+    /// and the in-sheet Clear control are the only ways to empty a brief; an empty `brief` keeps it.
+    pub clear_brief: bool,
+    /// Optional base check: when present, the current digest base must match or the write is
+    /// refused. Absent/null means no check (existing MCP callers keep working).
+    pub expected_base: Option<ExpectedBase>,
 }
 
 impl ConsolidationRequest {
     pub fn is_noop(&self) -> bool {
         self.brief.is_empty()
+            && !self.clear_brief
             && self.timeline_entries.is_empty()
             && self.tasks_to_create.is_empty()
             && self.task_updates.is_empty()

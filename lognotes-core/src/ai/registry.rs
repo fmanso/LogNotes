@@ -249,6 +249,31 @@ fn weekly_review_schedule_spec() -> SettingSpec {
     spec
 }
 
+fn project_digest_schedule_spec() -> SettingSpec {
+    let mut spec = SettingSpec::new(
+        "schedule",
+        SettingKind::Schedule,
+        "Schedule",
+        json!({"mode": "manual", "day": "mon", "time": "08:00"}),
+    )
+    .description("Runs daily or weekly at the chosen time and sends without asking.");
+    spec.options = vec![
+        EnumOption {
+            value: "manual".to_string(),
+            label: "Manual".to_string(),
+        },
+        EnumOption {
+            value: "daily".to_string(),
+            label: "Daily".to_string(),
+        },
+        EnumOption {
+            value: "weekly".to_string(),
+            label: "Weekly".to_string(),
+        },
+    ];
+    spec
+}
+
 pub fn schedule_mode_options() -> Vec<EnumOption> {
     vec![
         EnumOption {
@@ -454,13 +479,33 @@ pub fn canonical_features() -> Vec<Feature> {
         feature(
             "project_digest",
             "Project digest",
-            "Refreshes a project page's digest from its journal sources.",
-            "the project page's context and the journal blocks that link it.",
+            "Refreshes a project page's digest and tasks from the journal entries that link it.",
+            "the project page's notes, its current digest, its open tasks (agent tasks included), and the journal blocks that link it since the last refresh (all linked history for full re-synthesis).",
             "A stronger model gives a better project digest.",
             BadgeSource::PendingRun,
             Some(Cadence::Weekly),
             PROJECT_DIGEST_PROMPT,
-            vec![schedule_spec(Cadence::Weekly)],
+            vec![
+                project_digest_schedule_spec(),
+                SettingSpec::new("mode", SettingKind::Enum, "Mode", json!("review"))
+                    .description("Review prepares a sheet and waits for Accept. Auto applies without a sheet in one undo step, still logs the result, and never clears the brief. Scheduled and auto runs send without the confirm prompt.")
+                    .options(&[("review", "Review"), ("auto", "Auto")]),
+                SettingSpec::new("budget_kib", SettingKind::Number, "Input budget", json!(64))
+                    .description("Largest scope sent: the page notes, current digest, open tasks and complete source days. Above it the oldest days are deferred, or the refresh stops and sends nothing.")
+                    .range(16.0, 256.0, 8.0)
+                    .unit("KiB"),
+                SettingSpec::new("brief", SettingKind::Bool, "Brief", json!(true))
+                    .description("Include current state, decisions and open questions. Off keeps the existing brief; it is never cleared."),
+                SettingSpec::new("timeline", SettingKind::Bool, "Timeline", json!(true))
+                    .description("Include timeline entries."),
+                SettingSpec::new("tasks", SettingKind::Bool, "Tasks created", json!(true))
+                    .description("Include new [agent] tasks for today's journal."),
+                SettingSpec::new("close_tasks", SettingKind::Bool, "Tasks to close", json!(true))
+                    .description("Include closing finished agent tasks the model names."),
+                SettingSpec::new("max_tasks", SettingKind::Number, "Tasks per refresh", json!(5))
+                    .description("Most new tasks the model may return in one refresh.")
+                    .range(1.0, 20.0, 1.0),
+            ],
         ),
         feature(
             "ask_journal",
