@@ -41,8 +41,18 @@ ThemedDialogBase {
     property string statusText: ""
     property string extraActionText: ""
     property bool extraActionEnabled: true
+    property string extraActionDisabledReason: ""
     property string acceptConfirmText: ""
     property bool confirmingAccept: false
+    // Generic frame additions for #103: a secondary confirm that returns to the result, a
+    // button label for it, an optional control above the confirm line, an optional bounded extra
+    // panel under the body, and a preferred focus target after backing out of the confirm.
+    property bool confirmBackOnCancel: false
+    property string confirmSendText: qsTr("Send")
+    property Component confirmExtraComponent: null
+    property Component extraPanelComponent: null
+    property bool extraPanelVisible: false
+    property bool preferExtraActionFocus: false
     readonly property bool fieldFocused: rawEdit.activeFocus
     readonly property bool canAccept: selectedCount > 0
     readonly property bool canSend: true
@@ -51,6 +61,7 @@ ThemedDialogBase {
     signal acceptRequested(int generation)
     signal cancelRequested(int generation)
     signal sendRequested(int generation)
+    signal confirmBackRequested()
     signal extraActionRequested()
 
     objectName: idPrefix + "ReviewDialog"
@@ -80,6 +91,9 @@ ThemedDialogBase {
         if (resultVisible && bodyVisible && confirmingAccept) {
             return cancelButton
         }
+        if (resultVisible && bodyVisible && preferExtraActionFocus && extraActionButton.visible) {
+            return extraActionButton
+        }
         if (resultVisible && bodyVisible && bodyFocusTarget !== null) {
             return bodyFocusTarget
         }
@@ -90,11 +104,22 @@ ThemedDialogBase {
     }
 
     function focusInitial() {
+        if (resultVisible && bodyVisible && preferExtraActionFocus && extraActionButton.visible) {
+            preferExtraActionFocus = false
+            extraActionButton.forceActiveFocus()
+            return
+        }
         const target = firstVisibleFocus()
         if (target !== null) {
             target.forceActiveFocus()
         } else {
             contentColumn.forceActiveFocus()
+        }
+    }
+
+    function focusExtraAction() {
+        if (extraActionButton.visible) {
+            extraActionButton.forceActiveFocus()
         }
     }
 
@@ -136,7 +161,11 @@ ThemedDialogBase {
             return
         }
         if (confirmVisible) {
-            cancelRequested(generation)
+            if (confirmBackOnCancel) {
+                confirmBackRequested()
+            } else {
+                cancelRequested(generation)
+            }
             return
         }
         cancelRequested(generation)
@@ -186,9 +215,13 @@ ThemedDialogBase {
 
     onOpened: {
         confirmingAccept = false
+        preferExtraActionFocus = false
         focusTimer.restart()
     }
-    onGenerationChanged: confirmingAccept = false
+    onGenerationChanged: {
+        confirmingAccept = false
+        preferExtraActionFocus = false
+    }
     onConfirmVisibleChanged: if (opened) focusTimer.restart()
     onBusyVisibleChanged: if (opened) focusTimer.restart()
     onErrorTextChanged: if (opened) focusTimer.restart()
@@ -244,6 +277,15 @@ ThemedDialogBase {
             spacing: theme.dvalue(10)
             visible: aiDialog.confirmVisible && !aiDialog.busyVisible
 
+            Loader {
+                id: confirmExtraLoader
+                objectName: aiDialog.idPrefix + "ConfirmExtra"
+                width: parent.width
+                active: aiDialog.confirmVisible && aiDialog.confirmExtraComponent !== null
+                visible: active
+                sourceComponent: aiDialog.confirmExtraComponent
+            }
+
             Label {
                 objectName: aiDialog.idPrefix + "ConfirmLine"
                 width: parent.width
@@ -266,12 +308,12 @@ ThemedDialogBase {
                         id: confirmCancel
                         objectName: aiDialog.idPrefix + "ConfirmCancel"
                         text: aiDialog.cancelText
-                        onClicked: aiDialog.cancelRequested(aiDialog.generation)
+                        onClicked: aiDialog.cancelAction()
                     }
 
                     QuietButton {
                         objectName: aiDialog.idPrefix + "Send"
-                        text: qsTr("Send")
+                        text: aiDialog.confirmSendText
                         variant: "primary"
                         enabled: aiDialog.canSend
                         onClicked: aiDialog.send()
@@ -320,6 +362,15 @@ ThemedDialogBase {
                 width: parent.width
                 visible: aiDialog.bodyVisible
                 spacing: theme.dvalue(8)
+            }
+
+            Loader {
+                id: extraPanelLoader
+                objectName: aiDialog.idPrefix + "ExtraPanel"
+                width: parent.width
+                active: aiDialog.extraPanelVisible && aiDialog.extraPanelComponent !== null
+                visible: active
+                sourceComponent: aiDialog.extraPanelComponent
             }
 
             Row {
@@ -414,6 +465,7 @@ ThemedDialogBase {
                         visible: aiDialog.extraActionText !== "" && !aiDialog.confirmingAccept
                         text: aiDialog.extraActionText
                         enabled: aiDialog.extraActionEnabled
+                        Accessible.description: enabled ? "" : aiDialog.extraActionDisabledReason
                         onClicked: aiDialog.extraActionRequested()
                     }
 

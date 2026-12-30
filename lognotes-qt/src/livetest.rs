@@ -199,6 +199,7 @@ pub fn run() -> ! {
     run_completion_code_and_dump(&root, &mut check, &shot, &dump_stub);
     run_ai_foundation(&root, &mut check, &shot);
     run_day_close(&root, &mut check, &shot);
+    run_weekly_review(&root, &mut check, &shot);
     run_board(&root, &mut check, &shot);
     let today = run_remote_work(&root, &mut check, &shot);
     run_completion_and_close(&root, &mut check, &shot, today);
@@ -11093,6 +11094,1686 @@ impl DayCloseStub {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+}
+
+fn block_tree(rows: &[BlockRow], id: i64) -> lognotes_core::NewBlock {
+    let row = rows
+        .iter()
+        .find(|row| row.id == id)
+        .expect("a block row in the tree");
+    let children: Vec<lognotes_core::NewBlock> = rows
+        .iter()
+        .filter(|child| child.parent_id == Some(id))
+        .map(|child| block_tree(rows, child.id))
+        .collect();
+    lognotes_core::NewBlock {
+        text: row.content.clone(),
+        marker: row.marker,
+        scheduled_date: row.scheduled_date.clone(),
+        children,
+    }
+}
+
+fn weekly_scope_for(
+    root: &std::path::Path,
+    week: &lognotes_core::ai::weekly_review::WeekRange,
+    today: chrono::NaiveDate,
+) -> lognotes_core::ai::weekly_review::WeeklyScope {
+    let store = Store::open(root.join("lognotes.db")).expect("open the weekly store");
+    let settings = lognotes_core::ai::weekly_review::WeeklyReviewSettings::from_store(&store)
+        .expect("weekly settings");
+    match lognotes_core::ai::weekly_review::WeeklyScope::assemble(&store, week, today, &settings)
+        .expect("weekly scope")
+    {
+        lognotes_core::ai::weekly_review::WeeklyAssembly::Ready(scope) => scope,
+        lognotes_core::ai::weekly_review::WeeklyAssembly::OverBudget(stop) => {
+            panic!("weekly scope refused: {}", stop.sentence)
+        }
+    }
+}
+
+fn run_weekly_review(
+    root: &std::path::Path,
+    check: &mut impl FnMut(&str, bool, String),
+    shot: &impl Fn(&str),
+) {
+    let config_path = root.join("lognotes-ai.json");
+    let saved_config = root.join("lognotes-ai.json.weekly-saved");
+    let _ = std::fs::remove_file(&saved_config);
+    let _ = std::fs::rename(&config_path, &saved_config);
+    let stub = start_day_close_stub();
+    write_ai_config(root, stub.port, "weekly-model", true);
+    let today_date = chrono::Local::now().date_naive();
+    let today = today_date.format("%Y-%m-%d").to_string();
+    let current_week = lognotes_core::ai::weekly_review::current_week(today_date);
+    let last_week = lognotes_core::ai::weekly_review::last_complete_week(today_date);
+    let week_label = current_week.label.clone();
+    let host = format!("127.0.0.1:{}", stub.port);
+
+    if driver::visible(&QString::from("settingsPage")) {
+        driver::close_settings();
+        driver::settle();
+    }
+
+    // Open Settings so the new provider file is read; Weekly review starts off.
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    wait_until(|| {
+        ai_state()
+            .pointer("/provider/status")
+            .and_then(Value::as_str)
+            == Some("valid")
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 600.0);
+    driver::settle();
+    if ai_feature("weekly_review")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        driver::click_named(&QString::from("aiFeatureSwitch_weekly_review"), 0);
+        wait_until(|| {
+            ai_feature("weekly_review")
+                .get("enabled")
+                .and_then(Value::as_bool)
+                == Some(false)
+        });
+    }
+    let subview_off_hidden = !driver::visible(&QString::from("aiWeeklyReviewButton"));
+
+    // ---- schema copy, controls and persistence -------------------------------------------
+    let feature = ai_feature("weekly_review");
+    let setting = |key: &str| -> Value {
+        feature
+            .get("settings")
+            .and_then(Value::as_array)
+            .and_then(|settings| {
+                settings
+                    .iter()
+                    .find(|setting| setting.get("key").and_then(Value::as_str) == Some(key))
+                    .cloned()
+            })
+            .unwrap_or(Value::Null)
+    };
+    let settings_shape_ok = feature.get("title").and_then(Value::as_str) == Some("Weekly review")
+        && feature.get("blurb").and_then(Value::as_str)
+            == Some(
+                "Reviews a week of journal days by project: what moved, achievements, recurring blockers, open commitments and next week.",
+            )
+        && feature.get("leaves_the_machine").and_then(Value::as_str)
+            == Some(
+                "the week's journal days (or their complete day closes), open agenda rows due by the week's Sunday, and up to 300 page names.",
+            )
+        && feature.get("default_model_hint").and_then(Value::as_str)
+            == Some("This is the feature that benefits from a stronger model.")
+        && setting("schedule").get("value")
+            == Some(&json!({"mode": "manual", "day": "fri", "time": "17:00"}))
+        && feature.pointer("/schedule/summary").and_then(Value::as_str)
+            == Some("Runs only when you start it.")
+        && setting("week").get("label").and_then(Value::as_str) == Some("Week")
+        && setting("week").get("value") == Some(&json!("current"))
+        && setting("week").get("description").and_then(Value::as_str)
+            == Some(
+                "Which week a manual review reads. On a Monday with nothing written yet this week, the sheet starts on Last complete week; you can change it before sending. With Confirm before sending off the run uses this setting.",
+            )
+        && setting("budget_kib").get("label").and_then(Value::as_str) == Some("Input budget")
+        && setting("budget_kib").get("unit").and_then(Value::as_str) == Some("KiB")
+        && setting("budget_kib").get("value") == Some(&json!(64))
+        && setting("budget_kib").get("min").and_then(Value::as_f64) == Some(16.0)
+        && setting("budget_kib").get("max").and_then(Value::as_f64) == Some(256.0)
+        && setting("budget_kib").get("step").and_then(Value::as_f64) == Some(8.0)
+        && setting("max_pages").get("label").and_then(Value::as_str) == Some("Page names sent")
+        && setting("max_pages").get("value") == Some(&json!(300))
+        && setting("max_pages").get("min").and_then(Value::as_f64) == Some(10.0)
+        && setting("max_pages").get("max").and_then(Value::as_f64) == Some(1000.0)
+        && setting("max_pages").get("step").and_then(Value::as_f64) == Some(25.0)
+        && setting("progress").get("label").and_then(Value::as_str) == Some("Per-project progress")
+        && setting("progress").get("value") == Some(&json!(true))
+        && setting("achievements").get("label").and_then(Value::as_str) == Some("Achievements")
+        && setting("recurring_blockers")
+            .get("label")
+            .and_then(Value::as_str)
+            == Some("Recurring blockers")
+        && setting("open_commitments")
+            .get("label")
+            .and_then(Value::as_str)
+            == Some("Open commitments")
+        && setting("next_week").get("label").and_then(Value::as_str) == Some("Next week")
+        && setting("draft_button").get("label").and_then(Value::as_str)
+            == Some("Manager update draft")
+        && setting("draft_button")
+            .get("description")
+            .and_then(Value::as_str)
+            == Some("Offer Draft update in the review sheet.")
+        && setting("draft_button").get("value") == Some(&json!(false))
+        && setting("draft_tone").get("label").and_then(Value::as_str) == Some("Update tone")
+        && setting("draft_tone")
+            .get("description")
+            .and_then(Value::as_str)
+            == Some("Tone of the manager update draft.")
+        && setting("draft_tone").get("value") == Some(&json!("plain"))
+        && setting("max_items").get("label").and_then(Value::as_str) == Some("Items per section")
+        && setting("max_items").get("value") == Some(&json!(7));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 600.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_weekly_review"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    let expanded_controls =
+        driver::visible(&QString::from("aiSetting_weekly_review_budget_kib_inc"))
+            && driver::visible(&QString::from("aiSetting_weekly_review_max_pages_inc"))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_week_option_current",
+            ))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_week_option_last_complete",
+            ))
+            && driver::visible(&QString::from("aiSetting_weekly_review_progress_control"))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_achievements_control",
+            ))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_recurring_blockers_control",
+            ))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_open_commitments_control",
+            ))
+            && driver::visible(&QString::from("aiSetting_weekly_review_next_week_control"))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_draft_button_control",
+            ))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_draft_tone_option_formal",
+            ))
+            && driver::visible(&QString::from("aiSetting_weekly_review_max_items_inc"))
+            && driver::visible(&QString::from(
+                "aiSetting_weekly_review_schedule_mode_weekly",
+            ))
+            && driver::visible(&QString::from("aiScheduleTime_weekly_review"));
+    check(
+        "the Weekly review settings render every schema control with Designer copy and defaults",
+        settings_shape_ok
+            && expanded_controls
+            && subview_off_hidden
+            && ai_feature("weekly_review")
+                .pointer("/badge_source")
+                .and_then(Value::as_str)
+                == Some("pending_run"),
+        format!(
+            "shape={settings_shape_ok} controls={expanded_controls} off_hidden={subview_off_hidden}"
+        ),
+    );
+
+    // Change and persist the settings through the same validated setting path as the controls.
+    for (key, value) in [
+        ("ai.feature.weekly_review.draft_button", "true"),
+        ("ai.feature.weekly_review.draft_tone", "formal"),
+        ("ai.feature.weekly_review.budget_kib", "72"),
+        ("ai.feature.weekly_review.max_pages", "325"),
+    ] {
+        driver::call_host(
+            &QString::from("setAiSetting"),
+            &QString::from(format!(r#"["{key}","{value}"]"#).as_str()),
+        );
+    }
+    wait_until(|| ai_setting("weekly_review", "draft_button") == json!(true));
+    wait_until(|| ai_setting("weekly_review", "draft_tone") == json!("formal"));
+    wait_until(|| ai_setting("weekly_review", "budget_kib") == json!(72));
+    wait_until(|| ai_setting("weekly_review", "max_pages") == json!(325));
+    for (key, value) in [
+        ("ai.feature.weekly_review.draft_tone", "plain"),
+        ("ai.feature.weekly_review.budget_kib", "64"),
+        ("ai.feature.weekly_review.max_pages", "300"),
+        ("ai.feature.weekly_review.schedule.mode", "weekly"),
+        ("ai.feature.weekly_review.schedule.day", "fri"),
+        ("ai.feature.weekly_review.schedule.time", "17:00"),
+    ] {
+        driver::call_host(
+            &QString::from("setAiSetting"),
+            &QString::from(format!(r#"["{key}","{value}"]"#).as_str()),
+        );
+    }
+    wait_until(|| ai_setting("weekly_review", "draft_tone") == json!("plain"));
+    wait_until(|| ai_setting("weekly_review", "budget_kib") == json!(64));
+    wait_until(|| ai_setting("weekly_review", "max_pages") == json!(300));
+    let weekly_summary = "Runs weekly on Friday at 17:00 and sends without asking.";
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .pointer("/schedule/summary")
+            .and_then(Value::as_str)
+            == Some(weekly_summary)
+    });
+    let got_weekly_summary = ai_feature("weekly_review")
+        .pointer("/schedule/summary")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.schedule.mode","manual"]"#),
+    );
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .pointer("/schedule/summary")
+            .and_then(Value::as_str)
+            == Some("Runs only when you start it.")
+    });
+    // Enable Weekly review; the sub-view button appears and opens the sheet.
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 600.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_weekly_review"), 0);
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiWeeklyReviewButton")));
+    let subview_button = driver::visible(&QString::from("aiWeeklyReviewButton"));
+    let subview_name = driver::accessible(
+        &QString::from("aiWeeklyReviewButton"),
+        0,
+        &QString::from("name"),
+    )
+    .to_string();
+    let subview_desc = driver::accessible(
+        &QString::from("aiWeeklyReviewButton"),
+        0,
+        &QString::from("description"),
+    )
+    .to_string();
+    driver::click_named(&QString::from("aiWeeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    let subview_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiWeeklyReviewButton");
+    let subview_focus_back = driver::focus_name().to_string();
+
+    // Persist across reopening the sub-view.
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 600.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSettings_weekly_review"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 100000.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiSetting_weekly_review_budget_kib_inc")));
+    let settings_persisted = ai_setting("weekly_review", "budget_kib") == json!(64)
+        && ai_setting("weekly_review", "max_pages") == json!(300)
+        && ai_setting("weekly_review", "draft_button") == json!(true)
+        && ai_setting("weekly_review", "draft_tone") == json!("plain");
+    shot("ai-19-weekly-settings");
+    check(
+        "the sub-view Weekly review button opens the sheet, returns focus and settings persist",
+        subview_button
+            && subview_name == "Weekly review"
+            && subview_desc == "With AI. Reviews a week of your journal in a sheet."
+            && subview_title == format!("Weekly review · {week_label}")
+            && subview_focus_back == "aiWeeklyReviewButton"
+            && settings_persisted
+            && got_weekly_summary == "Runs weekly on Friday at 17:00 and sends without asking.",
+        format!(
+            "button={subview_button} name={subview_name:?} desc={subview_desc:?} title={subview_title:?} focus={subview_focus_back:?} persisted={settings_persisted} summary={got_weekly_summary:?}"
+        ),
+    );
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    driver::close_settings();
+    driver::settle();
+
+    // ---- seed the current week, a project, an agenda row ---------------------------------
+    let (project_source, agenda_source) = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open seed store");
+        let project = store.ensure_page("Weekly Project").expect("project page");
+        let ops = store.ensure_page("Weekly Ops").expect("ops page");
+        let journal = store.ensure_journal_page(&today).expect("today page");
+        store
+            .insert_block(journal, None, "Weekly shipped card view [[Weekly Project]]")
+            .expect("seed project block");
+        let task = store
+            .insert_block(ops, None, "Weekly open task")
+            .expect("seed task");
+        store
+            .set_scheduled(task, Some(&today))
+            .expect("schedule task");
+        let _ = project;
+        let scope = weekly_scope_for(root, &current_week, today_date);
+        let project_source = scope
+            .citable_blocks()
+            .into_iter()
+            .find(|block| block.content.contains("Weekly shipped card view"))
+            .map(|block| block.source_id)
+            .expect("project source id");
+        let agenda_source = scope
+            .citable_blocks()
+            .into_iter()
+            .find(|block| block.content == "Weekly open task")
+            .map(|block| block.source_id)
+            .expect("agenda source id");
+        (project_source, agenda_source)
+    };
+    let scope_current = weekly_scope_for(root, &current_week, today_date);
+    assert!(
+        scope_current
+            .page_names
+            .iter()
+            .any(|name| name == "Weekly Project"),
+        "linked project page is sent as a known page name: {:?}",
+        scope_current.page_names
+    );
+    let expected_confirm = scope_current.confirm_line(&host, "weekly-model");
+    let expected_success = scope_current.success_sentence();
+    let date_dest = today.clone();
+
+    // ---- journal row availability and confirm before sending ------------------------------
+    driver::click_named(&QString::from("journalButton"), 0);
+    wait_until(|| driver::journal_property(&QString::from("view")).to_string() == "journal");
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("weeklyReviewButton")));
+    let journal_button = driver::visible(&QString::from("weeklyReviewButton"));
+    let journal_name = driver::accessible(
+        &QString::from("weeklyReviewButton"),
+        0,
+        &QString::from("name"),
+    )
+    .to_string();
+    let journal_desc = driver::accessible(
+        &QString::from("weeklyReviewButton"),
+        0,
+        &QString::from("description"),
+    )
+    .to_string();
+    let rows_before = Store::open(root.join("lognotes.db"))
+        .expect("open store")
+        .ai_run_log()
+        .expect("run log")
+        .len();
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    let confirm_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let confirm_focus = driver::focus_name().to_string();
+    let sheet_json: Value =
+        serde_json::from_str(&driver::journal_property(&QString::from("ai_sheet")).to_string())
+            .unwrap_or(Value::Null);
+    let confirm_title = sheet_json
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let confirm_week = sheet_json
+        .get("week_choice")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let week_row_visible = driver::visible(&QString::from("weeklyWeekCurrent"))
+        && driver::visible(&QString::from("weeklyWeekLast"));
+    let confirm_clean = !driver::journal_property(&QString::from("ai_state"))
+        .to_string()
+        .contains("livetest-secret")
+        && !confirm_line.contains("livetest-secret");
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let rows_after_cancel = Store::open(root.join("lognotes.db"))
+        .expect("open store")
+        .ai_run_log()
+        .expect("run log")
+        .len();
+    let requests_after_cancel = stub.request_count();
+    let journal_focus_back = driver::focus_name().to_string();
+    shot("ai-20-weekly-confirm");
+    check(
+        "the journal Weekly review button opens the confirm with week choice, exact scope line and Cancel writes nothing",
+        journal_button
+            && journal_name == "Weekly review"
+            && journal_desc == "With AI. Reviews a week of your journal in a sheet."
+            && confirm_title == format!("Weekly review · {week_label}")
+            && confirm_week == "current"
+            && week_row_visible
+            && confirm_line == expected_confirm
+            && confirm_focus == "aiConfirmCancel"
+            && confirm_clean
+            && rows_before == rows_after_cancel
+            && requests_after_cancel == 0
+            && journal_focus_back == "weeklyReviewButton",
+        format!(
+            "button={journal_button} name={journal_name:?} desc={journal_desc:?} title={confirm_title:?} week={confirm_week:?} row={week_row_visible} line={confirm_line:?} expected={expected_confirm:?} focus={confirm_focus:?} clean={confirm_clean} rows={rows_before}/{rows_after_cancel} req={requests_after_cancel} back={journal_focus_back:?}"
+        ),
+    );
+
+    // Week switching re-assembles the scope and updates the confirm line; the setting is unchanged.
+    let scope_last = weekly_scope_for(root, &last_week, today_date);
+    let expected_last_confirm = scope_last.confirm_line(&host, "weekly-model");
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("weeklyWeekLast"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiConfirmLine"), 0).to_string() == expected_last_confirm
+    });
+    let switched_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let setting_unchanged = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        store
+            .setting("ai.feature.weekly_review.week")
+            .expect("setting read")
+            .is_none_or(|value| value == "current")
+    };
+    driver::click_named(&QString::from("weeklyWeekCurrent"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiConfirmLine"), 0).to_string() == expected_confirm
+    });
+    check(
+        "switching This week / Last complete week updates the confirm line without writing the setting",
+        switched_line == expected_last_confirm && setting_unchanged,
+        format!(
+            "line={switched_line:?} expected={expected_last_confirm:?} setting={setting_unchanged}"
+        ),
+    );
+
+    // ---- send, result tree, partial notice, draft flow, accept subset, undo --------------
+    let reply = json!({
+        "projects": [
+            {"name": "Weekly Project",
+             "progress": [{"text": "Shipped card view", "citations": [project_source]}],
+             "blocked": [{"text": "Wait on review", "citations": [project_source]}]},
+            {"name": "Weekly Ops",
+             "progress": [{"text": "Opened task", "citations": [agenda_source]}],
+             "blocked": []}
+        ],
+        "achievements": [{"text": "Weekly win", "citations": [project_source]}],
+        "recurring_blockers": [{"text": "Weekly recurring", "citations": [project_source]}],
+        "open_commitments": [{"text": "Weekly commitment", "citations": [project_source]}],
+        "next_week": [{"text": "Weekly next", "citations": [agenda_source]}]
+    })
+    .to_string();
+    stub.push(&reply);
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiBusyText")));
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| {
+        matches!(
+            driver::focus_name().to_string().as_str(),
+            "aiTreeList" | "aiTreeRow"
+        )
+    });
+    let result_sentence = driver::named_text(&QString::from("aiSentence"), 0).to_string();
+    let badges: Vec<String> = (0..9)
+        .map(|index| driver::named_text(&QString::from("aiTreeBadgeText"), index).to_string())
+        .collect();
+    let first_citation = driver::named_text(&QString::from("aiTreeCitations"), 0).to_string();
+    let agenda_citation = driver::named_text(&QString::from("aiTreeCitations"), 2).to_string();
+    let count_all = driver::named_text(&QString::from("aiCount"), 0).to_string();
+    let draft_label = driver::named_text(&QString::from("aiExtraAction"), 0).to_string();
+    let requests_after_send = stub.request_count();
+    shot("ai-21-weekly-result");
+    check(
+        "the manual result shows project tree lines in fixed order with badges, citations and footer actions",
+        result_sentence == expected_success
+            && badges
+                == vec![
+                    "Project",
+                    "Progress",
+                    "Blocked",
+                    "Project",
+                    "Progress",
+                    "Achievements",
+                    "Recurring blockers",
+                    "Open commitments",
+                    "Next week",
+                ]
+            && first_citation == format!("[[{date_dest}]]")
+            && agenda_citation == "[[Weekly Ops]]"
+            && count_all == "9 of 9 selected"
+            && draft_label == "Draft update"
+            && driver::visible(&QString::from("aiAccept"))
+            && driver::visible(&QString::from("aiCancel"))
+            && requests_after_send == 1,
+        format!(
+            "sentence={result_sentence:?} expected={expected_success:?} badges={badges:?} cite1={first_citation:?} cite4={agenda_citation:?} count={count_all:?} draft={draft_label:?} req={requests_after_send}"
+        ),
+    );
+
+    // Unchecking a line without dropped days shows the unchecked partial notice.
+    driver::click_named(&QString::from("aiTreeCheckHit"), 8);
+    driver::settle();
+    let partial_unchecked = driver::named_text(&QString::from("aiNoticeText"), 0).to_string();
+    let count_unchecked = driver::named_text(&QString::from("aiCount"), 0).to_string();
+    driver::click_named(&QString::from("aiTreeCheckHit"), 8);
+    driver::settle();
+    let notice_rechecked = !driver::visible(&QString::from("aiNoticeText"));
+    check(
+        "unchecking a line with no dropped days shows the unchecked-line partial notice",
+        partial_unchecked == lognotes_core::ai::weekly_review::PARTIAL_UNCHECKED_NOTICE
+            && count_unchecked == "8 of 9 selected"
+            && notice_rechecked,
+        format!(
+            "notice={partial_unchecked:?} count={count_unchecked:?} rechecked={notice_rechecked}"
+        ),
+    );
+
+    // Draft confirm: Cancel returns to the result without a request or losing checks.
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiConfirmLine"), 0)
+            .to_string()
+            .starts_with("Sending 9 selected review lines")
+    });
+    let draft_confirm_line = driver::named_text(&QString::from("aiConfirmLine"), 0).to_string();
+    let expected_draft_confirm =
+        lognotes_core::ai::weekly_review::draft_confirm_line(&week_label, 9, &host, "weekly-model");
+    wait_until(|| driver::focus_name().to_string() == "aiConfirmCancel");
+    let draft_confirm_title = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    let draft_confirm_send = driver::named_text(&QString::from("aiSend"), 0).to_string();
+    let requests_before_cancel = stub.request_count();
+    driver::click_named(&QString::from("aiConfirmCancel"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| driver::focus_name().to_string() == "aiExtraAction");
+    let draft_cancel_focus = driver::focus_name().to_string();
+    let draft_cancel_kept = driver::named_text(&QString::from("aiCount"), 0).to_string()
+        == "9 of 9 selected"
+        && !driver::visible(&QString::from("weeklyDraftPanel"));
+    let requests_after_cancel = stub.request_count();
+    check(
+        "Draft update confirm names checked lines, week, no journal blocks and host · model; Cancel returns to the result",
+        draft_confirm_line == expected_draft_confirm
+            && draft_confirm_title == format!("Weekly review · {week_label}")
+            && draft_confirm_send == "Send draft"
+            && requests_before_cancel == 0
+            && requests_after_cancel == 0
+            && draft_cancel_focus == "aiExtraAction"
+            && draft_cancel_kept,
+        format!(
+            "line={draft_confirm_line:?} expected={expected_draft_confirm:?} title={draft_confirm_title:?} send={draft_confirm_send:?} focus={draft_cancel_focus:?} kept={draft_cancel_kept}"
+        ),
+    );
+
+    // Draft call: confirm Send draft -> busy -> panel -> Copy -> stale -> Draft again -> Include.
+    let draft_one = "Achievements: Shipped the weekly review\n\nAsks: Review the manager update";
+    stub.push(draft_one);
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiBusyText"), 0).to_string() == "Drafting update…"
+    });
+    wait_until(|| driver::visible(&QString::from("weeklyDraftPanel")));
+    let draft_text = driver::named_text(&QString::from("weeklyDraftText"), 0).to_string();
+    let draft_title = driver::named_text(&QString::from("weeklyDraftTitle"), 0).to_string();
+    let draft_copy_name =
+        driver::accessible(&QString::from("weeklyDraftCopy"), 0, &QString::from("name"))
+            .to_string();
+    let include_role = driver::accessible(
+        &QString::from("weeklyDraftInclude"),
+        0,
+        &QString::from("role"),
+    )
+    .to_string();
+    let include_checked = driver::accessible(
+        &QString::from("weeklyDraftInclude"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string();
+    let reminder = driver::named_text(&QString::from("weeklyDraftReminder"), 0).to_string();
+    let requests_after_draft = stub.request_count();
+    driver::click_named(&QString::from("weeklyDraftCopy"), 0);
+    wait_until(|| driver::named_text(&QString::from("weeklyDraftCopy"), 0).to_string() == "Copied");
+    let copied_label = driver::named_text(&QString::from("weeklyDraftCopy"), 0).to_string();
+    let clipboard = driver::clipboard_text().to_string();
+    driver::wait_ms(2200);
+    let copy_reset = driver::named_text(&QString::from("weeklyDraftCopy"), 0).to_string();
+    let requests_after_copy = stub.request_count();
+    shot("ai-22-weekly-draft");
+    check(
+        "Draft update shows the draft panel, Copy copies locally and turns Copied for 2 s, Include starts unchecked",
+        draft_text == draft_one
+            && draft_title == "Manager update · draft"
+            && draft_copy_name == "Copy manager update"
+            && include_role == "44"
+            && include_checked == "false"
+            && reminder == "Check names and figures before you paste this anywhere."
+            && requests_after_draft == 1
+            && copied_label == "Copied"
+            && copy_reset == "Copy"
+            && clipboard == draft_one
+            && requests_after_copy == 0,
+        format!(
+            "text={draft_text:?} title={draft_title:?} copy_name={draft_copy_name:?} role={include_role} checked={include_checked} reminder={reminder:?} req={requests_after_draft} label={copied_label:?} reset={copy_reset:?} clip={clipboard:?}"
+        ),
+    );
+
+    // Toggling a line makes the draft stale, clears and disables Include, and keeps Copy.
+    driver::click_named(&QString::from("aiTreeCheckHit"), 5);
+    wait_until(|| {
+        driver::named_text(&QString::from("weeklyDraftTitle"), 0).to_string()
+            == "Manager update · draft (out of date)"
+    });
+    let stale_title = driver::named_text(&QString::from("weeklyDraftTitle"), 0).to_string();
+    let stale_warning = driver::named_text(&QString::from("weeklyDraftStale"), 0).to_string();
+    let include_disabled = driver::accessible(
+        &QString::from("weeklyDraftInclude"),
+        0,
+        &QString::from("disabled"),
+    )
+    .to_string()
+        == "true";
+    let include_cleared = driver::accessible(
+        &QString::from("weeklyDraftInclude"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string()
+        == "false";
+    let stale_copy_visible = driver::visible(&QString::from("weeklyDraftCopy"));
+    let draft_again_label = driver::named_text(&QString::from("aiExtraAction"), 0).to_string();
+    driver::click_named(&QString::from("aiTreeCheckHit"), 5);
+    driver::settle();
+    let still_stale = driver::named_text(&QString::from("weeklyDraftTitle"), 0).to_string()
+        == "Manager update · draft (out of date)";
+    check(
+        "a checked-line change marks the draft stale, clears and disables Include, and offers Draft again",
+        stale_title == "Manager update · draft (out of date)"
+            && stale_warning
+                == "You changed the selected lines. Draft it again before including it."
+            && include_disabled
+            && include_cleared
+            && stale_copy_visible
+            && draft_again_label == "Draft again"
+            && still_stale,
+        format!(
+            "title={stale_title:?} warning={stale_warning:?} disabled={include_disabled} cleared={include_cleared} copy={stale_copy_visible} action={draft_again_label:?} still={still_stale}"
+        ),
+    );
+
+    // Draft again regenerates from the current selection; Include then writes in the same undo.
+    let draft_two = "Achievements: Final weekly draft\n\nIn progress: Manager update";
+    stub.push(draft_two);
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("weeklyDraftText"), 0).to_string() == draft_two
+    });
+    let redrafted_title = driver::named_text(&QString::from("weeklyDraftTitle"), 0).to_string();
+    let stale_cleared_on_redraft = !driver::visible(&QString::from("weeklyDraftStale"));
+    let redrafted_ok = redrafted_title == "Manager update · draft" && stale_cleared_on_redraft;
+    let _ = stub.request_count();
+    driver::click_named(&QString::from("weeklyDraftInclude"), 0);
+    wait_until(|| {
+        driver::accessible(
+            &QString::from("weeklyDraftInclude"),
+            0,
+            &QString::from("checked"),
+        )
+        .to_string()
+            == "true"
+    });
+    let include_checked_now = driver::accessible(
+        &QString::from("weeklyDraftInclude"),
+        0,
+        &QString::from("checked"),
+    )
+    .to_string()
+        == "true";
+    let requests_before_accept = stub.request_count();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let (roots_after_accept, structure_ok, accepted_row) = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let roots =
+            lognotes_core::ai::weekly_review::week_roots(&store, &week_label).expect("roots");
+        let page = store
+            .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+            .expect("read")
+            .expect("page");
+        let blocks = store.page_blocks_all(page.id).expect("blocks");
+        let root = roots.first().copied().unwrap_or(-1);
+        let top: Vec<String> = blocks
+            .iter()
+            .filter(|block| block.parent_id == Some(root))
+            .map(|block| block.content.clone())
+            .collect();
+        let has_manager = top.contains(&"Manager update".to_string());
+        let has_project = top.contains(&"[[Weekly Project]]".to_string());
+        let draft_ok = blocks
+            .iter()
+            .any(|block| block.content == "Achievements: Final weekly draft")
+            && blocks
+                .iter()
+                .any(|block| block.content == "In progress: Manager update");
+        let row = store
+            .ai_run_log()
+            .expect("run log")
+            .into_iter()
+            .rev()
+            .find(|row| {
+                row.feature == "weekly_review"
+                    && row.period == week_label
+                    && row.accepted_at.is_some()
+            });
+        (roots, has_manager && has_project && draft_ok, row)
+    };
+    let accepted_row = accepted_row.expect("accepted weekly row");
+    let accepted_ok = accepted_row.complete == Some(true)
+        && accepted_row.outcome == lognotes_core::RunOutcome::Success
+        && accepted_row.billed
+        && accepted_row.source_hash.is_some()
+        && accepted_row.output_hash.is_some()
+        && accepted_row.schedule_period.as_deref() == Some(week_label.as_str())
+        && accepted_row.subject_id.is_none();
+    shot("ai-23-weekly-written");
+    check(
+        "Accept with Include writes one root plus Manager update in one step and records complete acceptance",
+        roots_after_accept.len() == 1
+            && structure_ok
+            && include_checked_now
+            && redrafted_ok
+            && requests_before_accept == 0
+            && accepted_ok,
+        format!(
+            "roots={roots_after_accept:?} structure={structure_ok} include={include_checked_now} redraft={redrafted_ok} req={requests_before_accept} row={accepted_row:?}"
+        ),
+    );
+
+    // Undo removes the new root and the newly created Weekly review page (draft included).
+    driver::press_key(key::Z, modifier::CTRL);
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                store
+                    .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+                    .ok()
+                    .flatten()
+            })
+            .is_none()
+    });
+    driver::settle();
+    let undo_removed_page = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store
+                .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+                .ok()
+                .flatten()
+        })
+        .is_none();
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                lognotes_core::ai::weekly_review::week_roots(&store, &week_label).ok()
+            })
+            .is_some_and(|roots| roots.len() == 1)
+    });
+    driver::settle();
+    let redo_restored = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store
+                .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+                .ok()
+                .flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            Some(
+                blocks.iter().any(|block| block.content == "Manager update")
+                    && blocks
+                        .iter()
+                        .any(|block| block.content == "Achievements: Final weekly draft"),
+            )
+        })
+        .unwrap_or(false);
+    check(
+        "one undo removes the review, draft and newly created page; redo restores them",
+        undo_removed_page && redo_restored,
+        format!("undo={undo_removed_page} redo={redo_restored}"),
+    );
+
+    // Human block on the fixed page stays byte-identical across a replacement subset accept.
+    let human_text = "  weekly human note\r\nbyte-identical  ";
+    let human_id = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .ensure_page(lognotes_core::ai::weekly_review::PAGE_NAME)
+            .expect("page");
+        store
+            .insert_block(page, None, human_text)
+            .expect("human block")
+    };
+    // Run B: subset acceptance (leave Next week unchecked).
+    stub.push(&reply);
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::click_named(&QString::from("aiTreeCheckHit"), 8);
+    driver::settle();
+    let subset_notice = driver::named_text(&QString::from("aiNoticeText"), 0).to_string();
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let subset_written = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let roots =
+            lognotes_core::ai::weekly_review::week_roots(&store, &week_label).expect("roots");
+        let page = store
+            .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+            .expect("read")
+            .expect("page");
+        let blocks = store.page_blocks_all(page.id).expect("blocks");
+        let human_ok = blocks
+            .iter()
+            .find(|block| block.id == human_id)
+            .is_some_and(|block| block.content == human_text);
+        let root = roots.first().copied().unwrap_or(-1);
+        let top: Vec<String> = blocks
+            .iter()
+            .filter(|block| block.parent_id == Some(root))
+            .map(|block| block.content.clone())
+            .collect();
+        let subset_ok = !top.contains(&"Next week".to_string())
+            && !top.contains(&"Manager update".to_string())
+            && top.contains(&"[[Weekly Project]]".to_string());
+        let row = store
+            .ai_run_log()
+            .expect("run log")
+            .into_iter()
+            .rev()
+            .find(|row| {
+                row.feature == "weekly_review"
+                    && row.period == week_label
+                    && row.accepted_at.is_some()
+            })
+            .expect("subset accepted row");
+        (
+            roots.len() == 1 && human_ok && subset_ok,
+            subset_notice == lognotes_core::ai::weekly_review::PARTIAL_UNCHECKED_NOTICE,
+            row.complete == Some(false) && row.source_hash.is_some(),
+        )
+    };
+    check(
+        "a subset acceptance replaces the root, keeps human blocks byte-identical and records complete=false",
+        subset_written.0 && subset_written.1 && subset_written.2,
+        format!("written={subset_written:?}"),
+    );
+    driver::press_key(key::Z, modifier::CTRL);
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                let page = store
+                    .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+                    .ok()
+                    .flatten()?;
+                let blocks = store.page_blocks_all(page.id).ok()?;
+                Some(blocks.iter().any(|block| block.content == "Manager update"))
+            })
+            .unwrap_or(false)
+    });
+    driver::settle();
+    let undo_restored_draft_and_human = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store
+                .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+                .ok()
+                .flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            Some(
+                blocks
+                    .iter()
+                    .find(|block| block.id == human_id)
+                    .is_some_and(|block| block.content == human_text)
+                    && blocks.iter().any(|block| block.content == "Manager update"),
+            )
+        })
+        .unwrap_or(false);
+    driver::press_key(key::Z, modifier::CTRL | modifier::SHIFT);
+    wait_until(|| {
+        Store::open(root.join("lognotes.db"))
+            .ok()
+            .and_then(|store| {
+                let page = store
+                    .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+                    .ok()
+                    .flatten()?;
+                let blocks = store.page_blocks_all(page.id).ok()?;
+                Some(!blocks.iter().any(|block| block.content == "Manager update"))
+            })
+            .unwrap_or(false)
+    });
+    driver::settle();
+    check(
+        "undo restores the previous root including its Manager update and keeps the human block byte-identical",
+        undo_restored_draft_and_human,
+        format!("undo={undo_restored_draft_and_human}"),
+    );
+
+    // Hand-edit the current root: warning, two-step Replace the review.
+    let edited_line = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+            .expect("read")
+            .expect("page");
+        let blocks = store.page_blocks_all(page.id).expect("blocks");
+        let line = blocks
+            .into_iter()
+            .find(|block| block.content.starts_with("Shipped card view"))
+            .expect("line");
+        store
+            .update_content(line.id, "Shipped card view (edited by hand)")
+            .expect("hand edit");
+        line.id
+    };
+    let _ = edited_line;
+    stub.push(&reply);
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    let warning = driver::named_text(&QString::from("aiWarningText"), 0).to_string();
+    let expected_warning = format!(
+        "The existing review for {week_label} was edited by hand; replacing it loses those edits."
+    );
+    let roots_before = lognotes_core::ai::weekly_review::week_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &week_label,
+    )
+    .expect("roots");
+    // First Accept enters the replace confirmation and writes nothing.
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| driver::focus_name().to_string() == "aiCancel");
+    let replace_label = driver::named_text(&QString::from("aiAccept"), 0).to_string();
+    let replace_focus = driver::focus_name().to_string();
+    let still_open = driver::visible(&QString::from("aiTreeList"));
+    let roots_after_first = lognotes_core::ai::weekly_review::week_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &week_label,
+    )
+    .expect("roots");
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    let back_to_result = driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Accept";
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| {
+        driver::named_text(&QString::from("aiAccept"), 0).to_string() == "Replace the review"
+    });
+    driver::click_named(&QString::from("aiAccept"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let replaced = {
+        let store = Store::open(root.join("lognotes.db")).expect("open store");
+        let roots =
+            lognotes_core::ai::weekly_review::week_roots(&store, &week_label).expect("roots");
+        let page = store
+            .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+            .expect("read")
+            .expect("page");
+        let blocks = store.page_blocks_all(page.id).expect("blocks");
+        let human_ok = blocks
+            .iter()
+            .find(|block| block.id == human_id)
+            .is_some_and(|block| block.content == human_text);
+        let new_line = blocks
+            .iter()
+            .any(|block| block.content.starts_with("Shipped card view [["));
+        roots.len() == 1 && human_ok && new_line
+    };
+    check(
+        "a hand-edited root warns; first Accept writes nothing and Esc backs out; Replace the review replaces",
+        warning == expected_warning
+            && still_open
+            && replace_label == "Replace the review"
+            && replace_focus == "aiCancel"
+            && roots_after_first == roots_before
+            && back_to_result
+            && replaced,
+        format!(
+            "warning={warning:?} expected={expected_warning:?} open={still_open} label={replace_label:?} focus={replace_focus:?} same={} back={back_to_result} replaced={replaced}",
+            roots_after_first == roots_before
+        ),
+    );
+
+    // ---- scheduled run: pending strip, purge modal, missed due week, chooser label -------
+    let _ = stub.request_count();
+    let schedule_date = today_date + chrono::Duration::days(1);
+    let schedule_day_code = match schedule_date.format("%a").to_string().as_str() {
+        "Mon" => "mon",
+        "Tue" => "tue",
+        "Wed" => "wed",
+        "Thu" => "thu",
+        "Fri" => "fri",
+        "Sat" => "sat",
+        _ => "sun",
+    };
+    let now_local = chrono::Local::now();
+    let schedule_time = "10:00".to_string();
+    let schedule = lognotes_core::ai::ScheduleConfig {
+        mode: lognotes_core::ai::ScheduleMode::Weekly,
+        day: match schedule_day_code {
+            "mon" => lognotes_core::ai::DayOfWeek::Monday,
+            "tue" => lognotes_core::ai::DayOfWeek::Tuesday,
+            "wed" => lognotes_core::ai::DayOfWeek::Wednesday,
+            "thu" => lognotes_core::ai::DayOfWeek::Thursday,
+            "fri" => lognotes_core::ai::DayOfWeek::Friday,
+            "sat" => lognotes_core::ai::DayOfWeek::Saturday,
+            _ => lognotes_core::ai::DayOfWeek::Sunday,
+        },
+        time: schedule_time.clone(),
+    };
+    let scheduled_slot = schedule
+        .latest_slot_date(now_local.naive_local())
+        .expect("weekly due slot");
+    let due_week = lognotes_core::ai::weekly_review::WeekRange::from_date(scheduled_slot);
+    let due_day = due_week.start_string();
+    let due_source = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.ensure_journal_page(&due_day).expect("due day");
+        store
+            .insert_block(page, None, "Weekly missed week block")
+            .expect("due block");
+        let scope = weekly_scope_for(root, &due_week, today_date);
+        scope
+            .citable_blocks()
+            .into_iter()
+            .find(|block| block.content.contains("Weekly missed week block"))
+            .map(|block| block.source_id)
+            .expect("due source")
+    };
+    let due_reply = json!({
+        "projects": [],
+        "achievements": [{"text": "Reviewed the due week", "citations": [due_source]}],
+        "recurring_blockers": [],
+        "open_commitments": [],
+        "next_week": []
+    })
+    .to_string();
+    for (key, value) in [
+        ("ai.feature.weekly_review.schedule.mode", "weekly"),
+        ("ai.feature.weekly_review.schedule.day", schedule_day_code),
+        (
+            "ai.feature.weekly_review.schedule.time",
+            schedule_time.as_str(),
+        ),
+    ] {
+        driver::call_host(
+            &QString::from("setAiSetting"),
+            &QString::from(format!(r#"["{key}","{value}"]"#).as_str()),
+        );
+    }
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .pointer("/schedule/summary")
+            .and_then(Value::as_str)
+            .is_some_and(|line| line.starts_with("Runs weekly on "))
+    });
+    let _ = driver::scroll_named(&QString::from("column"), 0.0);
+    driver::settle();
+    stub.push(&due_reply);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    let _ = stub.wait_for_request(std::time::Duration::from_secs(5));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    let pending_entry = ai_state()
+        .get("pending_runs")
+        .and_then(Value::as_array)
+        .and_then(|runs| runs.first())
+        .cloned()
+        .unwrap_or(Value::Null);
+    let pending_label = pending_entry
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let expected_pending_label = format!("Weekly review · {}", due_week.label);
+    let pending_badge = ai_feature("weekly_review")
+        .get("badge_count")
+        .and_then(Value::as_u64)
+        == Some(1);
+    let no_auto_sheet = !driver::visible(&QString::from("aiTreeList"))
+        && !driver::visible(&QString::from("aiConfirmLine"));
+    wait_until(|| driver::visible(&QString::from("aiPendingStripLabel")));
+    let strip_text = driver::named_text(&QString::from("aiPendingStripLabel"), 0).to_string();
+    let pending_week_title =
+        lognotes_core::ai::weekly_review::parse_week_label(&due_week.label).is_some();
+
+    // Turning Weekly review off with the pending sheet shows the purge modal and deletes it.
+    driver::click_named(&QString::from("settingsButton"), 0);
+    driver::settle();
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeaturesButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiBackButton")));
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 600.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiFeatureSwitch_weekly_review"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    let purge_body = driver::named_text(&QString::from("aiPurgeBody"), 0).to_string();
+    driver::click_named(&QString::from("aiPurgeCancel"), 0);
+    driver::settle();
+    let kept_after_cancel = ai_feature("weekly_review")
+        .get("enabled")
+        .and_then(Value::as_bool)
+        == Some(true);
+    driver::click_named(&QString::from("aiFeatureSwitch_weekly_review"), 0);
+    wait_until(|| driver::visible(&QString::from("aiPurgeContent")));
+    driver::click_named(&QString::from("aiPurgeConfirm"), 0);
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    let purged_row = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "weekly_review"
+                    && row.period == due_week.label
+                    && row.outcome == lognotes_core::RunOutcome::Purged
+            })
+        })
+        .is_some();
+    let purged_hidden = !driver::visible(&QString::from("aiPendingStrip"));
+    // Re-enable; the purged slot reopens and prepares the due week's sheet again.
+    driver::click_named(&QString::from("aiFeatureSwitch_weekly_review"), 0);
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    let _ = driver::scroll_named(&QString::from("settingsFlickable"), 0.0);
+    driver::settle();
+    driver::click_named(&QString::from("aiBackButton"), 0);
+    driver::settle();
+    driver::close_settings();
+    driver::settle();
+    stub.push(&due_reply);
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    let _ = stub.wait_for_request(std::time::Duration::from_secs(5));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    let no_auto_sheet_2 = !driver::visible(&QString::from("aiTreeList"))
+        && !driver::visible(&QString::from("aiConfirmLine"));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    let pending_sheet_title: String = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    let scheduled_seconds = stub.request_count();
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(0));
+    driver::settle();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.schedule.mode","manual"]"#),
+    );
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .pointer("/schedule/summary")
+            .and_then(Value::as_str)
+            == Some("Runs only when you start it.")
+    });
+    shot("ai-25-weekly-scheduled");
+    check(
+        "a missed weekly run prepares the due week behind the strip, purges with the modal, and reopens after re-enable",
+        pending_label == expected_pending_label
+            && pending_badge
+            && no_auto_sheet
+            && strip_text == "AI · Weekly review is ready to review"
+            && pending_week_title
+            && purge_body.contains("Weekly review")
+            && kept_after_cancel
+            && purged_row
+            && purged_hidden
+            && no_auto_sheet_2
+            && pending_sheet_title == format!("Weekly review · {}", due_week.label)
+            && scheduled_seconds == 0,
+        format!(
+            "label={pending_label:?} expected={expected_pending_label:?} badge={pending_badge} auto={no_auto_sheet} strip={strip_text:?} purge={purge_body:?} kept={kept_after_cancel} purged={purged_row} hidden={purged_hidden} auto2={no_auto_sheet_2} title={pending_sheet_title:?} req={scheduled_seconds}"
+        ),
+    );
+
+    // ---- provider failure, draft_button off and rejecting write nothing ------------------
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.draft_button","false"]"#),
+    );
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .pointer("/settings")
+            .and_then(Value::as_array)
+            .is_some_and(|settings| {
+                settings.iter().any(|setting| {
+                    setting.get("key").and_then(Value::as_str) == Some("draft_button")
+                        && setting.get("value").and_then(Value::as_bool) == Some(false)
+                })
+            })
+    });
+    let failure_roots_before = lognotes_core::ai::weekly_review::week_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &week_label,
+    )
+    .expect("roots");
+    stub.push("not json");
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let failure_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let failure_raw = driver::named_text(&QString::from("aiRaw"), 0).to_string();
+    driver::click_named(&QString::from("aiCopy"), 0);
+    wait_until(|| driver::named_text(&QString::from("aiCopy"), 0).to_string() == "Copied");
+    let failure_clipboard = driver::clipboard_text().to_string();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    let failure_roots_after = lognotes_core::ai::weekly_review::week_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &week_label,
+    )
+    .expect("roots");
+    let failure_logged = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "weekly_review"
+                    && row.period == week_label
+                    && row.outcome == lognotes_core::RunOutcome::Failure
+                    && row.billed
+                    && row.accepted_at.is_none()
+                    && row.source_hash.is_some()
+            })
+        })
+        .is_some();
+    check(
+        "provider failure writes nothing and shows the FetchError sentence with copyable raw reply",
+        failure_text.contains("something unreadable")
+            && failure_raw == "not json"
+            && failure_clipboard == "not json"
+            && failure_roots_after == failure_roots_before
+            && failure_logged,
+        format!(
+            "text={failure_text:?} raw={failure_raw:?} clip={failure_clipboard:?} same={} logged={failure_logged}",
+            failure_roots_after == failure_roots_before
+        ),
+    );
+
+    // draft_button off hides Draft update in the sheet; rejecting writes no draft or review.
+    stub.push(&reply);
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    let draft_hidden = !driver::visible(&QString::from("aiExtraAction"));
+    let reject_roots_before = lognotes_core::ai::weekly_review::week_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &week_label,
+    )
+    .expect("roots");
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let reject_roots_after = lognotes_core::ai::weekly_review::week_roots(
+        &Store::open(root.join("lognotes.db")).expect("open store"),
+        &week_label,
+    )
+    .expect("roots");
+    let rejected_row = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            let page = store
+                .page_by_name(lognotes_core::ai::weekly_review::PAGE_NAME)
+                .ok()
+                .flatten()?;
+            let blocks = store.page_blocks_all(page.id).ok()?;
+            let no_draft = !blocks.iter().any(|block| block.content == "Manager update");
+            let row = store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "weekly_review"
+                    && row.period == week_label
+                    && row.outcome == lognotes_core::RunOutcome::Success
+                    && row.accepted_at.is_none()
+            });
+            Some(no_draft && row.is_some())
+        })
+        .unwrap_or(false);
+    check(
+        "draft_button off hides Draft update, and rejecting writes neither review nor draft",
+        draft_hidden && reject_roots_before == reject_roots_after && rejected_row,
+        format!(
+            "hidden={draft_hidden} same={} row={rejected_row}",
+            reject_roots_before == reject_roots_after
+        ),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.draft_button","true"]"#),
+    );
+    wait_until(|| ai_setting("weekly_review", "draft_button") == json!(true));
+
+    // ---- duplicate roots refuse before confirm -------------------------------------------
+    let duplicate_ids = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store
+            .ensure_page(lognotes_core::ai::weekly_review::PAGE_NAME)
+            .expect("page");
+        let root_text = lognotes_core::ai::weekly_review::root_text(&week_label);
+        vec![
+            store.insert_block(page, None, &root_text).expect("dup one"),
+            store.insert_block(page, None, &root_text).expect("dup two"),
+        ]
+    };
+    let _ = stub.request_count();
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let duplicate_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let expected_duplicate =
+        lognotes_core::ai::weekly_review::duplicate_roots_sentence(&week_label);
+    let duplicate_no_body = !driver::visible(&QString::from("aiTreeList"));
+    let requests_after_dup = stub.request_count();
+    let duplicate_refused = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "weekly_review"
+                    && row.period == week_label
+                    && row.outcome == lognotes_core::RunOutcome::Refused
+                    && !row.billed
+                    && row.accepted_at.is_none()
+            })
+        })
+        .is_some();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        for id in duplicate_ids {
+            store.delete_block(id).expect("remove duplicate root");
+        }
+    }
+    check(
+        "two roots for the week refuse before confirm with the fixed hint and a refused row",
+        duplicate_text == expected_duplicate
+            && duplicate_no_body
+            && requests_after_dup == 0
+            && duplicate_refused,
+        format!(
+            "text={duplicate_text:?} expected={expected_duplicate:?} no_body={duplicate_no_body} req={requests_after_dup} refused={duplicate_refused}"
+        ),
+    );
+
+    // ---- single-day over budget refuses before sending -----------------------------------
+    let over_day = last_week.end_string();
+    let over_block = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        let page = store.ensure_journal_page(&over_day).expect("over day");
+        store
+            .insert_block(page, None, &"w".repeat(20 * 1024))
+            .expect("huge block")
+    };
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.budget_kib","16"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.week","last_complete"]"#),
+    );
+    wait_until(|| ai_setting("weekly_review", "budget_kib") == json!(16));
+    wait_until(|| ai_setting("weekly_review", "week") == json!("last_complete"));
+    let requests_before_budget = stub.request_count();
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiErrorText")));
+    let budget_text = driver::named_text(&QString::from("aiErrorText"), 0).to_string();
+    let budget_no_body = !driver::visible(&QString::from("aiTreeList"));
+    let budget_requests = stub.request_count();
+    let budget_refused = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store.ai_run_log().ok()?.into_iter().rev().find(|row| {
+                row.feature == "weekly_review"
+                    && row.period == last_week.label
+                    && row.outcome == lognotes_core::RunOutcome::Refused
+                    && !row.billed
+                    && row.accepted_at.is_none()
+            })
+        })
+        .is_some();
+    driver::press_key(key::ESCAPE, modifier::NONE);
+    driver::settle();
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        store.delete_block(over_block).expect("remove huge block");
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.budget_kib","64"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.week","current"]"#),
+    );
+    wait_until(|| ai_setting("weekly_review", "budget_kib") == json!(64));
+    wait_until(|| ai_setting("weekly_review", "week") == json!("current"));
+    shot("ai-24-weekly-refusals");
+    check(
+        "a single day over budget stops before sending with the fixed sentence and a refused row",
+        budget_text.contains(&format!("{over_day} alone is "))
+            && budget_text.contains("KiB, plus ")
+            && budget_text.contains("of agenda and page names")
+            && budget_text.contains("over the 16 KiB budget; nothing was sent")
+            && budget_text.contains("Raise “Input budget” under Weekly review in Settings › AI")
+            && budget_no_body
+            && budget_requests == 0
+            && requests_before_budget == 0
+            && budget_refused,
+        format!(
+            "text={budget_text:?} no_body={budget_no_body} req={budget_requests} refused={budget_refused}"
+        ),
+    );
+
+    // ---- empty week resolves locally, zero requests; restore the week's content after ----
+    let empty_anchor = last_week.anchor_string(today_date);
+    let last_scope = weekly_scope_for(root, &last_week, today_date);
+    let mut saved_pages: Vec<(String, Vec<lognotes_core::NewBlock>)> = Vec::new();
+    let mut saved_outside_agenda: Vec<(i64, Option<Marker>)> = Vec::new();
+    if !last_scope.is_empty() {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open store");
+        for page in store.journal_pages().expect("journal pages") {
+            let Some(day) = page.journal_date.clone() else {
+                continue;
+            };
+            if day < last_week.start_string() || day > last_week.end_string() {
+                continue;
+            }
+            let blocks = store.page_blocks_all(page.id).expect("blocks");
+            let roots: Vec<lognotes_core::NewBlock> = blocks
+                .iter()
+                .filter(|block| block.parent_id.is_none())
+                .map(|block| block_tree(&blocks, block.id))
+                .collect();
+            if !roots.is_empty() {
+                saved_pages.push((day.clone(), roots));
+            }
+        }
+        for row in store.agenda(&empty_anchor, 0).expect("agenda") {
+            let in_week_day = row.journal_date.as_deref().is_some_and(|day| {
+                day >= last_week.start_string().as_str() && day <= last_week.end_string().as_str()
+            });
+            if !in_week_day {
+                saved_outside_agenda.push((row.block.id, row.block.marker));
+            }
+            let _ = store.set_marker(row.block.id, Some(Marker::Done));
+        }
+        for page in store.journal_pages().expect("journal pages") {
+            let Some(day) = page.journal_date.clone() else {
+                continue;
+            };
+            if day < last_week.start_string() || day > last_week.end_string() {
+                continue;
+            }
+            let blocks = store.page_blocks_all(page.id).expect("blocks");
+            for id in blocks
+                .iter()
+                .filter(|block| block.parent_id.is_none())
+                .map(|block| block.id)
+                .collect::<Vec<_>>()
+            {
+                store.delete_block(id).expect("clear week block");
+            }
+        }
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.week","last_complete"]"#),
+    );
+    wait_until(|| ai_setting("weekly_review", "week") == json!("last_complete"));
+    let requests_before_empty = stub.request_count();
+    driver::click_named(&QString::from("weeklyReviewButton"), 0);
+    wait_until(|| driver::visible(&QString::from("aiResultClose")));
+    let empty_sentence = driver::named_text(&QString::from("aiSentence"), 0).to_string();
+    let expected_empty = lognotes_core::ai::weekly_review::empty_local_sentence(&last_week.label);
+    let empty_no_body = !driver::visible(&QString::from("aiTreeList"));
+    let empty_close_only = driver::visible(&QString::from("aiResultClose"))
+        && !driver::visible(&QString::from("aiAccept"));
+    let empty_requests = stub.request_count();
+    let empty_row = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| {
+            store
+                .ai_run_log()
+                .ok()?
+                .into_iter()
+                .rev()
+                .find(|row| row.feature == "weekly_review" && row.period == last_week.label)
+        });
+    let empty_run = empty_row.as_ref().is_some_and(|row| {
+        row.outcome == lognotes_core::RunOutcome::Empty
+            && !row.billed
+            && row.source_hash.is_some()
+            && row.schedule_period.as_deref() == Some(last_week.label.as_str())
+            && row.accepted_at.is_none()
+    });
+    driver::click_named(&QString::from("aiResultClose"), 0);
+    wait_until(|| !driver::visible(&QString::from("aiResultClose")));
+    driver::settle();
+    // Restore the content and agenda markers before the remaining livetest steps.
+    if !saved_pages.is_empty() || !saved_outside_agenda.is_empty() {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open restore store");
+        let mut ops = Vec::new();
+        for (day, roots) in &saved_pages {
+            ops.push(lognotes_core::ai::CompositeOp::InsertTree {
+                page: lognotes_core::ai::PageRef::Journal(day.clone()),
+                parent_id: None,
+                after: None,
+                roots: roots.clone(),
+            });
+        }
+        if !ops.is_empty() {
+            store.apply_composite(&ops).expect("restore week trees");
+        }
+        for (block_id, marker) in saved_outside_agenda {
+            if store.page_of_block(block_id).is_ok() {
+                store.set_marker(block_id, marker).expect("restore marker");
+            }
+        }
+    }
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.week","current"]"#),
+    );
+    wait_until(|| ai_setting("weekly_review", "week") == json!("current"));
+    check(
+        "an empty week resolves locally with the empty sentence, Close only, zero requests and an unbilled empty row",
+        empty_sentence == expected_empty
+            && empty_no_body
+            && empty_close_only
+            && empty_requests == 0
+            && requests_before_empty == 0
+            && empty_run,
+        format!(
+            "sentence={empty_sentence:?} expected={expected_empty:?} no_body={empty_no_body} close_only={empty_close_only} req={empty_requests} row={empty_row:?}"
+        ),
+    );
+
+    // Turn Weekly review off at the end and restore the saved provider config.
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.weekly_review.enabled","false"]"#),
+    );
+    wait_until(|| {
+        ai_feature("weekly_review")
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+    });
+    driver::settle();
+    let final_hidden = !driver::visible(&QString::from("weeklyReviewButton"));
+    check(
+        "turning Weekly review off hides the entry buttons",
+        final_hidden,
+        format!("hidden={final_hidden}"),
+    );
+    let _ = std::fs::remove_file(&config_path);
+    if saved_config.exists() {
+        let _ = std::fs::rename(&saved_config, &config_path);
     }
 }
 

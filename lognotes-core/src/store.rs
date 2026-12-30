@@ -23,10 +23,10 @@ use crate::export::{ImportMode, Moved, ParsedPage};
 use crate::markdown;
 use crate::markdown::{CompletionKind, LinkKind};
 use crate::model::{
-    AgendaRow, BlockHit, BlockRecord, BlockRow, CompletionMatches, DayMode, JournalDay, Marker,
-    NewBlock, Page, PageKind, REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind, ReferenceRow,
-    RemoteCalendar, RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast, RemoteQuarter,
-    Renamed, SearchResults, is_overdue,
+    AgendaRow, BlockHit, BlockRecord, BlockRow, CatalogPage, CompletionMatches, DayMode,
+    JournalDay, Marker, NewBlock, Page, PageKind, REMOTE_CALENDAR_OFFSET_LIMIT, ReferenceKind,
+    ReferenceRow, RemoteCalendar, RemoteCalendarCounts, RemoteCalendarDay, RemoteForecast,
+    RemoteQuarter, Renamed, SearchResults, is_overdue,
 };
 use crate::order::key_between;
 use crate::project::{
@@ -1652,6 +1652,28 @@ impl Store {
         )?;
         let pages = stmt
             .query_map([], read_page)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(pages)
+    }
+
+    /// Every page with its update time and board flag, for the known-page-name candidate tiers.
+    pub fn page_catalog(&self) -> Result<Vec<CatalogPage>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, p.name_key, p.kind, p.journal_date,
+                    MAX(p.updated_at, COALESCE((SELECT MAX(b.updated_at) FROM block b
+                                                WHERE b.page_id = p.id), '')),
+                    EXISTS (SELECT 1 FROM board WHERE board.page_id = p.id)
+             FROM page p
+             ORDER BY p.name_key",
+        )?;
+        let pages = stmt
+            .query_map([], |row| {
+                Ok(CatalogPage {
+                    page: read_page(row)?,
+                    updated_at: row.get(5)?,
+                    is_board: row.get::<_, i64>(6)? != 0,
+                })
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(pages)
     }

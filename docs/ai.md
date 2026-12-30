@@ -436,3 +436,163 @@ Settings rows, rendered from the registry schema: `Input budget` (24 KiB), `Move
 `Decisions`, `Tomorrow`, `Items per section` (5), `Copy standup button`, schedule (`Manual`/`Daily`,
 time `18:30`) and the model override. The schedule summary reads `Runs daily at 18:30 and sends without
 asking.` in daily mode and `Runs only when you start it.` in manual mode.
+
+## Weekly review and manager update draft
+
+**Weekly review** consolidates one ISO week into a review sheet and an optional manager/1:1 update
+draft. It is off by default and opens from **Weekly review** in the AI sub-view's Weekly review row and
+in the thin AI row under RemoteStrip in the journal view. Both buttons are hidden when the master
+switch, the feature switch, or a valid provider file is missing. There is no slash command. The sheet
+title and the pending labels use the ISO week-year (`%G-W%V`, for example `2026-W01`), never the
+calendar year.
+
+### Week selection
+
+`ai.feature.weekly_review.week` is `current` (default) or `last_complete` and always decides a
+manual run. With `confirm_before_send` on, the confirm step shows a **Week** segmented choice
+pre-selected from the setting; on a Monday whose current week has no entries yet it pre-selects
+`Last complete week` as a presentation-only convenience, and choosing either value re-assembles the
+scope and updates the confirm line before Send. The sheet never writes the setting. With
+`confirm_before_send` off the run uses the setting directly without the Monday exception or selector.
+Cancelling the confirm writes no run row and sends nothing. A scheduled run prepares the due week of
+its latest schedule slot, not the launch week, and never queues a backlog.
+
+### What is sent
+
+The scope is the week's journal days in Monday–Sunday order (`Store::journal_pages` filtered to the
+range, blocks via `page_blocks_all`), open agenda rows, known page names, and the bundled prompt
+only. Generated roots and sections are excluded by the #101 predicates, with one explicit exception:
+a day's complete accepted `[ai] Day close` may stand in for that day.
+
+A day's close substitutes for the full day only when the latest accepted `ai_run_log` row for
+`(day_close, D, null)` has `complete = true` **and** `DayCloseScope::assemble(store, D)` recomputed on
+this run still hashes to the row's recorded `source_hash`. Partial closes (`complete = false` even
+with a matching hash), days edited after their close, days whose sent agenda row was completed or
+rescheduled, days with no recorded hash, and days without a single close root send their full human
+blocks instead. Close lines are citable summaries; their citation resolves to the day (`[[YYYY-MM-DD]]`),
+not to the original block.
+
+The agenda is the currently open scheduled tasks read through `Store::agenda_sources(anchor, 0)`:
+horizon `0`, anchor `A = min(today, week's Sunday)` — the Sunday ending a past reviewed week, or today
+when today falls inside the reviewed week. It is the agenda as it stands at execution time; no
+history is reconstructed. Generated-subtree rows, `[ai]` tasks included, are excluded. Rows whose
+block is already sent inside a full day of the week are deduped by block id; a row from a day
+substituted by its close stays an agenda source. Each row is a citable source; a journal-day row cites
+as `[[YYYY-MM-DD]]`, a row on a named page cites `[[Page Name]]`, and the scheduled date is never
+cited. `next_week` derives from this one agenda read.
+
+Known page names are capped by `ai.feature.weekly_review.max_pages` (default 300). Candidates are
+named, non-board pages only; journal days, boards and the fixed `Weekly review` page never consume
+slots. Selection fills the cap in three deterministic tiers, ties broken by `name_key`: (1) pages
+explicitly linked from the sent sources (week blocks, substituted close lines, agenda rows), most
+linked first; (2) pages holding sent agenda rows; (3) the most recently updated remaining named pages.
+The selected names are presented to the model sorted (sorted order never decides selection). Omitted
+page names are trimmed context: they appear in the confirm/sheet sentence in their own unit (`N page
+names omitted`) and never in `truncated_input.blocks` or the run log.
+
+The confirm line states the date range, days sent in full, days substituted by a close, oldest whole
+days dropped with their dates, open agenda rows and anchor, page names sent/omitted, and destination
+(host · model, never headers, key or path).
+
+### Deterministic input budget
+
+`ai.feature.weekly_review.budget_kib` defaults to 64 KiB (16–256, step 8). The budget counts all
+variable content sent — full days or their closes, agenda rows and the page-name list — not the bundled
+prompt. Fresh complete closes are already preferred for their days (they are shorter than full days).
+If the assembled scope still exceeds the budget, whole oldest days are dropped one at a time until it
+fits; no partial day is ever sent. The final scope reports `truncated_input {blocks, days}` with both
+units and the dropped dates, and the sheet shows the partial-week notice. If what remains still does
+not fit — a single day plus fixed context, or the fixed context (agenda + page names) alone — the run
+stops before sending with zero provider calls and a sentence naming the day, its size and the fixed
+share (or the fixed context alone), naming the budget setting. The stop leaves a `refused` run-log row
+with `billed = false`; it moves backoff, leaves the period/slot unconsumed and counts nothing toward
+the 5-billed-attempt cap. A scheduled retry waits for backoff in the same slot instead of re-assembling
+the scope every tick and re-refusing; a manual retry is never blocked.
+
+An empty week — no days/closes and no agenda rows after exclusion and dedupe — resolves locally with
+zero provider calls, nothing written, and an `empty` row with `billed = false` and the empty scope's
+`source_hash`, satisfying the period/slot for that chunk hash; adding material reopens the slot. A
+non-empty provider reply whose validated items are all dropped/capped is `empty` with `billed = true`.
+
+### Reply, review sheet and writing
+
+The validated JSON reply is:
+
+```json
+{"projects":[{"name":"LogNotes","progress":[{"text":"…","citations":["b1"]}],
+              "blocked":[…]},…],
+ "achievements":[…],"recurring_blockers":[…],"open_commitments":[…],"next_week":[…]}
+```
+
+A project name must match a page name sent in the prompt or its items move into a single `Other`
+project placed last; it is never written as fact. Every item must cite a sent source id; uncited items
+and unknown ids are dropped and counted in `dropped`, and items over `max_items` (default 7) per
+section are counted in `capped_output`. Section switches (`progress`, `achievements`,
+`recurring_blockers`, `open_commitments`, `next_week`) omit disabled sections.
+
+The shared `AiReviewDialog` frame shows `TreeLineBody` lines in fixed order: project headings at depth
+0 badged `Project` with no citations, their `Progress` and `Blocked` children at depth 1, then
+`Achievements`, `Recurring blockers`, `Open commitments` and `Next week` at depth 0. Empty sections and
+projects with no kept items have no heading line. All lines start checked; project headings cascade
+their children. The footer counts selected/total lines including project headings, and offers the
+optional **Draft update** action.
+
+On accept, the accepted selection is written to the fixed page **`Weekly review`** as one week root
+`[ai] Weekly review · YYYY-Www`, replacing any previous root for that week. Project headings are
+`[[Project Name]]` (or `Other`), child lines are cited plain text, flat sections are headings with
+children, and an included manager update is one `Manager update` heading with each draft paragraph as
+a plain child block after the other sections. Page creation, old-root delete and new-root insert (with
+the manager update) are one composite undo step; undo restores the old content byte-identical or
+removes the new root and a newly created page, and redo reapplies. Human blocks elsewhere on the page
+stay byte-identical. Two or more roots for the same week refuse before any provider call, write
+nothing, leave a `refused` row, and show the duplicate-roots sentence.
+
+Accepted runs update their own `ai_run_log` row: `feature = weekly_review`, `period = YYYY-Www`,
+`schedule_period = YYYY-Www`, `subject_id = null`, `billed = true` for provider runs, `source_hash`
+over the canonical citable scope (week days/closes and agenda rows, not page names), `output_hash`
+over the written root including an included manager update, `accepted_at`, and `complete = true` only
+when every proposed line was accepted with `dropped = 0`, `capped_output = 0` and no days dropped by
+the budget. A partial subset or a dropped/capped/truncated run records `complete = false` and keeps its
+`source_hash`. Before replacing an existing root, its output hash is compared with the last accepted
+row's `output_hash` for that week; an edit or no recorded hash shows a warning and requires a second
+**Replace the review** confirmation (`Cancel` focused, Esc returns to the result), mirroring day close.
+
+### Manager / 1:1 update draft
+
+**Draft update** lives only in the review sheet before accepting and runs on the currently checked
+sheet lines (not the raw reply, not a reread of the written page), producing short plain-text prose
+(`Achievements`, `In progress`, `Blockers`, `Asks`) for the user's own paste. It is a second manual
+provider call; when `confirm_before_send` is on it shows its own confirm line (`Sending N selected
+review lines for YYYY-Www — no journal blocks — to host · model.`) with `Cancel` / `Send draft`; Cancel
+or Esc returns to the review result with the checked lines intact and nothing sent. The call shows
+`Drafting update…` while running, then a bounded draft panel with read-only selectable text, `Copy`
+(`Copied` for 2 s, no provider call), an unchecked-by-default **Include in the review** checkbox, and
+the reminder to check names and figures before pasting. `ai.feature.weekly_review.draft_button` hides
+the action when off; `draft_tone` is `plain` (default), `formal` or `brief`.
+
+Any line toggle after a draft exists (including a project cascade, or toggling back) marks the draft
+stale: the panel title reads `Manager update · draft (out of date)`, the stale warning is announced
+once, Include is cleared and disabled, Copy stays available, and the action reads **Draft again**.
+Accepting while stale writes the review without the draft. A draft-call error appears inside the draft
+panel with the `FetchError` sentence, raw reply Copy when present, and **Try again**; the review body,
+checked lines and Accept stay usable. Accepting with a current draft included writes it as the
+`Manager update` section in the same accept and undo step; accepting without it, or rejecting the
+review, writes no draft anywhere.
+
+### Schedule, pending runs and Settings
+
+`ai.feature.weekly_review.schedule.mode` is `manual` (default) or `weekly` with
+`.schedule.day` (default Friday) and `.schedule.time` (default `17:00`). A due weekly run prepares the
+due week's sheet in `ai_pending_run` behind the shared pending strip/chooser and never opens a dialog
+or writes unreviewed. It is subject to the same backoff, 5-billed-attempt cap, expiry (7 days), badge
+(`badge_source = pending_run`) and purge-with-warning rules as day close; a successful provider run
+consumes the slot, while `refused`, `failure` and changed empty chunks retry under the shared rules.
+Turning the feature or master switch off purges pending weekly sheets with the shared modal while
+keeping run history.
+
+Settings rows from the registry schema: `Schedule` (`Manual`/`Weekly`, day Mon–Sun, time `17:00`),
+`Week` (`This week`/`Last complete week`), `Input budget` (64 KiB), `Page names sent` (300),
+`Per-project progress`, `Achievements`, `Recurring blockers`, `Open commitments`, `Next week`,
+`Manager update draft` (off), `Update tone` (`Plain`/`Formal`/`Brief`), `Items per section` (7), and
+the model/session overrides. The schedule summary reads `Runs weekly on Friday at 17:00 and sends
+without asking.` in weekly mode and `Runs only when you start it.` in manual mode.
