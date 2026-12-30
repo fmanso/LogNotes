@@ -452,8 +452,11 @@ calendar year.
 manual run. With `confirm_before_send` on, the confirm step shows a **Week** segmented choice
 pre-selected from the setting; on a Monday whose current week has no entries yet it pre-selects
 `Last complete week` as a presentation-only convenience, and choosing either value re-assembles the
-scope and updates the confirm line before Send. The sheet never writes the setting. With
-`confirm_before_send` off the run uses the setting directly without the Monday exception or selector.
+scope and updates the confirm line before Send. Switching to an empty week resolves locally as the
+empty result (`Close` only); switching to an over-budget or duplicate-root week logs a `refused` row
+and shows the hint while keeping the Week selector usable so another week can be picked. The sheet
+never writes the setting. With `confirm_before_send` off the run uses the setting directly without
+the Monday exception or selector.
 Cancelling the confirm writes no run row and sends nothing. A scheduled run prepares the due week of
 its latest schedule slot, not the launch week, and never queues a backlog.
 
@@ -488,7 +491,8 @@ explicitly linked from the sent sources (week blocks, substituted close lines, a
 linked first; (2) pages holding sent agenda rows; (3) the most recently updated remaining named pages.
 The selected names are presented to the model sorted (sorted order never decides selection). Omitted
 page names are trimmed context: they appear in the confirm/sheet sentence in their own unit (`N page
-names omitted`) and never in `truncated_input.blocks` or the run log.
+names omitted`) and never in `truncated_input.blocks`; the run-log sentence also omits the omitted
+count, while the sheet (and a pending sheet's stored success sentence) keeps it.
 
 The confirm line states the date range, days sent in full, days substituted by a close, oldest whole
 days dropped with their dates, open agenda rows and anchor, page names sent/omitted, and destination
@@ -549,8 +553,9 @@ nothing, leave a `refused` row, and show the duplicate-roots sentence.
 
 Accepted runs update their own `ai_run_log` row: `feature = weekly_review`, `period = YYYY-Www`,
 `schedule_period = YYYY-Www`, `subject_id = null`, `billed = true` for provider runs, `source_hash`
-over the canonical citable scope (week days/closes and agenda rows, not page names), `output_hash`
-over the written root including an included manager update, `accepted_at`, and `complete = true` only
+over the canonical sent scope (week range, agenda anchor, sorted selected page names, week
+days/closes and agenda rows), `output_hash` over the written root including an included manager
+update, `accepted_at`, and `complete = true` only
 when every proposed line was accepted with `dropped = 0`, `capped_output = 0` and no days dropped by
 the budget. A partial subset or a dropped/capped/truncated run records `complete = false` and keeps its
 `source_hash`. Before replacing an existing root, its output hash is compared with the last accepted

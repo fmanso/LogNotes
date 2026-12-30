@@ -1648,3 +1648,501 @@ fn manager_draft_is_written_only_when_included_and_defaults_to_plain_paragraphs(
     assert!(!after.iter().any(|block| block.content == "Manager update"));
     let _ = included;
 }
+
+#[test]
+fn tier_three_prefers_recently_updated_named_pages_with_name_key_ties() {
+    let mut store = Store::open_in_memory().expect("store");
+    let day = store.ensure_journal_page("2026-12-22").expect("day");
+    add(&mut store, day, None, "Week work");
+    for name in ["Alpha", "Beta", "Gamma"] {
+        store.ensure_page(name).expect("named page");
+    }
+    let zeta = store.ensure_page("Zeta").expect("zeta page");
+    let zeta_block = add(&mut store, zeta, None, "zeta initial");
+    std::thread::sleep(Duration::from_millis(1100));
+    store
+        .update_content(zeta_block, "zeta recent edit")
+        .expect("touch zeta");
+    let settings = WeeklyReviewSettings {
+        max_pages: 3,
+        ..WeeklyReviewSettings::default()
+    };
+    let scope = ready(
+        WeeklyScope::assemble(
+            &store,
+            &week_range("2026-12-21"),
+            date("2026-12-28"),
+            &settings,
+        )
+        .expect("assemble"),
+    );
+    assert_eq!(scope.page_names_total, 4);
+    assert_eq!(scope.page_names_omitted, 1);
+    assert_eq!(
+        scope.page_names,
+        vec!["Alpha".to_string(), "Beta".to_string(), "Zeta".to_string()],
+        "the most recently edited Zeta enters tier 3 and displaces alphabetical Gamma"
+    );
+    assert!(
+        scope
+            .success_sentence()
+            .contains("3 page names (1 omitted)")
+    );
+    let logged = scope.run_log_sentence();
+    assert!(logged.contains("3 page names"), "{logged}");
+    assert!(
+        !logged.contains("omitted"),
+        "the run-log sentence never records omitted page names: {logged}"
+    );
+}
+
+#[test]
+fn folded_descendants_are_sent_in_weekly_scope_and_affect_the_hash() {
+    let mut store = Store::open_in_memory().expect("store");
+    let day = store.ensure_journal_page("2026-12-22").expect("day");
+    add(&mut store, day, None, "Weekly parent work");
+    let child = add(&mut store, day, None, "Folded child detail");
+    store.indent(child).expect("indent");
+    let parent = store
+        .page_blocks_all(day)
+        .expect("blocks")
+        .into_iter()
+        .find(|block| block.content == "Weekly parent work")
+        .expect("parent")
+        .id;
+    store.set_collapsed(parent, true).expect("fold parent");
+    let week = week_range("2026-12-21");
+    let today = date("2026-12-28");
+    let settings = WeeklyReviewSettings::default();
+    let scope = ready(WeeklyScope::assemble(&store, &week, today, &settings).expect("scope"));
+    assert!(scope.text.contains("Weekly parent work"), "{}", scope.text);
+    assert!(
+        scope.text.contains("Folded child detail"),
+        "folded descendants are still read through page_blocks_all: {}",
+        scope.text
+    );
+    let sources: Vec<&weekly_review::WeeklySource> =
+        scope.days.iter().flat_map(|day| &day.sources).collect();
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0].depth, 0);
+    assert_eq!(sources[1].depth, 1);
+    let before = scope.source_hash.clone();
+    store
+        .update_content(child, "Folded child edited")
+        .expect("edit folded child");
+    let edited = ready(WeeklyScope::assemble(&store, &week, today, &settings).expect("scope"));
+    assert!(edited.text.contains("Folded child edited"));
+    assert_ne!(edited.source_hash, before);
+}
+
+#[test]
+fn source_hash_covers_agenda_anchor_and_selected_page_names() {
+    let mut store = Store::open_in_memory().expect("store");
+    let day = store.ensure_journal_page("2026-12-22").expect("day");
+    add(&mut store, day, None, "Work on [[Alpha]] and [[Zeta]]");
+    store.ensure_page("Alpha").expect("alpha");
+    store.ensure_page("Zeta").expect("zeta");
+    let settings = WeeklyReviewSettings::default();
+    let week = week_range("2026-12-21");
+    let tuesday = ready(
+        WeeklyScope::assemble(&store, &week, date("2026-12-22"), &settings).expect("tuesday"),
+    );
+    let wednesday = ready(
+        WeeklyScope::assemble(&store, &week, date("2026-12-23"), &settings).expect("wednesday"),
+    );
+    assert_eq!(tuesday.days, wednesday.days);
+    assert_eq!(tuesday.agenda, wednesday.agenda);
+    assert_eq!(tuesday.anchor, "2026-12-22");
+    assert_eq!(wednesday.anchor, "2026-12-23");
+    assert_ne!(
+        tuesday.source_hash, wednesday.source_hash,
+        "a changed agenda anchor changes the sent header and therefore the hash"
+    );
+
+    let one = ready(
+        WeeklyScope::assemble(
+            &store,
+            &week,
+            date("2026-12-22"),
+            &WeeklyReviewSettings {
+                max_pages: 1,
+                ..WeeklyReviewSettings::default()
+            },
+        )
+        .expect("one page"),
+    );
+    let two = ready(
+        WeeklyScope::assemble(
+            &store,
+            &week,
+            date("2026-12-22"),
+            &WeeklyReviewSettings {
+                max_pages: 2,
+                ..WeeklyReviewSettings::default()
+            },
+        )
+        .expect("two pages"),
+    );
+    assert_eq!(one.days, two.days);
+    assert_eq!(one.agenda, two.agenda);
+    assert_eq!(one.page_names, vec!["Alpha".to_string()]);
+    assert_eq!(one.page_names_omitted, 1);
+    assert_eq!(
+        two.page_names,
+        vec!["Alpha".to_string(), "Zeta".to_string()]
+    );
+    assert_ne!(
+        one.source_hash, two.source_hash,
+        "different selected page names change the sent scope and hash"
+    );
+    assert!(one.success_sentence().contains("1 page name (1 omitted)"));
+    let logged = one.run_log_sentence();
+    assert!(logged.contains("1 page name"), "{logged}");
+    assert!(!logged.contains("omitted"), "{logged}");
+}
+
+fn draft_scope_for_test() -> (Store, WeeklyScope, WeeklyReviewSettings) {
+    let mut store = Store::open_in_memory().expect("store");
+    let day = store.ensure_journal_page("2026-12-22").expect("day");
+    add(
+        &mut store,
+        day,
+        None,
+        "SECRET_RAW_JOURNAL_BLOCK weekly detail [[LogNotes]]",
+    );
+    store.ensure_page("LogNotes").expect("project");
+    for name in ["Alpha", "Zeta"] {
+        store.ensure_page(name).expect("candidate");
+    }
+    let scope = ready(
+        WeeklyScope::assemble(
+            &store,
+            &week_range("2026-12-21"),
+            date("2026-12-28"),
+            &WeeklyReviewSettings::default(),
+        )
+        .expect("scope"),
+    );
+    (store, scope, WeeklyReviewSettings::default())
+}
+
+#[test]
+fn weekly_payload_decode_round_trips_and_accepts() {
+    let (mut store, scope, settings) = draft_scope_for_test();
+    let source = scope
+        .citable_blocks()
+        .into_iter()
+        .find(|block| block.content.contains("SECRET_RAW_JOURNAL_BLOCK"))
+        .map(|block| block.source_id)
+        .expect("source id");
+    let reply = format!(
+        r#"{{
+          "achievements": [
+            {{"text":"Ships","citations":["{source}"]}},
+            {{"text":"Uncited drop","citations":[]}},
+            {{"text":"Second","citations":["{source}"]}}
+          ],
+          "next_week": [{{"text":"Follow up","citations":["{source}"]}}]
+        }}"#
+    );
+    let capped_settings = WeeklyReviewSettings {
+        max_items: 1,
+        max_pages: 1,
+        ..settings
+    };
+    let scope = ready(
+        WeeklyScope::assemble(
+            &store,
+            &week_range("2026-12-21"),
+            date("2026-12-28"),
+            &capped_settings,
+        )
+        .expect("capped scope"),
+    );
+    let proposal =
+        weekly_review::validate_reply(&reply, &scope, &capped_settings).expect("valid reply");
+    assert_eq!(proposal.dropped, 1);
+    assert_eq!(proposal.capped_output, 1);
+    let success_sentence = scope.success_sentence();
+    assert!(success_sentence.contains("(2 omitted)"));
+    let partial_notice = scope.partial_notice();
+    let partial_always = scope.partial_always();
+    let payload = proposal.pending_payload(
+        "2026-W52",
+        &success_sentence,
+        &partial_notice,
+        partial_always,
+    );
+    let decoded = weekly_review::WeeklyPayload::decode(&payload).expect("valid pending payload");
+    assert_eq!(decoded.week, "2026-W52");
+    assert_eq!(decoded.sentence, success_sentence);
+    assert_eq!(decoded.partial_notice, partial_notice);
+    assert_eq!(decoded.partial_always, partial_always);
+    assert_eq!(decoded.dropped, proposal.dropped);
+    assert_eq!(decoded.capped_output, proposal.capped_output);
+    let decoded_proposal = decoded.proposal();
+    assert_eq!(decoded_proposal.sheet_lines(), proposal.sheet_lines());
+    assert_eq!(decoded_proposal.truncated_input, proposal.truncated_input);
+    assert!(weekly_review::WeeklyPayload::decode("{}").is_none());
+    assert!(
+        weekly_review::WeeklyPayload::decode(&payload.replace("2026-W52", "not-a-week")).is_none()
+    );
+
+    let accepted: BTreeSet<usize> = (0..decoded_proposal.sheet_lines().len()).collect();
+    let written = weekly_review::write_review(
+        &mut store,
+        "2026-W52",
+        None,
+        &decoded_proposal,
+        &accepted,
+        Some("Achievements: Decoded draft"),
+    )
+    .expect("write decoded review");
+    let run = store
+        .record_ai_run(&NewRunLog {
+            feature: weekly_review::FEATURE_ID,
+            period: "2026-W52",
+            schedule_period: Some("2026-W52"),
+            subject_id: None,
+            started_at: Some("2026-12-28T10:00:00Z"),
+            outcome: RunOutcome::Success,
+            billed: true,
+            sentence: &scope.run_log_sentence(),
+            dropped: decoded.dropped,
+            capped_output: decoded.capped_output,
+            truncated_input_blocks: decoded.truncated_input_blocks,
+            truncated_input_days: decoded.truncated_input_days,
+            source_hash: Some(&scope.source_hash),
+            output_hash: None,
+        })
+        .expect("run");
+    let pending = store
+        .create_ai_pending_run(&lognotes_core::NewPendingRun {
+            run_id: run,
+            feature: weekly_review::FEATURE_ID,
+            period: "2026-W52",
+            subject_id: None,
+            payload: &payload,
+            created_at: Some("2026-12-28T10:00:00Z"),
+            expires_at: None,
+        })
+        .expect("pending");
+    let complete = decoded_proposal.complete_with(accepted.len());
+    assert!(
+        !complete,
+        "drops and capped items make the acceptance partial"
+    );
+    store
+        .accept_ai_pending_run(
+            pending,
+            "2026-12-28T11:00:00Z",
+            &written.output_hash,
+            complete,
+        )
+        .expect("accept pending");
+    assert!(store.ai_pending_runs().expect("pending").is_empty());
+    let row = store
+        .ai_run_log()
+        .expect("rows")
+        .into_iter()
+        .find(|row| row.id == run)
+        .expect("row");
+    assert_eq!(row.accepted_at.as_deref(), Some("2026-12-28T11:00:00Z"));
+    assert_eq!(row.complete, Some(false));
+    assert_eq!(row.source_hash.as_deref(), Some(scope.source_hash.as_str()));
+    assert_eq!(
+        row.output_hash.as_deref(),
+        Some(written.output_hash.as_str())
+    );
+    assert_eq!(row.sentence, scope.run_log_sentence());
+    assert!(
+        !row.sentence.contains("omitted"),
+        "the run-log sentence has no omitted page names"
+    );
+    let page = store
+        .page_of_block(written.root_id)
+        .expect("written root page");
+    let blocks = store.page_blocks_all(page.id).expect("blocks");
+    assert!(
+        blocks
+            .iter()
+            .any(|block| block.content == "Achievements: Decoded draft")
+    );
+}
+
+#[test]
+fn fake_provider_receives_checked_draft_lines_without_journal_blocks() {
+    let (mut store, scope, settings) = draft_scope_for_test();
+    let source = scope
+        .citable_blocks()
+        .into_iter()
+        .find(|block| block.content.contains("SECRET_RAW_JOURNAL_BLOCK"))
+        .map(|block| block.source_id)
+        .expect("source");
+    let reply = format!(
+        r#"{{
+          "achievements": [
+            {{"text":"Checked win","citations":["{source}"]}},
+            {{"text":"Unchecked win","citations":["{source}"]}}
+          ]
+        }}"#
+    );
+    let proposal = weekly_review::validate_reply(&reply, &scope, &settings).expect("proposal");
+    let accepted: BTreeSet<usize> = [0usize].into_iter().collect();
+    let lines = weekly_review::draft_lines_from_selection(&proposal, &accepted);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, "Checked win");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("addr").port();
+    let draft_reply = "Achievements: Checked win shipped\n\nAsks: Review it";
+    let expected_reply = draft_reply.to_string();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = accept(&listener, Duration::from_secs(5));
+        let raw = read_request(&mut stream);
+        let body: serde_json::Value =
+            serde_json::from_str(raw.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(""))
+                .expect("json body");
+        let user = body["messages"][1]["content"].as_str().unwrap_or("");
+        assert!(user.contains("Checked win"), "selected line sent: {user}");
+        assert!(
+            !user.contains("Unchecked win"),
+            "unchecked line not sent: {user}"
+        );
+        assert!(
+            !user.contains("SECRET_RAW_JOURNAL_BLOCK"),
+            "journal block content never leaves: {user}"
+        );
+        let system = body["messages"][0]["content"].as_str().unwrap_or("");
+        assert!(system.contains("manager or 1:1 update"));
+        let reply = serde_json::json!({
+            "choices": [{"message": {"content": draft_reply}}]
+        })
+        .to_string();
+        write!(
+            &mut stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .expect("write draft reply");
+        stream.flush().expect("flush");
+    });
+    let request = weekly_review::draft_request(
+        ai::Language::English,
+        "2026-W52",
+        DraftTone::Plain,
+        &lines,
+        "2026-12-28",
+    );
+    let reply = ai::complete(&config(port), &request).expect("draft reply");
+    server.join().expect("server");
+    assert_eq!(reply, expected_reply);
+    let all: BTreeSet<usize> = (0..proposal.sheet_lines().len()).collect();
+    weekly_review::write_review(&mut store, "2026-W52", None, &proposal, &all, Some(&reply))
+        .expect("write with draft");
+    let page = store
+        .page_by_name(weekly_review::PAGE_NAME)
+        .expect("read")
+        .expect("page");
+    let blocks = store.page_blocks_all(page.id).expect("blocks");
+    let heading = blocks
+        .iter()
+        .find(|block| block.content == "Manager update")
+        .expect("manager heading");
+    let paragraphs: Vec<&str> = blocks
+        .iter()
+        .filter(|block| block.parent_id == Some(heading.id))
+        .map(|block| block.content.as_str())
+        .collect();
+    assert_eq!(
+        paragraphs,
+        vec!["Achievements: Checked win shipped", "Asks: Review it"]
+    );
+}
+
+#[test]
+fn fake_provider_budget_drop_sends_only_kept_days_in_one_request() {
+    let mut store = Store::open_in_memory().expect("store");
+    let d1 = store.ensure_journal_page("2026-12-21").expect("d1");
+    add(
+        &mut store,
+        d1,
+        None,
+        &format!("OLDEST_{}", "a".repeat(17 * 1024)),
+    );
+    let d2 = store.ensure_journal_page("2026-12-22").expect("d2");
+    add(&mut store, d2, None, "KEPT_DAY_TWO");
+    let d3 = store.ensure_journal_page("2026-12-23").expect("d3");
+    add(&mut store, d3, None, "KEPT_DAY_THREE");
+    let settings = WeeklyReviewSettings {
+        budget_kib: 16,
+        ..WeeklyReviewSettings::default()
+    };
+    let scope = ready(
+        WeeklyScope::assemble(
+            &store,
+            &week_range("2026-12-21"),
+            date("2026-12-28"),
+            &settings,
+        )
+        .expect("scope"),
+    );
+    assert_eq!(scope.dropped_dates, vec!["2026-12-21".to_string()]);
+    assert_eq!(scope.truncated_input.days, 1);
+    assert_eq!(scope.truncated_input.blocks, 1);
+    let kept_source = scope
+        .citable_blocks()
+        .into_iter()
+        .find(|block| block.content == "KEPT_DAY_TWO")
+        .map(|block| block.source_id)
+        .expect("kept source");
+    let scope_text = scope.scope_text();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = accept(&listener, Duration::from_secs(5));
+        let raw = read_request(&mut stream);
+        let body: serde_json::Value =
+            serde_json::from_str(raw.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(""))
+                .expect("json body");
+        let user = body["messages"][1]["content"].as_str().unwrap_or("");
+        assert!(user.contains("KEPT_DAY_TWO"), "{user}");
+        assert!(user.contains("KEPT_DAY_THREE"), "{user}");
+        assert!(
+            !user.contains("OLDEST_"),
+            "dropped oldest day not sent: {user}"
+        );
+        assert!(user.contains("1 oldest day dropped: 2026-12-21") == false);
+        let content =
+            format!(r#"{{"achievements":[{{"text":"Kept only","citations":["{kept_source}"]}}]}}"#);
+        let reply = serde_json::json!({
+            "choices": [{"message": {"content": content}}]
+        })
+        .to_string();
+        write!(
+            &mut stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .expect("write reply");
+        stream.flush().expect("flush");
+        // Accept a second connection would mean a second provider request, which fails the test.
+        listener.set_nonblocking(true).expect("nonblocking");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            listener.accept().is_err(),
+            "exactly one provider request for a budget-dropped week"
+        );
+    });
+    let request = ai::feature_request(
+        weekly_review::FEATURE_ID,
+        &config(port),
+        ai::Language::Auto,
+        "2026-12-28",
+        &scope_text,
+    )
+    .expect("request");
+    let reply = ai::complete(&config(port), &request).expect("reply");
+    server.join().expect("server");
+    let proposal = weekly_review::validate_reply(&reply, &scope, &settings).expect("proposal");
+    assert_eq!(proposal.achievements[0].text, "Kept only");
+}

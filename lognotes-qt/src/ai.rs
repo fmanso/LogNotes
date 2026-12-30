@@ -364,6 +364,7 @@ pub(crate) struct WeeklySheetView<'a> {
     pub error: &'a str,
     pub raw: &'a str,
     pub hint: bool,
+    pub week_switch: bool,
     pub lines: &'a [lognotes_core::ai::weekly_review::WeeklySheetLine],
     pub dropped: usize,
     pub capped_output: usize,
@@ -438,6 +439,7 @@ impl WeeklySheetView<'_> {
             "error": self.error,
             "raw": self.raw,
             "hint": self.hint,
+            "week_switch": self.week_switch,
             "counters": {
                 "dropped": self.dropped,
                 "capped_output": self.capped_output,
@@ -958,6 +960,7 @@ pub(crate) fn pending_sheet(store: &Store, id: i64, generation: u64) -> String {
             error: "",
             raw: "",
             hint: false,
+            week_switch: false,
             lines: &lines,
             dropped: payload.dropped,
             capped_output: payload.capped_output,

@@ -4237,6 +4237,7 @@ impl WeeklyRun {
             error,
             raw,
             hint,
+            week_switch: false,
             lines: &lines,
             dropped,
             capped_output: capped,
@@ -4261,6 +4262,7 @@ fn weekly_hint_sheet(
     sentence: &str,
     host: &str,
     model: &str,
+    week_switch: bool,
 ) -> String {
     let lines: &[weekly_review::WeeklySheetLine] = &[];
     ai::WeeklySheetView {
@@ -4276,6 +4278,7 @@ fn weekly_hint_sheet(
         error: sentence,
         raw: "",
         hint: true,
+        week_switch,
         lines,
         dropped: 0,
         capped_output: 0,
@@ -4460,6 +4463,7 @@ fn start_weekly_manual(
             &sentence,
             &host,
             &model,
+            false,
         );
         queue_sheet(queue, sheet);
         queue_store_state(queue, ai::store_state(store));
@@ -4476,6 +4480,7 @@ fn start_weekly_manual(
                 &message,
                 &host,
                 &model,
+                false,
             );
             queue_sheet(queue, sheet);
             return;
@@ -4501,6 +4506,7 @@ fn start_weekly_manual(
                 &stop.sentence,
                 &host,
                 &model,
+                false,
             );
             queue_sheet(queue, sheet);
             queue_store_state(queue, ai::store_state(store));
@@ -4791,13 +4797,14 @@ fn finish_weekly(
                         queue_store_state(queue, ai::store_state(store));
                         return;
                     }
-                    let sentence = scope.success_sentence();
+                    let sheet_sentence = scope.success_sentence();
+                    let log_sentence = scope.run_log_sentence();
                     let run_id = match log_weekly_row(
                         store,
                         &run.week.label,
                         lognotes_core::RunOutcome::Success,
                         true,
-                        &sentence,
+                        &log_sentence,
                         Some(&scope.source_hash),
                         proposal.dropped,
                         proposal.capped_output,
@@ -4811,7 +4818,7 @@ fn finish_weekly(
                         let partial_always = scope.partial_always();
                         let payload = proposal.pending_payload(
                             &run.week.label,
-                            &sentence,
+                            &sheet_sentence,
                             &partial_notice,
                             partial_always,
                         );
@@ -4844,7 +4851,7 @@ fn finish_weekly(
                     run.run_id = Some(run_id);
                     run.old_root = old_root;
                     run.warning = warning;
-                    run.sentence = sentence;
+                    run.sentence = sheet_sentence;
                     run.partial_notice = scope.partial_notice();
                     run.partial_always = scope.partial_always();
                     worker.runs.insert(token, run);
@@ -5111,7 +5118,7 @@ fn weekly_accept_core(
             0,
             Default::default(),
         );
-        let sheet = weekly_hint_sheet(generation, &week_label, "", &sentence, &host, &model);
+        let sheet = weekly_hint_sheet(generation, &week_label, "", &sentence, &host, &model, false);
         queue_sheet(queue, sheet);
         queue_store_state(queue, ai::store_state(store));
         return WeeklyAcceptResult::Done;
@@ -5156,7 +5163,7 @@ fn weekly_accept_core(
 }
 
 fn weekly_select_week(
-    store: &Store,
+    store: &mut Store,
     worker: &mut WeeklyWorker,
     generation: u64,
     choice: &str,
@@ -5183,8 +5190,32 @@ fn weekly_select_week(
     let roots = weekly_review::week_roots(store, &week.label).unwrap_or_default();
     if roots.len() > 1 {
         let sentence = weekly_review::duplicate_roots_sentence(&week.label);
-        let sheet = weekly_hint_sheet(generation, &week.label, choice, &sentence, &host, &model);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Refused,
+            false,
+            &sentence,
+            None,
+            0,
+            0,
+            Default::default(),
+        );
+        run.week = week.clone();
+        run.week_choice = choice.to_string();
+        run.scope = None;
+        run.old_root = roots.first().copied();
+        let sheet = weekly_hint_sheet(
+            generation,
+            &week.label,
+            choice,
+            &sentence,
+            &host,
+            &model,
+            true,
+        );
         queue_sheet(queue, sheet);
+        queue_store_state(queue, ai::store_state(store));
         return;
     }
     let settings = run.settings.clone();
@@ -5192,13 +5223,52 @@ fn weekly_select_week(
         Ok(assembly) => assembly,
         Err(error) => {
             let message = error.to_string();
-            let sheet = weekly_hint_sheet(generation, &week.label, choice, &message, &host, &model);
+            let _ = log_weekly_row(
+                store,
+                &week.label,
+                lognotes_core::RunOutcome::Refused,
+                false,
+                &message,
+                None,
+                0,
+                0,
+                Default::default(),
+            );
+            run.week = week.clone();
+            run.week_choice = choice.to_string();
+            run.scope = None;
+            run.old_root = roots.first().copied();
+            let sheet = weekly_hint_sheet(
+                generation,
+                &week.label,
+                choice,
+                &message,
+                &host,
+                &model,
+                true,
+            );
             queue_sheet(queue, sheet);
+            queue_store_state(queue, ai::store_state(store));
             return;
         }
     };
     let scope = match assembly {
         weekly_review::WeeklyAssembly::OverBudget(stop) => {
+            let _ = log_weekly_row(
+                store,
+                &week.label,
+                lognotes_core::RunOutcome::Refused,
+                false,
+                &stop.sentence,
+                Some(&stop.source_hash),
+                0,
+                0,
+                Default::default(),
+            );
+            run.week = week.clone();
+            run.week_choice = choice.to_string();
+            run.scope = None;
+            run.old_root = roots.first().copied();
             let sheet = weekly_hint_sheet(
                 generation,
                 &week.label,
@@ -5206,12 +5276,43 @@ fn weekly_select_week(
                 &stop.sentence,
                 &host,
                 &model,
+                true,
             );
             queue_sheet(queue, sheet);
+            queue_store_state(queue, ai::store_state(store));
             return;
         }
         weekly_review::WeeklyAssembly::Ready(scope) => scope,
     };
+    if scope.is_empty() {
+        let sentence = weekly_review::empty_local_sentence(&week.label);
+        let _ = log_weekly_row(
+            store,
+            &week.label,
+            lognotes_core::RunOutcome::Empty,
+            false,
+            &sentence,
+            Some(&scope.source_hash),
+            0,
+            0,
+            Default::default(),
+        );
+        run.week = week;
+        run.week_choice = choice.to_string();
+        run.scope = Some(scope);
+        run.old_root = roots.first().copied();
+        run.sentence = sentence;
+        run.partial_notice = String::new();
+        run.partial_always = false;
+        run.proposal = None;
+        run.warning = None;
+        let sheet = run.sheet("result", "", "", "", false, "", false);
+        queue_sheet(queue, sheet);
+        worker.runs.remove(&active);
+        worker.active = None;
+        queue_store_state(queue, ai::store_state(store));
+        return;
+    }
     let confirm_line = scope.confirm_line(&host, &model);
     run.week = week;
     run.week_choice = choice.to_string();
@@ -5259,7 +5360,7 @@ fn weekly_send(
             0,
             Default::default(),
         );
-        let sheet = weekly_hint_sheet(generation, &week_label, "", &sentence, &host, &model);
+        let sheet = weekly_hint_sheet(generation, &week_label, "", &sentence, &host, &model, false);
         queue_sheet(queue, sheet);
         worker.runs.remove(&active);
         worker.active = None;
@@ -6424,7 +6525,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>, tx: Sender<Job>) {
                 choice,
                 queue,
             } => {
-                if let Some(store) = store.as_ref() {
+                if let Some(store) = store.as_mut() {
                     weekly_select_week(store, &mut weekly, generation, &choice, &queue);
                 }
             }

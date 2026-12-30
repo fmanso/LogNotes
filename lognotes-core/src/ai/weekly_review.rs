@@ -30,7 +30,7 @@ pub const PAGE_NAME: &str = "Weekly review";
 pub const PARTIAL_UNCHECKED_NOTICE: &str =
     "This review will be partial; unchecked lines are not written.";
 pub const REPLACE_CONFIRM_LABEL: &str = "Replace the review";
-pub const SOURCE_HASH_VERSION: &str = "weekly_review_source_v1";
+pub const SOURCE_HASH_VERSION: &str = "weekly_review_source_v2";
 pub const OUTPUT_HASH_VERSION: &str = "weekly_review_output_v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,15 +377,26 @@ fn push_source(out: &mut String, source: &WeeklySource) {
     push_field(out, &source.content);
 }
 
-/// Canonical hash of the citable scope actually sent: the week range, each kept day in order with
-/// its full blocks or close lines, then the deduped agenda rows. Page names are trimmed context and
-/// never enter the hash.
-pub fn source_hash(week: &WeekRange, days: &[WeekDay], agenda: &[WeeklySource]) -> String {
+/// Canonical hash of the scope actually sent: the week range, the agenda anchor, the sorted
+/// selected page names, each kept day in order with its full blocks or close lines, and the deduped
+/// agenda rows. Every variable part of the sent user message is covered.
+pub fn source_hash(
+    week: &WeekRange,
+    anchor: &str,
+    page_names: &[String],
+    days: &[WeekDay],
+    agenda: &[WeeklySource],
+) -> String {
     let mut out = String::new();
     push_field(&mut out, SOURCE_HASH_VERSION);
     push_field(&mut out, &week.label);
     push_field(&mut out, &week.start_string());
     push_field(&mut out, &week.end_string());
+    push_field(&mut out, anchor);
+    push_field(&mut out, &page_names.len().to_string());
+    for name in page_names {
+        push_field(&mut out, name);
+    }
     push_field(&mut out, &days.len().to_string());
     for day in days {
         push_field(&mut out, &day.date);
@@ -677,7 +688,7 @@ fn compose(
         .chain([agenda_chunk.as_str(), page_names_chunk.as_str()])
         .collect();
     let text = parts.join("\n\n");
-    let source_hash = source_hash(week, &days, &agenda);
+    let source_hash = source_hash(week, anchor, &selection.selected, &days, &agenda);
     Ok(Composition {
         days,
         agenda,
@@ -827,7 +838,7 @@ impl WeeklyScope {
             });
         }
         if all_days.is_empty() && all_agenda.is_empty() {
-            let hash = source_hash(week, &[], &[]);
+            let hash = source_hash(week, &anchor, &[], &[], &[]);
             return Ok(WeeklyAssembly::Ready(WeeklyScope {
                 week: week.clone(),
                 anchor,
@@ -1095,14 +1106,14 @@ impl WeeklyScope {
         format!("{count} {word} due by {}", self.anchor)
     }
 
-    fn page_clause(&self) -> String {
+    fn page_clause(&self, include_omitted: bool) -> String {
         let count = self.page_names.len();
         let word = if count == 1 {
             "page name"
         } else {
             "page names"
         };
-        if self.page_names_omitted > 0 {
+        if include_omitted && self.page_names_omitted > 0 {
             format!("{count} {word} ({} omitted)", self.page_names_omitted)
         } else {
             format!("{count} {word}")
@@ -1116,7 +1127,7 @@ impl WeeklyScope {
             self.week.end_string(),
             self.day_clause(),
             self.agenda_clause(),
-            self.page_clause()
+            self.page_clause(true)
         )
     }
 
@@ -1126,7 +1137,19 @@ impl WeeklyScope {
             self.week.label,
             self.day_clause(),
             self.agenda_clause(),
-            self.page_clause()
+            self.page_clause(true)
+        )
+    }
+
+    /// The sentence stored on the run-log row. Omitted page names are trimmed context and are never
+    /// recorded in the run log; the sheet sentence keeps them.
+    pub fn run_log_sentence(&self) -> String {
+        format!(
+            "Drafted the review for {} from {}, {} and {}.",
+            self.week.label,
+            self.day_clause(),
+            self.agenda_clause(),
+            self.page_clause(false)
         )
     }
 

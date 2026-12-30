@@ -52,6 +52,7 @@ ThemedDialogBase {
     property Component confirmExtraComponent: null
     property Component extraPanelComponent: null
     property bool extraPanelVisible: false
+    property bool hintExtraVisible: false
     property bool preferExtraActionFocus: false
     readonly property bool fieldFocused: rawEdit.activeFocus
     readonly property bool canAccept: selectedCount > 0
@@ -522,6 +523,16 @@ ThemedDialogBase {
             width: parent.width
             spacing: theme.dvalue(10)
             visible: aiDialog.errorVisible
+
+            Loader {
+                id: hintExtraLoader
+                objectName: aiDialog.idPrefix + "HintExtra"
+                width: parent.width
+                active: aiDialog.errorVisible && aiDialog.hintExtraVisible
+                        && aiDialog.confirmExtraComponent !== null
+                visible: active
+                sourceComponent: aiDialog.confirmExtraComponent
+            }
 
             Label {
                 objectName: aiDialog.idPrefix + "ErrorText"

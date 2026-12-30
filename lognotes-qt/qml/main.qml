@@ -1505,6 +1505,8 @@ ApplicationWindow {
     property int aiTreeGeneration: -1
     property bool weeklyIncludeDraft: false
     property int weeklyDraftRevision: -1
+    property bool weeklyDraftWasStale: false
+    property int weeklyStaleAnnounceCount: 0
     property string aiSheetFocusMode: ""
     property int aiSheetFocusGeneration: -1
 
@@ -1690,6 +1692,14 @@ ApplicationWindow {
                 }
                 if (draft !== null && draft.stale === true) {
                     root.weeklyIncludeDraft = false
+                    if (!root.weeklyDraftWasStale && draft.text && draft.text !== "") {
+                        root.weeklyDraftWasStale = true
+                        root.weeklyStaleAnnounceCount += 1
+                        standupClipboard.announce(
+                            qsTr("The update draft is out of date. Draft it again before including it."))
+                    }
+                } else if (draft !== null) {
+                    root.weeklyDraftWasStale = false
                 }
                 if (sheet.body === "tree" && sheet.mode === "result"
                         && root.aiTreeGeneration !== generation) {
@@ -1699,6 +1709,7 @@ ApplicationWindow {
             } else {
                 root.weeklyIncludeDraft = false
                 root.weeklyDraftRevision = -1
+                root.weeklyDraftWasStale = false
                 if (sheet.body === "tree") {
                     root.aiTreeGeneration = generation
                     aiFixtureTree.setLines(sheet.lines || [])
@@ -1726,6 +1737,7 @@ ApplicationWindow {
             root.aiTreeGeneration = -1
             root.weeklyIncludeDraft = false
             root.weeklyDraftRevision = -1
+            root.weeklyDraftWasStale = false
             root.aiSheetFocusMode = ""
             root.aiSheetFocusGeneration = -1
             aiFixtureTree.setLines([])
@@ -2735,8 +2747,13 @@ ApplicationWindow {
                          ? root.aiSheet.confirm_send_label : qsTr("Send")
         confirmExtraComponent: root.aiSheet && root.aiSheet.active === true
                                && root.aiSheet.feature === "weekly_review"
-                               && root.aiSheet.mode === "confirm"
+                               && (root.aiSheet.mode === "confirm"
+                                   || (root.aiSheet.mode === "error"
+                                       && root.aiSheet.hint === true
+                                       && root.aiSheet.week_switch === true))
                                ? weeklyWeekSelectorComponent : null
+        hintExtraVisible: root.aiSheet && root.aiSheet.hint === true
+                          && root.aiSheet.week_switch === true
         busyVisible: root.aiSheet && root.aiSheet.active === true
                      && (root.aiSheet.mode === "busy" || root.aiSheet.mode === "draft_busy")
         busyText: root.aiSheet && root.aiSheet.mode === "draft_busy"

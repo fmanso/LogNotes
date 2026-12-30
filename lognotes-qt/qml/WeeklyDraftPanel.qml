@@ -9,7 +9,6 @@ Column {
     property var draft: null
     property bool copied: false
     property bool copiedRaw: false
-    property bool staleSeen: false
 
     readonly property bool stale: draft !== null && draft !== undefined && draft.stale === true
     readonly property string draftText: draft !== null && draft !== undefined && draft.text
@@ -24,19 +23,6 @@ Column {
     spacing: theme.dvalue(8)
 
     objectName: "weeklyDraftPanel"
-
-    function checkStale() {
-        if (stale && !staleSeen) {
-            staleSeen = true
-            Accessible.announce(
-                qsTr("The update draft is out of date. Draft it again before including it."))
-        } else if (!stale) {
-            staleSeen = false
-        }
-    }
-
-    onDraftChanged: checkStale()
-    Component.onCompleted: checkStale()
 
     component QuietButton: QuietButtonBase {
         host: panel.host
