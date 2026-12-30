@@ -14818,7 +14818,7 @@ fn run_project_digest(
     );
     let _ = stub.request_count();
     let auto_deferred_expected = format!(
-        "Refreshed Defer Auto through {auto_deferred_day1}: 1 task created. 1 source day deferred to the next refresh. Ctrl+Z undoes it."
+        "Refreshed Defer Auto through {auto_deferred_day1}: 1 task created; 1 source day deferred to the next refresh. Ctrl+Z undoes it."
     );
     driver::click_named(&QString::from("projectDigestRefreshButton"), 0);
     wait_until_long(|| note() == auto_deferred_expected);
@@ -14835,7 +14835,7 @@ fn run_project_digest(
     );
     wait_until(|| ai_setting("project_digest", "budget_kib") == json!(64));
     check(
-        "auto mode marks the end of both the base sentence and the deferred clause before Ctrl+Z",
+        "auto mode joins the deferred clause with a semicolon before the final period and Ctrl+Z",
         auto_deferred_note == auto_deferred_expected,
         format!("note={auto_deferred_note:?} expected={auto_deferred_expected:?}"),
     );
@@ -15321,6 +15321,197 @@ fn run_project_digest(
         ),
     );
 
+    // ---- Full from a batch pending sheet closes cleanly and leaves the project schedulable ----
+    let batch_full_day = (today_date - chrono::Days::new(28))
+        .format("%Y-%m-%d")
+        .to_string();
+    let batch_full_id = {
+        let mut store = Store::open(root.join("lognotes.db")).expect("open batch full store");
+        let page = store
+            .ensure_page("Batch Pending Full")
+            .expect("batch full page");
+        store
+            .insert_block(page, None, "Batch full human note")
+            .expect("batch full note");
+        let journal = store
+            .ensure_journal_page(&batch_full_day)
+            .expect("batch full day");
+        store
+            .insert_block(journal, None, "Worked on [[Batch Pending Full]]")
+            .expect("batch full source");
+        let id = store
+            .page_by_name("Batch Pending Full")
+            .expect("page")
+            .expect("exists")
+            .id;
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[id])
+            .expect("batch full opt-in");
+        id
+    };
+    let batch_full_scope = digest_scope_for(root, "Batch Pending Full", false);
+    let batch_full_source = batch_full_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("batch full source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Batch pending base", "citations": [batch_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(
+        &QString::from("startRefreshAllDigest"),
+        &QString::from("[]"),
+    );
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok()
+        .and_then(|sheet| sheet.pointer("/batch/settled").and_then(Value::as_bool))
+            == Some(true)
+    });
+    driver::settle();
+    let batch_full_pending_id = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .pointer("/batch/rows/0/pending_id")
+            .and_then(Value::as_i64)
+    })
+    .unwrap_or(0);
+    driver::call_host(
+        &QString::from("openDigestBatchReview"),
+        &QString::from(format!("[{batch_full_pending_id}]").as_str()),
+    );
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let batch_pending_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let batch_full_confirm_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Batch pending full", "citations": [batch_full_source]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        let sheet = serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok();
+        sheet.is_some_and(|sheet| {
+            sheet.get("mode").and_then(Value::as_str) == Some("result")
+                && sheet.get("full").and_then(Value::as_bool) == Some(true)
+                && driver::visible(&QString::from("aiTreeList"))
+        })
+    });
+    driver::settle();
+    let batch_full_result_sheet: Value = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    let batch_full_result_kind = batch_full_result_sheet
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let batch_full_result_pending = batch_full_result_sheet
+        .get("pending_id")
+        .and_then(Value::as_i64);
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && !driver::visible(&QString::from("aiConfirmLine"))
+    });
+    driver::settle();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","daily"]"#),
+    );
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.time","00:00"]"#),
+    );
+    wait_until(|| {
+        let schedule = ai_setting("project_digest", "schedule");
+        schedule.get("mode").and_then(Value::as_str) == Some("daily")
+            && schedule.get("time").and_then(Value::as_str) == Some("00:00")
+    });
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Batch full scheduled after close", "citations": [batch_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    let batch_full_next_calls = stub.request_count();
+    let batch_full_next_pending = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.ai_pending_runs().ok())
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| {
+            pending.feature == "project_digest" && pending.subject_id == Some(batch_full_id)
+        });
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    driver::settle();
+    check(
+        "Full from a batch pending sheet closes cleanly and the next scheduled tick still runs",
+        batch_pending_kind == "pending"
+            && batch_full_confirm_kind == "manual"
+            && batch_full_result_kind == "manual"
+            && batch_full_result_pending.is_none()
+            && batch_full_next_calls == 1
+            && batch_full_next_pending,
+        format!(
+            "pending_kind={batch_pending_kind:?} confirm_kind={batch_full_confirm_kind:?} result_kind={batch_full_result_kind:?} result_pending={batch_full_result_pending:?} next_calls={batch_full_next_calls} next_pending={batch_full_next_pending}"
+        ),
+    );
+
     // ---- Scheduled due runs: review pending, slot consumption, auto, backoff, purge, expiry --
     let seed_scheduled = |name: &str, offset: u64| -> (i64, String, String) {
         let date = (today_date - chrono::Days::new(offset))
@@ -15450,6 +15641,164 @@ fn run_project_digest(
             && scheduled_consumed,
         format!(
             "label={scheduled_pending_label:?} no_sheet={scheduled_no_sheet} logged={scheduled_logged:?} strip={scheduled_strip:?} title={scheduled_sheet_title:?} accepted={scheduled_accepted} consumed={scheduled_consumed}"
+        ),
+    );
+
+    // ---- Full from a scheduled pending sheet closes cleanly and later slots still run ----
+    let (scheduled_full_id, _scheduled_full_day, _) = seed_scheduled("Scheduled Pending Full", 29);
+    {
+        let mut store = Store::open(root.join("lognotes.db")).expect("scheduled full opt-in store");
+        lognotes_core::ai::project_digest::set_opt_in_ids(&mut store, &[scheduled_full_id])
+            .expect("scheduled full opt-ins");
+    }
+    let scheduled_full_scope = digest_scope_for(root, "Scheduled Pending Full", false);
+    let scheduled_full_source = scheduled_full_scope
+        .days
+        .first()
+        .and_then(|day| day.blocks.first())
+        .map(|block| block.source_id.clone())
+        .expect("scheduled full source id");
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled pending base", "citations": [scheduled_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    let scheduled_pending_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    driver::click_named(&QString::from("aiExtraAction"), 0);
+    wait_until(|| driver::visible(&QString::from("aiConfirmLine")));
+    driver::settle();
+    let scheduled_full_confirm_kind = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .ok()
+    .and_then(|sheet| {
+        sheet
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .unwrap_or_default();
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled pending full", "citations": [scheduled_full_source]}]
+        })
+        .to_string(),
+    );
+    driver::click_named(&QString::from("aiSend"), 0);
+    wait_until(|| {
+        let sheet = serde_json::from_str::<Value>(
+            &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+        )
+        .ok();
+        sheet.is_some_and(|sheet| {
+            sheet.get("mode").and_then(Value::as_str) == Some("result")
+                && sheet.get("full").and_then(Value::as_bool) == Some(true)
+                && driver::visible(&QString::from("aiTreeList"))
+        })
+    });
+    driver::settle();
+    let scheduled_full_result_sheet: Value = serde_json::from_str::<Value>(
+        &driver::journal_property(&QString::from("ai_sheet")).to_string(),
+    )
+    .unwrap_or(Value::Null);
+    let scheduled_full_result_kind = scheduled_full_result_sheet
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let scheduled_full_result_pending = scheduled_full_result_sheet
+        .get("pending_id")
+        .and_then(Value::as_i64);
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && !driver::visible(&QString::from("aiConfirmLine"))
+    });
+    driver::settle();
+    // A weekly slot is a different key from the consumed daily slot, so the tick must run even
+    // in the same session and on the same local day.
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","weekly"]"#),
+    );
+    wait_until(|| {
+        ai_setting("project_digest", "schedule")
+            .get("mode")
+            .and_then(Value::as_str)
+            == Some("weekly")
+    });
+    stub.push(
+        &json!({
+            "timeline": [{"text": "Scheduled full next weekly", "citations": [scheduled_full_source]}]
+        })
+        .to_string(),
+    );
+    let _ = stub.request_count();
+    driver::call_host(&QString::from("refreshAiSchedule"), &QString::from("[]"));
+    wait_until(|| ai_state().get("pending_total").and_then(Value::as_u64) == Some(1));
+    driver::settle();
+    let scheduled_full_next_calls = stub.request_count();
+    let scheduled_full_next_pending = Store::open(root.join("lognotes.db"))
+        .ok()
+        .and_then(|store| store.ai_pending_runs().ok())
+        .unwrap_or_default()
+        .iter()
+        .any(|pending| {
+            pending.feature == "project_digest" && pending.subject_id == Some(scheduled_full_id)
+        });
+    driver::click_named(&QString::from("journalButton"), 0);
+    driver::settle();
+    wait_until(|| driver::visible(&QString::from("aiPendingStrip")));
+    driver::click_named(&QString::from("aiPendingStrip"), 0);
+    wait_until(|| driver::visible(&QString::from("aiTreeList")));
+    driver::settle();
+    driver::click_named(&QString::from("aiCancel"), 0);
+    wait_until(|| {
+        !driver::visible(&QString::from("aiTreeList"))
+            && ai_state().get("pending_total").and_then(Value::as_u64) == Some(0)
+    });
+    driver::settle();
+    driver::call_host(
+        &QString::from("setAiSetting"),
+        &QString::from(r#"["ai.feature.project_digest.schedule.mode","daily"]"#),
+    );
+    wait_until(|| {
+        ai_setting("project_digest", "schedule")
+            .get("mode")
+            .and_then(Value::as_str)
+            == Some("daily")
+    });
+    check(
+        "Full from a scheduled pending sheet closes cleanly and the next scheduled slot still runs",
+        scheduled_pending_kind == "pending"
+            && scheduled_full_confirm_kind == "manual"
+            && scheduled_full_result_kind == "manual"
+            && scheduled_full_result_pending.is_none()
+            && scheduled_full_next_calls == 1
+            && scheduled_full_next_pending,
+        format!(
+            "pending_kind={scheduled_pending_kind:?} confirm_kind={scheduled_full_confirm_kind:?} result_kind={scheduled_full_result_kind:?} result_pending={scheduled_full_result_pending:?} next_calls={scheduled_full_next_calls} next_pending={scheduled_full_next_pending}"
         ),
     );
 
@@ -15811,7 +16160,9 @@ fn run_project_digest(
             "Full Result Project",
             "Batch Ready",
             "Batch Fail",
+            "Batch Pending Full",
             "Scheduled Project",
+            "Scheduled Pending Full",
             "Scheduled Auto",
             "Backoff Project",
             "Purge Project",

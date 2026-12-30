@@ -6728,6 +6728,8 @@ fn digest_confirm_to_full(
                     run.proposal = None;
                     run.pending_id = None;
                     run.run_id = None;
+                    run.kind = "manual";
+                    run.scheduled = false;
                     run.sentence = String::new();
                     run.warning = None;
                     run.stale = false;
@@ -7481,7 +7483,7 @@ fn apply_digest_auto(
             _ => String::new(),
         };
         format!(
-            "Drafted a full re-synthesis of {page_name} from {count} {} ({range}).",
+            "Drafted a full re-synthesis of {page_name} from {count} {} ({range})",
             if count == 1 {
                 "source day"
             } else {
@@ -7494,7 +7496,6 @@ fn apply_digest_auto(
             text.push_str(": ");
             text.push_str(&clauses);
         }
-        text.push('.');
         text
     };
     if payload.deferred_days > 0 {
@@ -7503,13 +7504,12 @@ fn apply_digest_auto(
         } else {
             "source days"
         };
-        note.push(' ');
         note.push_str(&format!(
-            "{} {day_word} deferred to the next refresh.",
+            "; {} {day_word} deferred to the next refresh",
             payload.deferred_days
         ));
     }
-    note.push_str(" Ctrl+Z undoes it.");
+    note.push_str(". Ctrl+Z undoes it.");
     if announce {
         queue_note_and_announce(queue, Some(note.clone()), Some(note));
     }
