@@ -3505,6 +3505,7 @@ fn remote_calendar_offset_after(current: i32, command: &Command) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use super::day_close::{DayCloseRun, DayCloseWorker};
     use super::*;
     use lognotes_core::{RemoteCalendarCounts, RemoteCalendarDay, Store};
 
