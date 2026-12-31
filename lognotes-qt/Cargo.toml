@@ -5,6 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 description = "The LogNotes desktop window: cxx-qt bridge, journal model, and QML."
 
+# The binary is a three-line main over the library; its test target has no tests of its own and
+# only relinks the whole Qt bridge (which the gold linker on Linux CI fails on). Library tests
+# cover the code.
+[[bin]]
+name = "lognotes-qt"
+path = "src/main.rs"
+test = false
+
 [lints]
 workspace = true
 
