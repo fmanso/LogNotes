@@ -2,8 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Dialogs
-import QtWebEngine
-import QtWebChannel
 import com.lognotes.app 1.0
 
 ApplicationWindow {
@@ -2232,9 +2230,6 @@ ApplicationWindow {
         root.linkTotal = 0
         root.linkSelected = -1
         root.linkIgnoreClose = false
-        if (linkMenu.opened) {
-            linkMenu.close()
-        }
     }
 
     // Core has answered a completion query: paint exactly the names it returned, and only while

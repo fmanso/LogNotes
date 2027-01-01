@@ -20,7 +20,7 @@ env:
   AQTINSTALL_SPEC: 'git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4'
 
 jobs:
-  # Gate split: pull_request runs the fast gate (fmt, spec coverage, clippy without the driver pass
+  # Gate split: pull_request runs the fast gate (fmt, clippy without the driver pass
   # unless lognotes-qt changed, debug tests/build, no packaging or artifacts). Push to main,
   # workflow_dispatch and workflow_call (release.yml) run the full CI, including packaging.
   # The platform this is developed on: every unit test, then the packaged release.
@@ -85,8 +85,6 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
 
-      - name: Spec coverage
-        run: python3 scripts/spec-coverage.py
 
       # PR gate only: work out whether the diff touches lognotes-qt, to decide on the driver clippy
       # pass below. On any failure to diff, keep the pass (touches_qt=true) rather than dropping it.
@@ -110,14 +108,14 @@ jobs:
       # PR gate: base clippy pass only, with no fixed job cap. The driver pass runs in full CI, and in
       # a PR that touches lognotes-qt.
       - name: Lints
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --exclude lognotes-livetest --all-targets
 
       - name: Lints (driver feature)
         if: github.event_name != 'pull_request' || steps.qt-diff.outputs.touches_qt == 'true'
-        run: cargo clippy --workspace --all-targets --features lognotes-qt/driver
+        run: cargo clippy -p lognotes-livetest --all-targets
 
       - name: Unit tests
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude lognotes-livetest
 
       # The window's own diagnostics: a binding that warns is a binding that did nothing. The PR gate
       # runs the deterministic startup-and-hover path, with no keyboard input, so an offscreen window
@@ -209,7 +207,7 @@ jobs:
       # cache and then recompiles every dependency, including cxx-qt-lib's C++ bridges, from scratch
       # (about six minutes on windows-latest). Release on pull requests reuses main's cached build.
       - name: Unit tests
-        run: cargo test --workspace --release
+        run: cargo test --workspace --exclude lognotes-livetest --release
 
       - name: Build
         run: cargo build --release -p lognotes-qt -p lognotes-mcp

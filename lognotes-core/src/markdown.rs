@@ -1679,7 +1679,6 @@ mod tests {
         hash == HASH
     }
 
-    // Scenario: block-images / An image is Markdown in the block text / Two images in one block
     #[test]
     fn images_are_found_in_order_and_are_not_links() {
         let text = format!("before ![first](asset:{HASH}) middle ![second](asset:{HASH}) after");
@@ -1696,7 +1695,6 @@ mod tests {
         assert!(scan.links.is_empty(), "an image is not a page link");
     }
 
-    // Scenario: block-images / An image is Markdown in the block text / Reference inside code
     #[test]
     fn an_image_inside_code_is_code() {
         let inline = format!("a `![x](asset:{HASH})` b");
@@ -1705,7 +1703,6 @@ mod tests {
         assert!(scan(&fenced).images.is_empty());
     }
 
-    // Scenario: block-images / An image is Markdown in the block text / Remote image stays text
     #[test]
     fn a_remote_image_renders_as_its_alt_text() {
         let text = "see ![diagram](https://example.com/x.png) here";
@@ -1784,7 +1781,6 @@ mod tests {
         );
     }
 
-    // Scenario: block-images / Images draw under the block, words elsewhere / The text line hides the reference
     #[test]
     fn the_block_line_hides_the_reference_and_the_caret_maps_across_it() {
         let text = format!("the error dialog ![dialog](asset:{HASH}) from Tuesday");
@@ -1838,7 +1834,6 @@ mod tests {
         );
     }
 
-    // Scenario: block-images / Images draw under the block, words elsewhere / A board card carrying an image
     #[test]
     fn a_board_card_shows_the_alt_in_brackets() {
         let text = format!("the error dialog ![dialog](asset:{HASH})\nfrom Tuesday");
@@ -1848,7 +1843,6 @@ mod tests {
         );
     }
 
-    // Scenario: block-images / Images draw under the block, words elsewhere / A block that is only an image
     #[test]
     fn an_image_only_block_has_an_empty_line_and_a_bracketed_summary() {
         let text = format!("![dialog](asset:{HASH})");
@@ -1861,7 +1855,6 @@ mod tests {
         assert_eq!(to_html(&text, &INK), "[dialog]");
     }
 
-    // Scenario: block-images / An image is Markdown in the block text / Empty alt text
     #[test]
     fn an_empty_alt_reads_image() {
         let text = format!("![](asset:{HASH})");

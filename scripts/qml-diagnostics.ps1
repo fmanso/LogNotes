@@ -28,7 +28,7 @@ try {
     $env:TEMP = $tmp
     $env:TMP = $tmp
     $env:TMPDIR = $tmp
-    & cargo run -p lognotes-qt --features driver -- $Mode
+    & cargo run -p lognotes-livetest -- $Mode
     $code = if ($null -eq $LASTEXITCODE) { 1 } else { $LASTEXITCODE }
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

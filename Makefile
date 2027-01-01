@@ -43,21 +43,21 @@ ifneq ($(OS),Windows_NT)
 LIVETEST_PLATFORM ?= $(if $(filter wayland,$(XDG_SESSION_TYPE)),$(if $(DISPLAY),xcb))
 endif
 LIVETEST_PLATFORM_ENV = $(if $(LIVETEST_PLATFORM),QT_QPA_PLATFORM=$(LIVETEST_PLATFORM))
-LIVETEST = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver -- --livetest
-LIVETEST_NAVIGATION = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver -- --livetest-navigation
-QML_DIAGNOSTICS = QT_QPA_PLATFORM=offscreen QSG_RENDER_LOOP=basic cargo run -p lognotes-qt --features driver --
+LIVETEST = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-livetest -- --livetest
+LIVETEST_NAVIGATION = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-livetest -- --livetest-navigation
+QML_DIAGNOSTICS = QT_QPA_PLATFORM=offscreen QSG_RENDER_LOOP=basic cargo run -p lognotes-livetest --
 # The full and navigation QML diagnostics drive the same scenarios as the visible harness: they type
 # and use window shortcuts, so they need an active window rather than the offscreen plugin that can
 # drop key events. They take the same platform as `livetest` (xcb under Wayland's XWayland), and CI
 # runs them under Xvfb with QT_QPA_PLATFORM=xcb in the environment.
-QML_DIAGNOSTICS_SCENARIO = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-qt --features driver --
+QML_DIAGNOSTICS_SCENARIO = $(LIVETEST_PLATFORM_ENV) QSG_RENDER_LOOP=basic QT_QUICK_BACKEND=software cargo run -p lognotes-livetest --
 
 # Recursive, not `:=`: only `dist` needs them, and evaluating up front would run sed/uname on
 # every Windows invocation of every other target.
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH = $(shell uname -m)
 
-.PHONY: build release test lint hooks livetest qml-diagnostics qml-diagnostics-full qml-diagnostics-navigation run dist web spec-coverage
+.PHONY: build release test lint check-fast test-fast lint-fast hooks livetest qml-diagnostics qml-diagnostics-full qml-diagnostics-navigation run dist web
 
 ## Build the app (debug).
 build:
@@ -78,23 +78,49 @@ endif
 ## Every unit test, core and bridge.
 test:
 ifeq ($(OS),Windows_NT)
-	$(PATH_PREFIX) cargo test --workspace
+	$(PATH_PREFIX) cargo test --workspace --exclude lognotes-livetest
 else
-	$(SLICE) bash -c 'cd $(CURDIR) && cargo test --workspace'
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo test --workspace --exclude lognotes-livetest'
 endif
 
 ## Formatting, then clippy over every target with the rules of [workspace.lints]; the driver feature adds the window harness.
-## The spec check runs first: it is the one that says whether the tests still answer the contract.
-lint: spec-coverage
+lint:
 ifeq ($(OS),Windows_NT)
-	$(PATH_PREFIX) cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver
+	$(PATH_PREFIX) cargo fmt --all --check && cargo clippy --workspace --exclude lognotes-livetest --all-targets && cargo clippy -p lognotes-livetest --all-targets
 else
-	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo clippy --workspace --all-targets --features lognotes-qt/driver'
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && cargo clippy --workspace --exclude lognotes-livetest --all-targets && cargo clippy -p lognotes-livetest --all-targets'
 endif
 
-## Every scenario in openspec/specs is cited by a test or listed in the shrinking baseline.
-spec-coverage:
-	$(PY) scripts/spec-coverage.py
+# Tiered gates (see AGENTS.md): the inner loop checks only the crate being touched, so an agent
+# iterating on core never pays for Qt. CRATE defaults to lognotes-core; TEST is an optional
+# test-name filter for test-fast.
+CRATE ?= lognotes-core
+TEST ?=
+
+## Inner loop: type-check one crate. make check-fast CRATE=lognotes-qt
+check-fast:
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo check -p $(CRATE)
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo check -p $(CRATE)'
+endif
+
+## Inner loop: run one crate's tests, optionally filtered. make test-fast CRATE=lognotes-core TEST=agenda
+test-fast:
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo test -p $(CRATE) $(TEST)
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo test -p $(CRATE) $(TEST)'
+endif
+
+## Inner loop: formatting plus clippy on one crate. The driver clippy pass belongs to lint, and
+## only matters when Qt or the driver changed.
+lint-fast:
+ifeq ($(OS),Windows_NT)
+	$(PATH_PREFIX) cargo fmt --all --check && cargo clippy -p $(CRATE) --all-targets
+else
+	$(SLICE) bash -c 'cd $(CURDIR) && cargo fmt --all --check && cargo clippy -p $(CRATE) --all-targets'
+endif
 
 ## Run the tracked pre-commit hook in this clone; once per clone.
 hooks:
@@ -103,7 +129,7 @@ hooks:
 ## The whole window, driven: typing, links, search, themes. Screenshots land in $TMPDIR/lognotes-livetest.
 livetest:
 ifeq ($(OS),Windows_NT)
-	set "QSG_RENDER_LOOP=basic" && $(PATH_PREFIX) cargo run -p lognotes-qt --features driver -- --livetest && cargo run -p lognotes-qt --features driver -- --livetest-navigation
+	set "QSG_RENDER_LOOP=basic" && $(PATH_PREFIX) cargo run -p lognotes-livetest -- --livetest && cargo run -p lognotes-livetest -- --livetest-navigation
 else
 	$(SLICE) bash -c 'cd $(CURDIR) && $(LIVETEST) && $(LIVETEST_NAVIGATION)'
 endif

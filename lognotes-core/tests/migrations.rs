@@ -100,9 +100,6 @@ fn fixtures_open_at_the_version_they_declare() {
     }
 }
 
-// Scenario: note-storage / Schema upgrades are atomic / An older file upgrades
-// Scenario: note-storage / Schema v5 stores board documents / Version 3 goes through both steps
-// Scenario: note-storage / Schema v6 stores the remote flag / Version 3 and 4 go through every step
 #[test]
 fn older_graphs_reach_the_current_schema_with_their_data() {
     for name in ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"] {
@@ -149,7 +146,6 @@ fn older_graphs_reach_the_current_schema_with_their_data() {
     }
 }
 
-// Scenario: note-storage / Schema upgrades are atomic / A newer schema
 #[test]
 fn a_newer_schema_is_refused_and_left_alone() {
     let dir = temp("newer");
@@ -173,7 +169,6 @@ fn a_newer_schema_is_refused_and_left_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema upgrades are atomic / A step fails
 #[test]
 fn a_failed_step_rolls_back_and_the_next_open_retries() {
     let dir = temp("rollback");
@@ -268,7 +263,6 @@ fn pre_migration_copies(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-// Scenario: note-storage / An existing database is copied before upgrade / Upgrade makes a copy
 #[test]
 fn an_upgrade_writes_the_old_graph_before_it_changes_it() {
     let dir = temp("pre-migration");
@@ -296,7 +290,6 @@ fn an_upgrade_writes_the_old_graph_before_it_changes_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / An existing database is copied before upgrade / Copy cannot be written
 #[test]
 fn an_unusable_backup_directory_blocks_the_upgrade() {
     let dir = temp("pre-migration-failure");
@@ -315,8 +308,6 @@ fn an_unusable_backup_directory_blocks_the_upgrade() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / An existing database is copied before upgrade / Fresh database
-// Scenario: note-storage / Schema v5 stores board documents / Fresh database
 #[test]
 fn a_fresh_database_needs_no_pre_migration_copy() {
     let dir = temp("pre-migration-fresh");
@@ -334,7 +325,6 @@ fn a_fresh_database_needs_no_pre_migration_copy() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v5 stores board documents / Version 4 upgrades
 #[test]
 fn a_v4_board_keeps_its_page_and_opens_with_the_empty_document() {
     let dir = temp("v4-board");
@@ -386,7 +376,6 @@ fn a_v4_board_keeps_its_page_and_opens_with_the_empty_document() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v5 stores board documents / A failed step
 #[test]
 fn a_failed_v5_step_rolls_back_and_the_next_open_retries() {
     let dir = temp("rollback-v5");
@@ -434,7 +423,6 @@ fn a_failed_v5_step_rolls_back_and_the_next_open_retries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v6 stores the remote flag / Version 5 upgrades
 #[test]
 fn a_v5_database_upgrades_to_v6_with_an_empty_remote_table() {
     let dir = temp("v5-remote");
@@ -461,7 +449,6 @@ fn a_v5_database_upgrades_to_v6_with_an_empty_remote_table() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v6 stores the remote flag / A failed step
 #[test]
 fn a_failed_v6_step_rolls_back_to_v5_and_the_next_open_retries() {
     let dir = temp("rollback-v6");
@@ -490,10 +477,6 @@ fn a_failed_v6_step_rolls_back_to_v5_and_the_next_open_retries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v6 stores the remote flag / Fresh database
-// Scenario: note-storage / Schema v7 stores the day mode / Fresh database
-// Scenario: block-tasks / A block is a task by its task state / A dated unmarked block becomes an open task
-// Scenario: block-tasks / DOING is gone from every surface / Existing DOING rows open
 #[test]
 fn a_v7_database_upgrades_mapping_doing_and_dated_plain_rows_to_open_tasks() {
     let dir = temp("v7-block-tasks");
@@ -568,7 +551,6 @@ fn a_fresh_database_is_created_at_the_current_version_with_the_mode_column() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v7 stores the day mode / Version 6 upgrades
 #[test]
 fn a_v6_database_upgrades_to_v7_without_losing_a_marking() {
     let dir = temp("v6-day-mode");
@@ -599,7 +581,6 @@ fn a_v6_database_upgrades_to_v7_without_losing_a_marking() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v7 stores the day mode / A failed step
 #[test]
 fn a_failed_v7_step_rolls_back_to_v6_and_the_next_open_retries() {
     let dir = temp("rollback-v7");
@@ -636,7 +617,6 @@ fn a_failed_v7_step_rolls_back_to_v6_and_the_next_open_retries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: note-storage / Schema v9 stores image assets in the database / A version 8 database upgrades
 #[test]
 fn a_v8_database_upgrades_with_boards_settings_and_the_projection_backfilled() {
     let dir = temp("v8-images");

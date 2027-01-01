@@ -7,7 +7,6 @@ fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
 }
 
-// Scenario: link-authoring / Completion ranking and limit live in core / Levels before recency
 #[test]
 fn exact_then_prefix_then_substring_beat_recency() {
     let mut store = store();
@@ -32,7 +31,6 @@ fn exact_then_prefix_then_substring_beat_recency() {
     assert_eq!(found.total, 4);
 }
 
-// Scenario: link-authoring / Completion ranking and limit live in core / Recency inside a level
 #[test]
 fn the_more_recent_prefix_wins_over_alphabetical_order() {
     let mut store = store();
@@ -51,7 +49,6 @@ fn the_more_recent_prefix_wins_over_alphabetical_order() {
     assert_eq!(found.names, ["Zapzoo", "Zappar"]);
 }
 
-// Scenario: link-authoring / Completion ranking and limit live in core / An empty query leads with recency
 #[test]
 fn an_empty_query_ranks_by_recency_then_name() {
     let mut store = store();
@@ -69,7 +66,6 @@ fn an_empty_query_ranks_by_recency_then_name() {
     assert_eq!(found.names, ["Newer", "Older", "Never"]);
 }
 
-// Scenario: link-authoring / Completion ranking and limit live in core / More than the limit
 #[test]
 fn the_limit_caps_the_names_but_not_the_total() {
     let mut store = store();
@@ -89,8 +85,6 @@ fn the_limit_caps_the_names_but_not_the_total() {
     assert_eq!(found.names.last().expect("a last name"), "Limit08");
 }
 
-// Scenario: link-authoring / Typing `#` opens tag completion / Only single-token names
-// Scenario: link-authoring / Typing `#` opens tag completion / Written day as a tag
 #[test]
 fn tags_only_offer_names_writable_as_one_token() {
     let mut store = store();
@@ -112,7 +106,6 @@ fn tags_only_offer_names_writable_as_one_token() {
     assert_eq!(links.names, ["Two Words"]);
 }
 
-// Scenario: link-authoring / Typing `[[` opens page completion / Written days are offered
 #[test]
 fn written_days_are_link_candidates() {
     let mut store = store();

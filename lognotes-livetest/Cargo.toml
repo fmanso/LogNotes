@@ -1,0 +1,17 @@
+[package]
+name = "lognotes-livetest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Development-only scripted harness driving the real LogNotes window."
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = "0.4"
+cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
+lognotes-core = { path = "../lognotes-core" }
+lognotes-qt = { path = "../lognotes-qt", features = ["driver"] }
+serde_json = "1"

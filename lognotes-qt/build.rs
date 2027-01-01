@@ -51,12 +51,19 @@ fn main() {
         "qml/BlockRow.qml",
     ]))
     .qt_module("Quick")
-    .qt_module("WebEngineQuick")
-    .qt_module("WebChannelQuick")
-    .cpp_file("webengine_shim.cpp")
     .cpp_file("window_shim.cpp")
     .cpp_file("clipboard_shim.cpp")
     .files(["src/journal.rs", "src/window.rs", "src/clipboard.rs"]);
+
+    // The board's WebEngine surface is behind the default `board` feature: a development build
+    // without it links no WebEngine and boards do not open (BoardView.qml still ships in the
+    // module, it just cannot load its imports). The shipped app always builds with it.
+    if std::env::var_os("CARGO_FEATURE_BOARD").is_some() {
+        builder = builder
+            .qt_module("WebEngineQuick")
+            .qt_module("WebChannelQuick")
+            .cpp_file("webengine_shim.cpp");
+    }
 
     // The live-test driver is development-only: without this feature the app links no QtTest and
     // carries no test hooks.

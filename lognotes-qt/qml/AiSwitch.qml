@@ -17,7 +17,7 @@ Item {
     enabled: switchEnabled
     opacity: switchEnabled ? 1 : 0.45
 
-    Accessible.role: Accessible.Switch
+    Accessible.role: Accessible.CheckBox
     Accessible.checkable: true
     Accessible.checked: checked
     Accessible.name: switchName

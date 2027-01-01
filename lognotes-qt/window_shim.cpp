@@ -2,6 +2,7 @@
 
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSurfaceFormat>
 
 #ifdef _WIN32
 #include <qt_windows.h>
@@ -27,9 +28,16 @@ HWND window_handle = nullptr;
 void lognotes_prepare_window(const QQmlApplicationEngine& engine)
 {
 #ifdef _WIN32
-    const QQuickWindow* window = window_of(engine);
+    QQuickWindow* window = window_of(engine);
     if (!window)
         return;
+    // ExpandedClientAreaHint gives the surface an alpha channel; without an alpha buffer size in
+    // the format Qt warns on every swapchain recreation.
+    QSurfaceFormat format = window->format();
+    if (format.alphaBufferSize() < 8) {
+        format.setAlphaBufferSize(8);
+        window->setFormat(format);
+    }
     window_handle = reinterpret_cast<HWND>(window->winId());
 
     // The style is set after the window exists, so Qt built it and its system menu without these bits.

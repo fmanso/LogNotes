@@ -52,7 +52,6 @@ fn board_names_lists_only_boards_in_name_order() {
     );
 }
 
-// Scenario: whiteboard-canvas / A board is its own page / Create a board
 #[test]
 fn a_free_name_creates_a_page_and_its_board() {
     let mut store = store();
@@ -63,8 +62,6 @@ fn a_free_name_creates_a_page_and_its_board() {
     assert_eq!(row.background, "grid");
 }
 
-// Scenario: whiteboard-canvas / A board is its own page / Journal day refused
-// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Journal day
 #[test]
 fn a_board_page_is_not_a_board_on_a_journal_day() {
     let mut store = store();
@@ -76,7 +73,6 @@ fn a_board_page_is_not_a_board_on_a_journal_day() {
     assert!(store.board_of_page(day).expect("a lookup").is_none());
 }
 
-// Scenario: whiteboard-canvas / The board is one Excalidraw document / Save and reopen
 #[test]
 fn the_document_round_trips_and_refuses_unreadable_json() {
     let path = temp_database("document");
@@ -103,10 +99,6 @@ fn the_document_round_trips_and_refuses_unreadable_json() {
     let _ = std::fs::remove_dir_all(path.parent().expect("a folder"));
 }
 
-// Scenario: whiteboard-cards / A card's text comes from a block / Markdown and mermaid
-// Scenario: whiteboard-cards / A block card updates without a document save / Missing block
-// Scenario: whiteboard-cards / A block card updates without a document save / Undo the block delete
-// Scenario: whiteboard-portability / Import preserves board-only canvas data / Missing portal source
 #[test]
 fn a_card_reads_the_canonical_block_and_a_gone_block_is_missing() {
     let mut store = store();
@@ -152,8 +144,6 @@ fn a_card_reads_the_canonical_block_and_a_gone_block_is_missing() {
     );
 }
 
-// Scenario: whiteboard-canvas / The board is one Excalidraw document / Page delete and undo
-// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Delete a board
 #[test]
 fn deleting_a_board_page_and_undoing_restores_the_document() {
     let mut store = store();
@@ -170,7 +160,6 @@ fn deleting_a_board_page_and_undoing_restores_the_document() {
     assert_eq!(store.board_document(page).expect("the document"), document);
 }
 
-// Scenario: whiteboard-canvas / A board is its own page / A page is refused
 #[test]
 fn an_existing_page_never_becomes_a_board() {
     let mut store = store();
@@ -191,8 +180,6 @@ fn an_existing_page_never_becomes_a_board() {
     );
 }
 
-// Scenario: whiteboard-canvas / A board opens on its canvas / A board cannot hold blocks
-// Scenario: note-storage / A board page cannot hold blocks / Insert on a board
 #[test]
 fn inserting_a_block_on_a_board_is_refused_and_writes_nothing() {
     let mut store = store();
@@ -229,8 +216,6 @@ fn inserting_a_block_on_a_board_is_refused_and_writes_nothing() {
     );
 }
 
-// Scenario: whiteboard-canvas / A board opens on its canvas / Legacy block delete
-// Scenario: note-storage / A board page cannot hold blocks / Legacy block delete and undo
 #[test]
 fn deleting_a_legacy_block_on_a_board_still_works_and_undo_restores_it() {
     let (path, page, block) = fixtures::legacy_board_with_block("legacy-delete", "legacy block");
@@ -250,7 +235,6 @@ fn deleting_a_legacy_block_on_a_board_still_works_and_undo_restores_it() {
     let _ = std::fs::remove_dir_all(path.parent().expect("a folder"));
 }
 
-// Scenario: whiteboard-canvas / A board is its own page / An existing board
 #[test]
 fn creating_an_existing_board_returns_the_same_row() {
     let mut store = store();
@@ -271,7 +255,6 @@ fn creating_an_existing_board_returns_the_same_row() {
     );
 }
 
-// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Rename a board
 #[test]
 fn renaming_a_board_keeps_its_document() {
     let mut store = store();
@@ -293,8 +276,6 @@ fn renaming_a_board_keeps_its_document() {
     );
 }
 
-// Scenario: page-lifecycle / A board page is renamed and deleted like a named page / Cards are not page links
-// Scenario: whiteboard-portability / A board document round-trips within LogNotes / Different graph
 #[test]
 fn deleting_a_board_is_allowed_while_another_board_holds_a_card() {
     let mut store = store();

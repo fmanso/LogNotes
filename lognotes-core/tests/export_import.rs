@@ -28,8 +28,6 @@ fn graph_counts(store: &Store) -> (usize, Vec<(String, usize)>, usize) {
     (pages.len(), blocks, boards)
 }
 
-// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Export a graph
-// Scenario: whiteboard-portability / Import refuses a marked file with bullets / Unmarked page
 #[test]
 fn a_graph_survives_a_round_trip() {
     let dir = temp("lognotes-round-trip");
@@ -91,7 +89,6 @@ fn a_graph_survives_a_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Board documents travel beside the Markdown / Logseq shape preserved
 #[test]
 fn an_export_writes_the_folders_logseq_reads() {
     let dir = temp("lognotes-export-shape");
@@ -131,7 +128,6 @@ fn contents(store: &Store, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-// Scenario: markdown-portability / Import mode is explicit / Merge
 #[test]
 fn merge_replaces_named_pages_and_leaves_the_rest_alone() {
     let dir = folder(
@@ -164,8 +160,6 @@ fn merge_replaces_named_pages_and_leaves_the_rest_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Import is one atomic action / Successful import
-// Scenario: markdown-portability / Import mode is explicit / Replace all
 #[test]
 fn replace_all_clears_unnamed_pages_and_one_undo_restores_everything() {
     let dir = folder("lognotes-replace", &[("My Project", "- fresh project\n")]);
@@ -189,8 +183,6 @@ fn replace_all_clears_unnamed_pages_and_one_undo_restores_everything() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Import is one atomic action / A file cannot be read
-// Scenario: markdown-portability / Import and export report what moved / Failure note
 #[test]
 fn an_unreadable_page_stops_before_anything_is_written() {
     let dir = folder("lognotes-bad-page", &[("My Project", "- fresh project\n")]);
@@ -220,8 +212,6 @@ fn an_unreadable_page_stops_before_anything_is_written() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / Board document
-// Scenario: whiteboard-portability / Import refuses a marked file with bullets / Marked page
 #[test]
 fn a_marked_page_imports_as_a_board_without_automatic_cards() {
     let dir = folder(
@@ -247,9 +237,6 @@ fn a_marked_page_imports_as_a_board_without_automatic_cards() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Import refuses a marked file with bullets / Marked file with bullets
-// Scenario: whiteboard-portability / Import refuses a marked file with bullets / Rejected folder
-// Scenario: markdown-portability / Import is one atomic action / Rejected folder
 #[test]
 fn a_marked_file_with_bullets_rejects_the_whole_folder_and_changes_nothing() {
     let dir = temp("lognotes-board-bullets-rejected");
@@ -298,8 +285,6 @@ fn a_marked_file_with_bullets_rejects_the_whole_folder_and_changes_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Import refuses a marked file with bullets / Unmarked page
-// Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / Plain page with bullets
 #[test]
 fn an_unmarked_page_with_bullets_still_imports_as_a_page() {
     let dir = temp("lognotes-unmarked-page");
@@ -340,7 +325,6 @@ fn a_marker_with_no_blocks_imports_as_an_empty_board() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / A board marker in a journal file is ignored / Hand-edited journal
 #[test]
 fn a_board_marker_in_a_journal_file_is_ignored() {
     let dir = temp("lognotes-board-journal");
@@ -365,9 +349,6 @@ fn a_board_marker_in_a_journal_file_is_ignored() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Import refuses a marked file with bullets / Marked page
-// Scenario: whiteboard-portability / Import preserves board-only canvas data / Re-import a board
-// Scenario: whiteboard-portability / Import reads board documents atomically / Board document import
 #[test]
 fn a_board_document_travels_beside_the_page_markdown() {
     let dir = temp("lognotes-board-document");
@@ -398,7 +379,6 @@ fn a_board_document_travels_beside_the_page_markdown() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Import refuses a marked file with bullets / Marker with no blocks
 #[test]
 fn a_marked_page_without_a_document_becomes_an_empty_board() {
     let dir = temp("lognotes-board-empty-document");
@@ -416,7 +396,6 @@ fn a_marked_page_without_a_document_becomes_an_empty_board() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Import reads board documents atomically / Unreadable document
 #[test]
 fn an_unreadable_board_document_stops_the_import_before_writing() {
     let dir = temp("lognotes-board-bad-document");
@@ -464,10 +443,6 @@ fn a_page_name_that_looks_like_a_path_survives_the_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Export marks a board page and writes its document / Export a board
-// Scenario: whiteboard-portability / Board documents travel beside the Markdown / File name
-// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Board document
-// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Names that are paths
 #[test]
 fn a_board_with_no_blocks_still_exports_its_document_under_an_escaped_name() {
     let dir = temp("lognotes-board-no-blocks");
@@ -489,7 +464,6 @@ fn a_board_with_no_blocks_still_exports_its_document_under_an_escaped_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: whiteboard-portability / Export marks a board page and writes its document / Portal source is on another page
 #[test]
 fn a_card_to_another_page_exports_the_source_once() {
     let dir = temp("lognotes-board-card-export");
@@ -521,8 +495,6 @@ fn a_card_to_another_page_exports_the_source_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / Export a remote day
-// Scenario: markdown-portability / Remote days travel in the Markdown / Import a remote day
 #[test]
 fn a_done_remote_day_exports_true_and_comes_back_remote() {
     // A date far in the past stays done whatever day the test runs on: done remote is `true`.
@@ -558,8 +530,6 @@ fn a_done_remote_day_exports_true_and_comes_back_remote() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / Export an office day
-// Scenario: markdown-portability / Remote days travel in the Markdown / Import an office day
 #[test]
 fn a_done_office_day_exports_office_and_comes_back_office() {
     let dir = temp("lognotes-office-round-trip");
@@ -590,8 +560,6 @@ fn a_done_office_day_exports_office_and_comes_back_office() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / Export a planned future day
-// Scenario: markdown-portability / Remote days travel in the Markdown / Import a planned day
 #[test]
 fn planned_future_days_export_their_plans_and_come_back() {
     // A date far in the future stays planned whatever day the test runs on.
@@ -638,8 +606,6 @@ fn planned_future_days_export_their_plans_and_come_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / An absent property is no saved mode
-// Scenario: markdown-portability / Remote days travel in the Markdown / Export a day with no saved mode
 #[test]
 fn a_journal_file_without_the_marker_imports_as_no_saved_mode() {
     let dir = temp("lognotes-remote-absent");
@@ -666,8 +632,6 @@ fn a_journal_file_without_the_marker_imports_as_no_saved_mode() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: markdown-portability / Remote days travel in the Markdown / One undo
-// Scenario: markdown-portability / Remote days travel in the Markdown / Import the legacy true
 #[test]
 fn one_undo_restores_the_modes_and_blocks_together() {
     // The file below is hand-written in the older build's shape: `true` on its own first line.
@@ -705,11 +669,6 @@ fn one_undo_restores_the_modes_and_blocks_together() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: block-tasks / A block is a task by its task state / A dated unmarked block becomes an open task
-// Scenario: block-tasks / Import and export speak two task states / Import maps every Logseq marker
-// Scenario: block-tasks / Import and export speak two task states / A dated unmarked bullet imports as a task
-// Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / Every Logseq marker maps to open or done
-// Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A dated unmarked bullet imports as a task
 #[test]
 fn import_maps_every_logseq_marker_and_a_dated_unmarked_bullet_to_a_task() {
     let dir = folder(
@@ -741,10 +700,6 @@ fn import_maps_every_logseq_marker_and_a_dated_unmarked_bullet_to_a_task() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Scenario: block-tasks / A block is a task by its task state / Plain, open and done
-// Scenario: block-tasks / Import and export speak two task states / Export keeps working with Logseq
-// Scenario: block-tasks / DOING is gone from every surface / No surface offers DOING
-// Scenario: markdown-portability / Export writes the whole graph in Logseq's shape / Task markers export as TODO and DONE
 #[test]
 fn export_writes_only_todo_and_done_and_round_trips_the_task_states() {
     let dir = temp("lognotes-task-round-trip");

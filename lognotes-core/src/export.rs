@@ -685,7 +685,6 @@ mod tests {
         );
     }
 
-    // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A real Logseq page
     #[test]
     fn properties_and_deadlines_are_tolerated() {
         let text = "\
@@ -736,7 +735,6 @@ mod tests {
         }
     }
 
-    // Scenario: markdown-portability / Import reads a Logseq 0.x folder tolerantly / A date file name
     #[test]
     fn a_journal_file_names_its_day() {
         assert_eq!(

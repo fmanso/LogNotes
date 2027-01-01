@@ -202,7 +202,6 @@ fn query_punctuation_cannot_break_the_search() {
     }
 }
 
-// Scenario: note-storage / A board page cannot hold blocks / Search over a board
 #[test]
 fn a_legacy_block_on_a_board_is_not_in_block_search_or_the_total() {
     let (path, _page, _block) =

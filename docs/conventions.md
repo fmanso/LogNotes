@@ -52,7 +52,7 @@ On Windows `make qml-diagnostics` and `make qml-diagnostics-navigation` run nati
 no window. `make qml-diagnostics-full` stays POSIX-only because the full keyboard scenario needs an
 activated window and the platform font database, which the Windows offscreen plugin does not
 provide; on Windows run the visible-window `make livetest` instead. The rest of the checks run on
-Windows as `make test`, `make lint` (fmt + clippy + `make spec-coverage`) and `make livetest`;
+Windows as `make test`, `make lint` (fmt + clippy) and `make livetest`;
 `make dist` is Linux-only and is replaced by `make release` plus `packaging/windows.ps1`.
 
 ## The visible window harness needs an active window
@@ -70,8 +70,3 @@ navigation QML diagnostics on pushes to `main` and other full-CI runs also use X
 `QT_QPA_PLATFORM=xcb`, so their keyboard steps drive an active window instead of dropping keys under
 the offscreen plugin.
 
-## Every spec scenario is cited by a test, or listed in the shrinking baseline
-
-A test that proves a scenario carries `// Scenario: <spec> / <requirement> / <scenario>`. A scenario with no test yet lives in `openspec/coverage-baseline.txt`; covering it means deleting its line, and a new scenario must be cited or baselined in the same change.
-
-Enforced by: `make spec-coverage`

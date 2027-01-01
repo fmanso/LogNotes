@@ -66,9 +66,9 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           xvfb-run -a --server-args="-screen 0 1600x1200x24" \
-            cargo run -p lognotes-qt --features driver -- --livetest
+            cargo run -p lognotes-livetest -- --livetest
           xvfb-run -a --server-args="-screen 0 1600x1200x24" \
-            cargo run -p lognotes-qt --features driver -- --livetest-navigation
+            cargo run -p lognotes-livetest -- --livetest-navigation
 
       - name: Screenshots
         if: always()

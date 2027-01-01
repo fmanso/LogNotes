@@ -33,7 +33,7 @@ If `systemd-run` is unavailable, call the binary directly. This is the command `
 expands to.
 
 ```bash
-QSG_RENDER_LOOP=basic CARGO_BUILD_JOBS=6 cargo run -p lognotes-qt --features driver -- --livetest
+QSG_RENDER_LOOP=basic CARGO_BUILD_JOBS=6 cargo run -p lognotes-livetest -- --livetest
 ```
 
 `QSG_RENDER_LOOP=basic` is not optional. Without it, `grabWindow` can crash when the harness takes a
